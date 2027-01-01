@@ -168,6 +168,40 @@ public enum WorkspaceNoFollowItemInspector {
         }
     }
 
+    /// Throws when the parent folder cannot take a new item of `kind`: `.writeNotPermitted` for a
+    /// read-only or locked folder, and the volume's own reason when it is read-only or does not
+    /// advertise an exclusive rename.
+    public static func requireParentAccepts(
+        _ kind: WorkspaceFileSystemItemKind,
+        at location: WorkspaceFileSystemLocation
+    ) throws {
+        try requireParentAccepts(kind, at: location, hooks: .production)
+    }
+
+    static func requireParentAccepts(
+        _ kind: WorkspaceFileSystemItemKind,
+        at location: WorkspaceFileSystemLocation,
+        hooks: WorkspaceAnchoredFileSystem.Hooks
+    ) throws {
+        try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
+            try WorkspaceAnchoredFileSystem.withAnchoredParent(
+                at: location,
+                hooks: hooks
+            ) { chain, parentDescriptor, _ in
+                if let refusal = WorkspaceAnchoredFileSystem.volumeRefusal(
+                    for: .missing, parentDescriptor: parentDescriptor, hooks: hooks
+                ) {
+                    throw refusal
+                }
+                // An access list can allow files and deny folders, or the reverse. `W_OK` asks for both.
+                let addsItem = kind == .directory ? _APPEND_OK : _WRITE_OK
+                let accepts = Darwin.faccessat(parentDescriptor, ".", addsItem | _EXECUTE_OK, 0) == 0
+                try chain.validateNamespace()
+                guard accepts else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
+            }
+        }
+    }
+
     /// Returns the filesystem's name-comparison policy for the exact retained parent.
     public static func parentIsCaseSensitive(
         of location: WorkspaceFileSystemLocation

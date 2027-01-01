@@ -1637,6 +1637,62 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         XCTAssertNotNil(fixture.appState.presentedError)
     }
 
+    func testCreatingAnItemWithATakenNameLeavesTheFolderUnchanged() throws {
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let fixture = try makeFixture(
+            files: ["post.md": "Original", "Untitled.md": "Mine"], currentPath: "post.md",
+            operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+        let before = try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted()
+
+        fixture.appState.createWorkspaceFile(named: "Untitled.md", inDirectoryID: nil)
+        XCTAssertNotNil(fixture.appState.presentedError)
+        fixture.appState.presentedError = nil
+        fixture.appState.createWorkspaceFolder(named: "Untitled.md", inDirectoryID: nil)
+        XCTAssertNotNil(fixture.appState.presentedError)
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted(), before)
+        XCTAssertEqual(try String(contentsOf: fixture.url("Untitled.md"), encoding: .utf8), "Mine")
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+    }
+
+    func testCreatingAnItemInAReadOnlyFolderLeavesNothingBehind() throws {
+        let fixture = try makeFixture(
+            files: ["post.md": "Original", "locked/a.md": "A"], directories: ["locked"], currentPath: "post.md"
+        )
+        defer { cleanUp(fixture) }
+        let folder = fixture.rootURL.appendingPathComponent("locked", isDirectory: true)
+        let plain = try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted()
+        XCTAssertEqual(chmod(folder.path, 0o555), 0)
+        defer { _ = chmod(folder.path, 0o755) }
+
+        fixture.appState.createWorkspaceFile(named: "new.md", inDirectoryID: "directory:locked")
+
+        XCTAssertNotNil(fixture.appState.presentedError)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted(), plain)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["a.md"])
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+    }
+
+    func testRenamingToANameOverTheLimitLeavesTheDocumentAlone() throws {
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let fixture = try makeFixture(
+            files: ["post.md": "Original"], currentPath: "post.md", operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+
+        XCTAssertThrowsError(try fixture.appState.renameWorkspaceItem(
+            at: fixture.location("post.md"), to: String(repeating: "n", count: 256),
+            expecting: fixture.expectation("post.md"),
+            sourceParentExpectation: fixture.parentExpectation("post.md")
+        )) { XCTAssertEqual($0 as? WorkspaceFileOperationError, .nameTooLong) }
+
+        XCTAssertTrue(operationStore.records.isEmpty)
+        XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+        XCTAssertEqual(fixture.appState.shownSession.fileURL?.lastPathComponent, "post.md")
+    }
+
     func testDurableWorkspaceFileCreationOpensReturnedExactIdentity() throws {
         let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
         let bookmarkAccess = PassthroughWorkspaceMutationBookmarkAccess()

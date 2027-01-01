@@ -383,6 +383,12 @@ whether that entry would be a file or directory: if recovery owns `archive/post.
 nor relocation may publish an ordinary file named `archive`. Prefix-only siblings such as
 `archive-copy/post.md` remain independent.
 
+App then checks what would make the final rename fail, because a refused rename leaves the staged
+item and an uncertain operation behind. The parent must allow adding an item of that kind (an ACL
+can allow files and deny folders), its volume must be writable and advertise `RENAME_EXCL` (exFAT
+and FAT32 do not), and a lookup of the name must report it missing. Any other lookup result refuses
+the creation. A new or changed name has at most 255 UTF-16 units.
+
 Before the first creating syscall, App durably records the logical destination, a
 security-scoped bookmark for its exact parent plus the literal destination leaf, and one unique
 root-level `.plainsong-create-<uuid>` staging location. A bookmark is accepted only after it
