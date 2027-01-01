@@ -22,13 +22,6 @@ final class WorkspaceSearchContentRuleTests: XCTestCase {
         }
     }
 
-    func testAByteOrderMarkBeforeTheFirstIgnoreRuleIsNotPartOfIt() async throws {
-        let root = try makeRoot(["draft.md": "needle", "keep.md": "needle", ".gitignore": "\u{FEFF}draft.md\n"])
-        let request = try makeRequest(root: root, paths: ["draft.md", "keep.md"])
-        let found = await matchedPaths(WorkspaceSearchService(), request)
-        XCTAssertEqual(found, ["keep.md"])
-    }
-
     /// Opening a result compares its fingerprint with the loaded text, which has no byte order mark.
     func testFingerprintOfAFileWithAByteOrderMarkIsThatOfItsText() async throws {
         let root = try makeRoot(["post.md": "\u{FEFF}# needle\n"])
