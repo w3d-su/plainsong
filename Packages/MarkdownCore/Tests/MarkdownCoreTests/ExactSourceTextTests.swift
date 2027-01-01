@@ -171,4 +171,12 @@ final class ExactSourceTextTests: XCTestCase {
         XCTAssertTrue(ExactSourceText.matches(bridged, "中文 \u{E9}"))
         XCTAssertFalse(ExactSourceText.matches(bridged, "中文 e\u{301}"))
     }
+
+    func testNativeCopyKeepsAByteOrderMarkInsideTheDocument() throws {
+        let body = String(repeating: "plain ascii line\n", count: 400)
+        for text in ["\u{FEFF}" + body, body + "a\u{FEFF}b" + body, body + "\u{FEFF}\u{FEFF}" + body + "中"] {
+            let units = Array(text.utf16)
+            try Self.assertNativeCopy(of: Self.storageString(units), matches: units)
+        }
+    }
 }

@@ -176,4 +176,48 @@ final class SVGImageValidatorBypassTests: XCTestCase {
             XCTAssertEqual(admission(body: body), .reject(rejection), name, file: file, line: line)
         }
     }
+
+    /// CSS reads no comment inside an unquoted `url(`, so a check that removes comments first misses
+    /// the second load here.
+    func testCSSCommentsCannotHideALoad() {
+        let hidden = "fill:url(/*);background:url(https://evil.invalid/a.png);x:*/#a)"
+        assertRejected(.externalStyle, [
+            "load behind a comment opener": "<style>a{\(hidden)}</style>",
+            "load behind a comment opener in an attribute": "<rect style=\"\(hidden)\"/>",
+            "escaped load behind a comment opener":
+                #"<style>a{fill:\75rl(/*);x:u\72l(//evil.invalid);y:*/#a)}</style>"#,
+            "empty comment before a fragment": "<style>a{fill:url(/**/#a)}</style>",
+            "comment before a fragment": "<style>rect{fill:url(/* ok */#a)}</style>",
+        ])
+        XCTAssertEqual(admission(body: "<style>/* ok */ rect{fill:url(#a)}</style>"), .admit)
+    }
+
+    /// Design tools leave metadata in their own namespaces. It draws nothing, and every element still
+    /// passes the name, attribute and CSS checks.
+    func testForeignMetadataStaysAdmitted() {
+        let rdf = #"xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#""#
+        let work = #"<cc:Work xmlns:cc="http://web.resource.org/cc/" rdf:about=""/>"#
+        let event = #"xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#""#
+        for body in [
+            #"<defs><bx:grid xmlns:bx="https://boxy-svg.com" x="0" y="0" width="5" height="5"/></defs>"#,
+            #"<metadata><rdf:RDF \#(rdf)>\#(work)</rdf:RDF></metadata>"#,
+            #"<metadata><sfw xmlns="http://ns.adobe.com/SaveForWeb/1.0/"><slices/></sfw></metadata>"#,
+            #"<metadata><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF \#(rdf)/></x:xmpmeta></metadata>"#,
+            #"<metadata><rdf:RDF \#(rdf)><rdf:li \#(event) stEvt:action="saved"/></rdf:RDF></metadata>"#,
+            #"<g xmlns="http://vendor.invalid/ns"/>"#,
+            #"<g content="&lt;mxfile&gt;fill=url(https://x.invalid/a.png)&lt;/mxfile&gt;"/>"#,
+            // HTML attributes that load nothing on an SVG element.
+            ##"<svg background="#fff"/>"##,
+            #"<image srcset="https://x.invalid/a.png 2x"/>"#,
+        ] {
+            XCTAssertEqual(admission(body: body), .admit, body)
+        }
+        XCTAssertEqual(
+            admission(body: #"<v:script xmlns:v="http://vendor.invalid/ns"/>"#), .reject(.forbiddenElement("script"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<v:g xmlns:v="http://vendor.invalid/ns" href="https://x.invalid/"/>"#),
+            .reject(.externalReference("href"))
+        )
+    }
 }

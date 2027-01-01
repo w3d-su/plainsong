@@ -135,4 +135,18 @@ final class FrontmatterWritebackTests: XCTestCase {
             "Missing closing frontmatter delimiter."
         )
     }
+
+    /// The line-based reader does not know every spelling of a key. Such a line still ends the
+    /// value above it.
+    func testAKeyInAnUnknownSpellingEndsTheValueAboveIt() throws {
+        for line in ["? other", "!!str other: 1", "&anchor other: 1"] {
+            let text = "---\ncount: 3\ndraft: false\n\(line)\n---\n"
+            let fields = try XCTUnwrap(Frontmatter.parse(text).block?.fields)
+            XCTAssertEqual(fields.first { $0.key == "draft" }?.rawValue, "false", line)
+            XCTAssertEqual(
+                Frontmatter.updating(text, key: "draft", value: .bool(true)),
+                "---\ncount: 3\ndraft: true\n\(line)\n---\n"
+            )
+        }
+    }
 }

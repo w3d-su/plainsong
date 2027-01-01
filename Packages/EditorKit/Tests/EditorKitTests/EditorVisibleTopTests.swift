@@ -156,4 +156,29 @@ final class EditorVisibleTopTests: XCTestCase {
         let text = (textView.text ?? "") as NSString
         return text.substring(to: offset).components(separatedBy: "\n").count
     }
+
+    /// STTextView lays out half a screen beyond each edge, so a few lines of scrolling leave the
+    /// laid-out range as it is. The preview still has to follow.
+    func testSmallScrollsReportEachNewTopLineThroughTheCoordinator() async throws {
+        let (scrollView, textView) = try makeTextView()
+        let coordinator = MarkdownTextViewCoordinator(
+            text: .constant(textView.text ?? ""), selection: .constant(NSRange(location: 0, length: 0))
+        )
+        let proxy = EditorScrollProxy()
+        var lines: [Int] = []
+        proxy.onScrollIntent = { intent in
+            if case let .viewportChanged(line) = intent { lines.append(line) }
+        }
+        coordinator.attachScrollProxy(proxy, to: textView)
+        coordinator.attachVisibleRangeReporter({ _ in }, to: textView)
+
+        for step in 1 ... 5 {
+            scroll(scrollView, textView, toY: CGFloat(step) * 40)
+            let expected = try lineNumber(textView, hitTestOffset(textView, y: textView.visibleRect.minY + 1))
+            for _ in 0 ..< 20 where lines.last != expected {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertEqual(lines.last, expected, "scroll step \(step)")
+        }
+    }
 }

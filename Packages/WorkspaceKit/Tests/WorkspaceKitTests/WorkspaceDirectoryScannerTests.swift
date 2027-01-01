@@ -111,6 +111,29 @@ final class WorkspaceDirectoryScannerTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
+
+    func testOnlyFoldersThatAreSystemPackagesHideTheirContents() async throws {
+        let root = try makeTemporaryDirectory()
+        let paths = [
+            "X.app/Contents/a.md", "Marked/a.md", "Plain/a.md",
+        ]
+        for path in paths {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try Data("body".utf8).write(to: file)
+        }
+        // A folder without an extension is a package when its Finder bundle bit is set.
+        var marked = root.appendingPathComponent("Marked", isDirectory: true)
+        var values = URLResourceValues()
+        values.isPackage = true
+        try marked.setResourceValues(values)
+
+        let entries = try await WorkspaceDirectoryScanner().snapshot(root: root).entries
+        let files = entries.filter { $0.kind != .directory }.map(\.relativePath)
+        XCTAssertEqual(files, ["Plain/a.md"])
+    }
 }
 
 /// Semaphores explicitly serialize the test hook's cross-task handoff.

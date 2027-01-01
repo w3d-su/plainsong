@@ -12,6 +12,8 @@ final class SmartPasteTests: XCTestCase {
         XCTAssertFalse(SmartPaste.isSingleURL("https://example.com\nhttps://example.org"))
         XCTAssertFalse(SmartPaste.isSingleURL("https://example.com trailing"))
         XCTAssertFalse(SmartPaste.isSingleURL("https://"))
+        XCTAssertFalse(SmartPaste.isSingleURL("HTTP:///no-host"))
+        XCTAssertFalse(SmartPaste.isSingleURL("://example.com"))
     }
 
     func testSingleURLDetectorAcceptsSchemeLinksAndRejectsColonText() {
