@@ -35,7 +35,8 @@ final class QuitRefusalAppTests: XCTestCase {
         let owner = makePrimary()
         _ = WindowFacadeHolder(owner: owner)
         KeyWindowRouter.shared.attach(makeWindow(), to: owner)
-        try owner.activateFileSession(url: write("post.md", "saved\n"))
+        let post = try write("post.md", "saved\n")
+        try owner.activateFileSession(url: post)
         owner.replaceDocumentText("unsaved\n")
         owner.registry.anchoredFileSaveOverride = { _, _, _ in throw SaveProbeError() }
         KeyWindowRouter.shared.closeFacade(owner)
@@ -43,7 +44,7 @@ final class QuitRefusalAppTests: XCTestCase {
         var opened = 0
         WorkspaceSceneReopener.shared.installOpenScene { opened += 1 }
 
-        XCTAssertFalse(owner.prepareForTermination())
+        assertQuitRefused(owner, saving: "unsaved\n", to: post)
         XCTAssertEqual(opened, 1, "a window opens to show why Plainsong did not quit")
 
         _ = WindowFacadeHolder(owner: owner)
@@ -57,15 +58,35 @@ final class QuitRefusalAppTests: XCTestCase {
         let owner = makePrimary()
         _ = WindowFacadeHolder(owner: owner)
         KeyWindowRouter.shared.attach(makeWindow(), to: owner)
-        try owner.activateFileSession(url: write("warm.md", "saved\n"))
+        let warm = try write("warm.md", "saved\n")
+        try owner.activateFileSession(url: warm)
         owner.replaceDocumentText("unsaved\n")
-        try owner.activateFileSession(url: write("shown.md", "shown\n"))
-        owner.registry.anchoredFileSaveOverride = { _, _, _ in throw SaveProbeError() }
+        let shown = try write("shown.md", "shown\n")
+        try owner.activateFileSession(url: shown)
+        XCTAssertEqual(owner.shownSession.fileURL?.standardizedFileURL, shown.standardizedFileURL)
 
-        XCTAssertFalse(owner.prepareForTermination())
+        assertQuitRefused(owner, saving: "unsaved\n", to: warm)
 
         XCTAssertEqual(owner.presentedError?.title, "Could Not Quit")
         XCTAssertTrue(KeyWindowRouter.shared.focusedWindowState === owner.windowState)
+    }
+
+    private func assertQuitRefused(
+        _ owner: AppState, saving text: String, to url: URL, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        // Start recording here so a save during window close cannot satisfy the quit check.
+        var attempts: [(url: URL, text: String)] = []
+        let previousOverride = owner.registry.anchoredFileSaveOverride
+        defer { owner.registry.anchoredFileSaveOverride = previousOverride }
+        owner.registry.anchoredFileSaveOverride = { source, location, _ in
+            attempts.append((location.fileURL, source))
+            throw SaveProbeError()
+        }
+
+        XCTAssertFalse(owner.prepareForTermination(), file: file, line: line)
+        XCTAssertEqual(attempts.count, 1, file: file, line: line)
+        XCTAssertEqual(attempts.first?.url.standardizedFileURL, url.standardizedFileURL, file: file, line: line)
+        XCTAssertEqual(attempts.first?.text, text, file: file, line: line)
     }
 
     private func makePrimary() -> AppState {

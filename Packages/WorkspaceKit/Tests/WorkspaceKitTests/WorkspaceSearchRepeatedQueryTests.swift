@@ -9,14 +9,12 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
         let root = try makeRoot(["post.md": "needle one"])
         let service = WorkspaceSearchService()
         let request = try makeRequest(root: root, paths: ["post.md"])
-        let before = await matchedPaths(service, request)
-        XCTAssertEqual(before, ["post.md"])
+        try await service.assertSearch(request, searched: 1, matching: ["post.md"])
 
         let handle = try FileHandle(forWritingTo: root.appendingPathComponent("post.md"))
         try handle.write(contentsOf: Data("nothing on".utf8))
         try handle.close()
-        let after = await matchedPaths(service, request)
-        XCTAssertEqual(after, [])
+        try await service.assertSearch(request, searched: 1, matching: [])
     }
 
     /// The modification time alone does not show that a file changed.
@@ -24,8 +22,7 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
         let root = try makeRoot(["post.md": "needle one"])
         let service = WorkspaceSearchService()
         let request = try makeRequest(root: root, paths: ["post.md"])
-        let before = await matchedPaths(service, request)
-        XCTAssertEqual(before, ["post.md"])
+        try await service.assertSearch(request, searched: 1, matching: ["post.md"])
 
         let descriptor = Darwin.open(root.appendingPathComponent("post.md").path, O_RDWR | O_CLOEXEC)
         defer { Darwin.close(descriptor) }
@@ -34,8 +31,7 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
         XCTAssertEqual(Darwin.pwrite(descriptor, "nothing on", 10, 0), 10)
         var times = [status.st_atimespec, status.st_mtimespec]
         XCTAssertEqual(Darwin.futimens(descriptor, &times), 0)
-        let after = await matchedPaths(service, request)
-        XCTAssertEqual(after, [])
+        try await service.assertSearch(request, searched: 1, matching: [])
     }
 
     /// A mapped write that is not synced yet moves neither timestamp, so only a new read can see it.
@@ -43,8 +39,7 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
         let root = try makeRoot(["post.md": "nothing on"])
         let service = WorkspaceSearchService()
         let request = try makeRequest(root: root, paths: ["post.md"])
-        let before = await matchedPaths(service, request)
-        XCTAssertEqual(before, [])
+        try await service.assertSearch(request, searched: 1, matching: [])
 
         let descriptor = Darwin.open(root.appendingPathComponent("post.md").path, O_RDWR | O_CLOEXEC)
         defer { Darwin.close(descriptor) }
@@ -52,21 +47,23 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
         try XCTSkipIf(mapping == MAP_FAILED, "The volume refused a shared mapping")
         defer { munmap(mapping, 10) }
         mapping.copyMemory(from: Array("needle one".utf8), byteCount: 10)
-        let after = await matchedPaths(service, request)
-        XCTAssertEqual(after, ["post.md"])
+        try await service.assertSearch(request, searched: 1, matching: ["post.md"])
     }
 
     func testRepeatedQuerySeesAnAtomicReplacementAndARemoval() async throws {
         let root = try makeRoot(["a.md": "nothing", "b.md": "needle"])
         let service = WorkspaceSearchService()
         let request = try makeRequest(root: root, paths: ["a.md", "b.md"])
-        let before = await matchedPaths(service, request)
-        XCTAssertEqual(before, ["b.md"])
+        try await service.assertSearch(request, searched: 2, matching: ["b.md"])
 
         try Data("needle now".utf8).write(to: root.appendingPathComponent("a.md"), options: .atomic)
         try FileManager.default.removeItem(at: root.appendingPathComponent("b.md"))
-        let after = await matchedPaths(service, request)
-        XCTAssertEqual(after, ["a.md"])
+        try await service.assertSearch(
+            request,
+            searched: 1,
+            matching: ["a.md"],
+            skipped: [.init(relativePath: "b.md", reason: .disappeared)]
+        )
     }
 
     /// Ignore rules are part of the answer, so editing them must change a repeated search too.
@@ -74,17 +71,14 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
         let root = try makeRoot(["draft.md": "needle", "post.md": "needle", ".gitignore": "other.md\n"])
         let service = WorkspaceSearchService()
         let request = try makeRequest(root: root, paths: ["draft.md", "post.md"])
-        let before = await matchedPaths(service, request)
-        XCTAssertEqual(before, ["draft.md", "post.md"])
+        try await service.assertSearch(request, searched: 2, matching: ["draft.md", "post.md"])
 
         let ignoreFile = root.appendingPathComponent(".gitignore")
         try Data("draft.md\n".utf8).write(to: ignoreFile)
-        let afterEdit = await matchedPaths(service, request)
-        XCTAssertEqual(afterEdit, ["post.md"])
+        try await service.assertSearch(request, searched: 1, matching: ["post.md"], ignored: 1)
 
         try FileManager.default.removeItem(at: ignoreFile)
-        let afterRemoval = await matchedPaths(service, request)
-        XCTAssertEqual(afterRemoval, ["draft.md", "post.md"])
+        try await service.assertSearch(request, searched: 2, matching: ["draft.md", "post.md"])
     }
 
     // MARK: - Support
@@ -111,13 +105,5 @@ final class WorkspaceSearchRepeatedQueryTests: XCTestCase {
             queryGeneration: 1,
             query: TextSearchQuery(pattern: "needle")
         )
-    }
-
-    private func matchedPaths(_ service: WorkspaceSearchService, _ request: WorkspaceSearchRequest) async -> [String] {
-        var paths: [String] = []
-        for await event in service.events(for: request) {
-            if case let .fileResult(_, result) = event { paths.append(result.relativePath) }
-        }
-        return paths
     }
 }

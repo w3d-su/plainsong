@@ -34,14 +34,32 @@ final class WorkspaceFileRuleTests: XCTestCase {
         XCTAssertEqual(try MarkdownFileStore().loadResult(at: file).file.text, "marked")
     }
 
-    func testContainmentRejectsNULBytesInSourcePath() throws {
+    func testContainmentRejectsEmbeddedNULInWorkspaceRelativePath() throws {
         let root = try makeTemporaryDirectory()
+        let relativePath = "image\0.png"
+        XCTAssertThrowsError(
+            try WorkspaceRootContainment.containedURL(rootURL: root, relativePath: relativePath)
+        ) { error in
+            XCTAssertEqual(error as? WorkspaceRootContainmentError, .traversal(relativePath))
+        }
+    }
+
+    func testSourcePathMayReachButNotEscapeTheWorkspaceRoot() throws {
+        let root = try makeTemporaryDirectory()
+        let contained = try WorkspaceRootContainment.containedURL(
+            rootURL: root,
+            baseDirectoryRelativePath: "",
+            sourcePath: "images/../cover.png"
+        )
+        XCTAssertEqual(contained.workspaceRelativePath, "cover.png")
+
+        let escape = "images/../../cover.png"
         XCTAssertThrowsError(try WorkspaceRootContainment.containedURL(
             rootURL: root,
             baseDirectoryRelativePath: "",
-            sourcePath: "ok.png\0/../../secret"
+            sourcePath: escape
         )) { error in
-            XCTAssertEqual(error as? WorkspaceRootContainmentError, .traversal("ok.png\0/../../secret"))
+            XCTAssertEqual(error as? WorkspaceRootContainmentError, .traversal(escape))
         }
     }
 

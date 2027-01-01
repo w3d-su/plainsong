@@ -64,13 +64,28 @@ final class SecondWindowDocumentAppTests: XCTestCase {
         let primary = makePrimary()
         let root = try makeRoot("own", file: "top.md", contents: "top\n")
         let nested = try makeRoot("own/sub", file: "C.md", contents: "gamma\n").appendingPathComponent("C.md")
+        _ = WorkspaceFixtureEventSettle.settle(root: root)
         try primary.openWorkspace(url: root, rememberAsLastOpened: false)
         try await waitUntilInstalled([primary])
+        // Folder-first ordering may have selected C.md during the initial scan.
+        primary.openWorkspaceFile(root.appendingPathComponent("top.md"))
+        XCTAssertNil(primary.presentedError)
+        XCTAssertEqual(primary.workspaceTree?.selectedNode?.relativePath, "top.md")
+        XCTAssertEqual(primary.shownSession.text, "top\n")
+
         primary.openWorkspaceFile(nested)
+
+        XCTAssertNil(primary.presentedError)
+        XCTAssertEqual(primary.workspaceRootURL, root)
+        XCTAssertEqual(primary.shownSession.fileURL?.standardizedFileURL, nested.standardizedFileURL)
+        XCTAssertEqual(primary.shownSession.text, "gamma\n")
+        XCTAssertEqual(primary.workspaceTree?.selectedNode?.relativePath, "sub/C.md")
 
         try primary.open(url: nested, rememberAsLastOpened: false, preserveWorkspace: false)
 
+        XCTAssertNil(primary.presentedError)
         XCTAssertNil(primary.workspaceRootURL)
+        XCTAssertEqual(primary.shownSession.fileURL?.standardizedFileURL, nested.standardizedFileURL)
         XCTAssertEqual(primary.shownSession.text, "gamma\n")
     }
 
