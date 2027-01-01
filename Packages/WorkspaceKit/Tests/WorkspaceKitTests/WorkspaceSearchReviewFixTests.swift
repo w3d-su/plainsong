@@ -49,6 +49,24 @@ final class WorkspaceSearchReviewFixTests: XCTestCase {
         XCTAssertEqual(completedSummary(in: events)?.ignoredFileCount, 1)
     }
 
+    /// Windows editors end lines with CRLF and may start the file with a byte order mark.
+    func testIgnoreFilesSavedOnWindowsApply() async throws {
+        let paths = ["drafts/a.md", "notes.scratch.md", "private/b.md", "private/keep.md", "visible.md"]
+        for start in ["", "\u{FEFF}"] {
+            let root = try makeTemporaryDirectory()
+            var files = Dictionary(uniqueKeysWithValues: paths.map { ($0, "needle") })
+            files[".gitignore"] = start + "drafts/\r\n# comment\r\n\r\n*.scratch.md\r\n/private\r\n"
+            files[".ignore"] = start + "!private/keep.md\r\n"
+
+            let events = try await collectEvents(
+                WorkspaceSearchService(reader: MapReader(root: root, files: files)),
+                request: request(root: root, paths: paths)
+            )
+
+            XCTAssertEqual(fileResults(in: events).map(\.relativePath), ["private/keep.md", "visible.md"])
+        }
+    }
+
     func testMissingIgnoreFilesDoNotConsumeTheIgnoreFileLimit() async throws {
         let root = try makeTemporaryDirectory()
         // 70 sibling directories without ignore files sort before `zz`, whose `.gitignore`
