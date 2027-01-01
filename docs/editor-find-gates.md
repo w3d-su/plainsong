@@ -416,9 +416,15 @@ production UI work. This is **not** a late verification detail of a performance 
 
 ### F2 — Off-main, debounced, result-dropping (+ measured latency)
 
-Match admission is debounced. Production match work runs in `Task.detached` and records
-whether the worker observed `!Thread.isMainThread` (not a hardcoded flag). Rapid query
-replace cancels the **admission** task and advances the generation fence.
+A match waits 150 ms before it starts, so typing runs one match per pause. Two things start a
+match at once, because no further keys follow them: a toggle of Match Case or Whole Word, and the
+new search after a Replace (`docs/editor-replace-gates.md`). A reopened bar does wait: ⌘F selects
+the old query so that typing replaces it, and an immediate match would move the editor to a result
+of the old one.
+
+Production match work runs in `Task.detached` and records whether the worker observed
+`!Thread.isMainThread` (not a hardcoded flag). Rapid query replace cancels the **admission** task
+and advances the generation fence.
 
 **Honest cancellation claim:** `Task.detached` does not inherit cancellation and
 `TextSearchEngine.matches` has no cancellation points. A superseded match may still run to
@@ -438,6 +444,10 @@ interruption of in-flight engine work.
   Evidence: `EditorFindControllerTests.testStaleMatchCompletionIsDropped` (deterministic
   hold seam: first generation held, second applied, first released and dropped);
   `EditorFindControllerLifecycleTests.testCancelInFlightWorkAdvancesFenceSoDetachedWorkerCannotApply`
+- [x] An option toggle skips the debounce. A reopened bar, Use Selection for Find, typing, edits
+  and a change of document do not.
+  Evidence: `EditorFindControllerTests.testOnlyAnOptionChangeSkipsTheDebounce`,
+  `EditorFindReviewFixTests.testOptionTogglesDoNotWaitForTyping`
 - [x] Scheduling a new match (query / edit / rebind) **immediately** clears `session` and
   `pendingNavigationCommand` so next/previous/activate during debounce cannot emit a
   superseded range under a new revision.
