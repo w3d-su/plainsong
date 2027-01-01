@@ -127,6 +127,42 @@ final class EditorFindControllerTests: XCTestCase {
         )
     }
 
+    /// The delay is an hour, so only a match that skips it can finish.
+    func testOnlyAnOptionChangeSkipsTheDebounce() async throws {
+        let text = "Needle needle"
+        let controller = EditorFindController(
+            documentBinding: EditorFindDocumentBinding(identity: documentA, text: text, revision: 1)
+        )
+        controller.debounceNanoseconds = 0
+        controller.setQuery(TextSearchQuery(pattern: "needle"))
+        try await EditorFindControllerTestSupport.waitUntil(timeout: 2) { controller.session?.total == 2 }
+        controller.debounceNanoseconds = 3_600_000_000_000
+
+        let matchCase = TextSearchQuery(pattern: "needle", caseSensitivity: .sensitive)
+        controller.setQuery(matchCase)
+        try await EditorFindControllerTestSupport.waitUntil(timeout: 2) { controller.session?.total == 1 }
+        XCTAssertNotNil(controller.pendingNavigationCommand, "an option change still navigates")
+
+        let completed = controller.completedMatchCount
+        let waiting: [(String, () -> Void)] = [
+            ("the same query from a reopened bar", { controller.setQuery(matchCase) }),
+            ("Use Selection for Find", {
+                controller.setQuery(TextSearchQuery(pattern: "needle"), emitsNavigation: false)
+            }),
+            ("typing", { controller.setQuery(TextSearchQuery(pattern: "needl")) }),
+            ("an edit", { controller.documentTextDidChange(text: text + "!", revision: 2) }),
+            ("another document", {
+                controller.rebindDocument(.init(identity: self.documentB, text: text, revision: 1))
+            }),
+        ]
+        for (name, action) in waiting {
+            action()
+            try await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertEqual(controller.completedMatchCount, completed, "\(name) skipped the delay")
+            XCTAssertNil(controller.session, name)
+        }
+    }
+
     // MARK: - Session completion signals App (no fixed-sleep race)
 
     func testOnSessionDidChangeFiresAfterDebouncedMatchApplies() async throws {

@@ -115,10 +115,10 @@ public final class EditorFindController {
     // MARK: - Query / navigation
 
     public func setQuery(_ query: TextSearchQuery?, emitsNavigation: Bool = true) {
+        let reason = EditorFindScheduleReason(query: query, previous: self.query, emitsNavigation: emitsNavigation)
         self.query = query
         caretAnchorUTF16 = max(0, caretAnchorUTF16)
-        // ⌘E / pattern-only updates recompute the counter without auto-jumping.
-        scheduleMatch(reason: emitsNavigation ? .query : .patternOnly)
+        scheduleMatch(reason: reason)
     }
 
     public func setCaretAnchor(_ utf16: Int) {
@@ -217,7 +217,7 @@ extension EditorFindController {
         let binding = documentBinding
         let query = query
         let anchor = caretAnchorUTF16
-        let debounce = debounceNanoseconds
+        let debounce = reason.waitsForTyping ? debounceNanoseconds : 0
         // Capture ordinal before invalidating session (edit preserves it when still valid).
         let preferredOrdinal: Int? = reason == .edit ? session?.currentOrdinal : nil
         let shouldNavigate = reason.emitsNavigationOnCompletion

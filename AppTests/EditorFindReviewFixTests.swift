@@ -46,6 +46,27 @@ final class EditorFindReviewFixTests: XCTestCase {
         XCTFail("Timed out waiting for \(description)")
     }
 
+    // MARK: - Option changes
+
+    /// The delay is an hour, so only a match that skips it can finish.
+    func testOptionTogglesDoNotWaitForTyping() async throws {
+        let appState = makeAppState(text: "alpha Alpha alphabet")
+        let controller = appState.editorFindHost.controller
+        openFindBar(appState, query: "alpha")
+        try await waitUntil("first match") { controller.session?.total == 3 }
+        controller.debounceNanoseconds = 3_600_000_000_000
+
+        appState.setEditorFindMatchCase(true)
+        try await waitUntil("Match Case") { controller.session?.total == 2 }
+        appState.setEditorFindWholeWord(true)
+        try await waitUntil("Whole Word") { controller.session?.total == 1 }
+
+        appState.closeEditorFindBar()
+        appState.showOrRefocusEditorFind()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(controller.session, "a reopened bar must wait, its old text is selected for typing")
+    }
+
     // MARK: - Workspace search fencing
 
     func testWorkspaceSearchHandOffStopsAnInFlightFindFromNavigatingAfterwards() async throws {
