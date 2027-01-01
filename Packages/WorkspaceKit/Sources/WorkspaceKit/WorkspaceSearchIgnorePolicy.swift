@@ -109,7 +109,9 @@ private struct WorkspaceSearchIgnoreRule {
     let hasPathSeparator: Bool
 
     static func parse(_ contents: String, baseDirectory: String) -> [WorkspaceSearchIgnoreRule] {
-        contents.split(separator: "\n", omittingEmptySubsequences: false).compactMap { rawLine in
+        let lines = contents.hasPrefix("\u{FEFF}") ? contents.dropFirst() : contents[...]
+        // `\r\n` is one `Character`, so a split at `\n` alone would read such a file as one line.
+        return lines.split { $0 == "\n" || $0 == "\r\n" }.compactMap { rawLine in
             var line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
 
