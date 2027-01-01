@@ -382,6 +382,10 @@ revision.
   is revoked. Quit waits for image placement and cleanup even if the originating window
   leaves its root. Root overlap and a root containing
   another window's installed standalone file refuse before installation and offer Show.
+  Opening one file alone closes the window's folder, so a file that cannot be shown alone is
+  refused before that close: one that another folder still holds, one with an uncertain last
+  operation, or one with an undecided outside change. Unsaved text of the same file that a
+  live editor holds through the folder is saved first.
   Same-file routing (WD1) and a user-facing New Window remain with D2.
 - With no attached workspace window, New File, Open, and Open Recent wait for a scene
   that has claimed the owner. A three-second attach timeout lets the next command retry;

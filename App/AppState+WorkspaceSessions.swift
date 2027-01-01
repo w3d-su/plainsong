@@ -286,21 +286,40 @@ extension AppState {
         _ expectedIdentity: WorkspaceFileSystemIdentity,
         excluding candidateSession: DocumentSession
     ) -> Bool {
-        let sessions = registry.sessions(from: [
+        fileOwnershipCandidates.contains {
+            $0 !== candidateSession && owns($0, identity: expectedIdentity)
+        }
+    }
+
+    /// Sessions with unsaved text for a file that is about to be opened as `location`, through
+    /// another folder than theirs. Their editors can still be live.
+    func unsavedSessions(
+        ofFileAt location: WorkspaceFileSystemLocation,
+        identity: WorkspaceFileSystemIdentity
+    ) -> [DocumentSession] {
+        fileOwnershipCandidates.filter { session in
+            guard session.isDirty || hasPendingEditorSource(for: session),
+                  retainedManagedSessionLocation(for: session) != location
+            else { return false }
+            // The path as well: another app may have replaced the file since it was read.
+            return owns(session, identity: identity)
+                || sessionStateURL(for: session).map {
+                    exactFileURLSpellingMatches($0, location.fileURL)
+                } == true
+        }
+    }
+
+    private var fileOwnershipCandidates: [DocumentSession] {
+        registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .fileBackedWindowDocuments,
         ])
+    }
 
-        for session in sessions where session !== candidateSession {
-            let sessionIdentity = ObjectIdentifier(session)
-            if anchoredSessionFileBindings[sessionIdentity]?.identity == expectedIdentity {
-                return true
-            }
-            if case let .proven(proof)? =
-                unanchoredManagedSessionOwnershipProofs[sessionIdentity],
-               proof.identity == expectedIdentity
-            {
-                return true
-            }
+    private func owns(_ session: DocumentSession, identity: WorkspaceFileSystemIdentity) -> Bool {
+        let sessionIdentity = ObjectIdentifier(session)
+        if anchoredSessionFileBindings[sessionIdentity]?.identity == identity { return true }
+        if case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[sessionIdentity] {
+            return proof.identity == identity
         }
         return false
     }
