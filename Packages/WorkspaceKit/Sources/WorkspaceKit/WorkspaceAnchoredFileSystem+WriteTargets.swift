@@ -271,10 +271,10 @@ extension WorkspaceAnchoredFileSystem {
                 expectedBytes: expectedBytes
             )
             if case let .existing(originalDescriptor, _, permissions, _) = target {
+                copyPreservedMetadata(from: originalDescriptor, to: descriptor)
                 guard Darwin.fchmod(descriptor, permissions) == 0 else {
                     throw writeFailure(errorNumber: errno, otherwise: .unreadable)
                 }
-                copyPreservedMetadata(from: originalDescriptor, to: descriptor)
             }
             guard Darwin.fsync(descriptor) == 0 else {
                 throw writeFailure(errorNumber: errno, otherwise: .durabilityFailed)

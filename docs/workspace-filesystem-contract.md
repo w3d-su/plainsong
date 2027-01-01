@@ -149,13 +149,16 @@ All writes first create a same-directory, exclusive `.plainsong-write-*.tmp` fil
 process umask applied when the destination is missing (Save As, Save Copy to a new name), so
 a new document gets the same mode any other app would give it. Preparation explicitly truncates
 to zero, writes the requested byte count, `fsync`s, verifies descriptor size plus SHA-256 against
-the requested `Data`, applies the existing destination's `rwx` permission bits (`st_mode & 0777`;
-setuid, setgid, and sticky bits are never carried over) when replacing, copies the replaced
-file's own metadata (below), `fsync`s again, and repeats exact verification.
+the requested `Data`, copies the replaced file's own metadata (below) when replacing, applies the
+existing destination's `rwx` permission bits (`st_mode & 0777`; setuid, setgid, and sticky bits are
+never carried over), `fsync`s again, and repeats exact verification. The metadata comes first
+because a file without write permission takes no extended attributes.
 
 Publication replaces the destination's inode, so a replacing write carries the original's
-extended attributes (Finder tags and colors, `kMDItemWhereFroms`, quarantine), its extended ACL
-and its creation date onto the prepared file before the swap. The copy is best effort and never
+extended attributes (Finder tags and colors, `kMDItemWhereFroms`, quarantine), its extended ACL,
+its hidden flag and its creation date onto the prepared file before the swap. When the original
+has no ACL, entries that the prepared file inherited from its folder are removed. The copy is best
+effort and never
 fails the write: the sandbox or the volume may refuse an attribute, and the system-owned
 `com.apple.macl`, `com.apple.provenance`, `com.apple.decmpfs` and `com.apple.system.*` attributes
 are never copied. Hard links cannot survive any rename-based publication: other names keep the

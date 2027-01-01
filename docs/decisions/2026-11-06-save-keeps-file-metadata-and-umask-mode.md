@@ -22,6 +22,11 @@ used `0666 & ~umask` and `0644`.
   umask; New File does the same. A replacement's staging file stays `0600` until it receives
   the original's bits, so it is never briefly more permissive than the original.
 
+**Corrected 2027-01-01.** The copy now runs before the `fchmod`: after it, a read-only file
+refused the attributes and lost its tags. The prepared file is still `0600` at that point. A file
+without an ACL no longer gains the entries its replacement inherited from the folder, and the
+hidden flag is kept.
+
 **Not changed.**
 
 - Hard links. No rename-based publication can keep them, and in-place writes would give up

@@ -67,6 +67,50 @@ extension WorkspaceAnchoredFileSystemTests {
         XCTAssertTrue(description.contains("allow") && description.contains("readextattr"), description)
     }
 
+    func testSavingAReadOnlyFileKeepsItsAttributesAndMode() throws {
+        let fixture = try makeWriteFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        try setExtendedAttribute("org.plainsong.test", Data("kept".utf8), at: fixture.destination)
+        XCTAssertEqual(chmod(fixture.destination.path, 0o444), 0)
+
+        let outcome = try write(to: fixture, expecting: .existing(XCTUnwrap(fixture.originalIdentity)))
+
+        XCTAssertNotNil(requireDurable(outcome))
+        XCTAssertEqual(try extendedAttribute("org.plainsong.test", at: fixture.destination), Data("kept".utf8))
+        XCTAssertEqual(try noFollowStatus(at: fixture.destination).st_mode & mode_t(0o777), 0o444)
+    }
+
+    /// The replacement inherits the folder's access list; the replaced file, older than the
+    /// list, never had it.
+    func testSaveDoesNotAddAnAccessListInheritedFromTheFolder() throws {
+        let fixture = try makeWriteFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = [
+            "+a", "everyone allow read,write,file_inherit", fixture.destination.deletingLastPathComponent().path,
+        ]
+        try chmod.run()
+        chmod.waitUntilExit()
+        try XCTSkipIf(chmod.terminationStatus != 0, "This volume does not support extended ACLs")
+
+        let outcome = try write(to: fixture, expecting: .existing(XCTUnwrap(fixture.originalIdentity)))
+
+        XCTAssertNotNil(requireDurable(outcome))
+        XCTAssertNil(fixture.destination.path.withCString { acl_get_file($0, ACL_TYPE_EXTENDED) })
+    }
+
+    func testSaveKeepsAHiddenFileHidden() throws {
+        let fixture = try makeWriteFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        XCTAssertEqual(chflags(fixture.destination.path, UInt32(UF_HIDDEN)), 0)
+
+        let outcome = try write(to: fixture, expecting: .existing(XCTUnwrap(fixture.originalIdentity)))
+
+        XCTAssertNotNil(requireDurable(outcome))
+        XCTAssertNotEqual(try noFollowStatus(at: fixture.destination).st_flags & UInt32(UF_HIDDEN), 0)
+    }
+
     func testSaveToAMissingDestinationAppliesTheUmask() throws {
         let fixture = try makeWriteFixture(originalText: nil)
         defer { try? FileManager.default.removeItem(at: fixture.parent) }

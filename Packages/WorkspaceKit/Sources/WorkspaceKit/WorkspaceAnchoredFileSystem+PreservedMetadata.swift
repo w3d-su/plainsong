@@ -15,9 +15,10 @@ extension WorkspaceAnchoredFileSystem {
 
     /// Carries the replaced file's own metadata onto the prepared inode before the swap
     /// publishes it: extended attributes (Finder tags, `com.apple.FinderInfo` colors,
-    /// `kMDItemWhereFroms`, quarantine), the extended ACL and the creation date. Without
-    /// this a save, autosave included, silently dropped all of them, because publication
-    /// replaces the inode.
+    /// `kMDItemWhereFroms`, quarantine), the extended ACL, the hidden flag and the creation
+    /// date. Without this a save, autosave included, silently dropped all of them, because
+    /// publication replaces the inode. Call it before `fchmod`: a read-only file takes no
+    /// attributes.
     ///
     /// Every step is best effort: the bytes are what a save promises, so a metadata copy
     /// the volume or the sandbox refuses never fails the write. Attributes the system owns
@@ -27,6 +28,7 @@ extension WorkspaceAnchoredFileSystem {
     static func copyPreservedMetadata(from source: Int32, to destination: Int32) {
         copyExtendedAttributes(from: source, to: destination)
         copyExtendedACL(from: source, to: destination)
+        copyHiddenFlag(from: source, to: destination)
         copyCreationDate(from: source, to: destination)
     }
 
@@ -63,9 +65,18 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     private static func copyExtendedACL(from source: Int32, to destination: Int32) {
-        guard let acl = acl_get_fd_np(source, ACL_TYPE_EXTENDED) else { return }
+        // Without a list of its own, the source must not pass on what the destination
+        // inherited from its folder.
+        guard let acl = acl_get_fd_np(source, ACL_TYPE_EXTENDED) ?? (errno == ENOENT ? acl_init(0) : nil)
+        else { return }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         _ = acl_set_fd_np(destination, acl, ACL_TYPE_EXTENDED)
+    }
+
+    private static func copyHiddenFlag(from source: Int32, to destination: Int32) {
+        var status = stat()
+        guard Darwin.fstat(source, &status) == 0, status.st_flags & UInt32(UF_HIDDEN) != 0 else { return }
+        _ = Darwin.fchflags(destination, UInt32(UF_HIDDEN))
     }
 
     private static func copyCreationDate(from source: Int32, to destination: Int32) {
