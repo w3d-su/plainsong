@@ -56,13 +56,7 @@ public enum TextSearchEngine {
         in text: String, query: TextSearchQuery, limit: Int,
         previewContextGraphemes: Int = defaultPreviewContextGraphemes
     ) -> [TextSearchMatch] {
-        runMatches(
-            in: text,
-            query: query,
-            limit: limit,
-            contextGraphemes: previewContextGraphemes,
-            instrumentation: nil
-        )
+        runMatches(in: text, query: query, limit: limit, contextGraphemes: previewContextGraphemes)
     }
 
     static func matches(
@@ -70,31 +64,29 @@ public enum TextSearchEngine {
         previewContextGraphemes: Int = defaultPreviewContextGraphemes, instrumentation: TextSearchInstrumentation
     ) -> [TextSearchMatch] {
         runMatches(
-            in: text,
-            query: query,
-            limit: limit,
-            contextGraphemes: previewContextGraphemes,
-            instrumentation: instrumentation
+            in: text, query: query, limit: limit,
+            contextGraphemes: previewContextGraphemes, instrumentation: instrumentation
         )
     }
 
-    private static func runMatches(
-        in text: String, query: TextSearchQuery, limit: Int, contextGraphemes: Int,
-        instrumentation: TextSearchInstrumentation?
+    static func runMatches(
+        in text: String, query: TextSearchQuery, limit: Int,
+        contextGraphemes: Int = defaultPreviewContextGraphemes,
+        includePreview: Bool = true, instrumentation: TextSearchInstrumentation? = nil
     ) -> [TextSearchMatch] {
         guard limit > 0, !text.isEmpty, !query.pattern.isEmpty,
               query.pattern.utf16.count <= maximumPatternUTF16Length,
               !query.pattern.contains(where: \.isNewline) else { return [] }
         var scanner = TextSearchScanner(
             text: text, query: query, limit: limit, contextGraphemes: max(0, contextGraphemes),
-            instrumentation: instrumentation
+            includePreview: includePreview, instrumentation: instrumentation
         )
         return scanner.matches()
     }
 }
 
 private struct TextSearchScanner {
-    let query: TextSearchQuery, limit: Int, contextGraphemes: Int
+    let query: TextSearchQuery, limit: Int, contextGraphemes: Int, includePreview: Bool
     private let text: String, storage: NSString, storageLength: Int
     private let instrumentation: TextSearchInstrumentation?
     private var lineCursor: TextSearchLineCursor?, composed: TextSearchComposedSequenceCache,
@@ -102,10 +94,11 @@ private struct TextSearchScanner {
 
     init(
         text: String, query: TextSearchQuery, limit: Int, contextGraphemes: Int,
-        instrumentation: TextSearchInstrumentation?
+        includePreview: Bool, instrumentation: TextSearchInstrumentation?
     ) {
         let storage = text as NSString, storageLength = storage.length
         self.text = text; self.query = query; self.limit = limit; self.contextGraphemes = contextGraphemes
+        self.includePreview = includePreview
         self.storage = storage; self.storageLength = storageLength; self.instrumentation = instrumentation
         let caseSensitive = switch query.caseSensitivity {
         case .sensitive: true
@@ -132,12 +125,8 @@ private struct TextSearchScanner {
             guard let found = literal.next(minimumLocation: minLoc) else { break }
             instrumentation?.recordCandidate()
             if query.wholeWord, !TextSearchWordBoundary.isWholeWordMatch(
-                found,
-                storageLength: storageLength,
-                composedSequences: &composed
-            ) {
-                minLoc = nextWholeWordLocation(after: found); continue
-            }
+                found, storageLength: storageLength, composedSequences: &composed
+            ) { minLoc = nextWholeWordLocation(after: found); continue }
             results.append(makeMatch(found))
             minLoc = found.location + max(found.length, 1)
         }
@@ -145,8 +134,7 @@ private struct TextSearchScanner {
     }
 
     private mutating func nextWholeWordLocation(after rejected: NSRange) -> Int {
-        let next = rejected.location + 1
-        guard next < storageLength else { return storageLength }
+        let next = rejected.location + 1; guard next < storageLength else { return storageLength }
         let containing = composed.range(containing: next)
         if containing.location != next { return NSMaxRange(containing) }
         var loc = next
@@ -157,8 +145,7 @@ private struct TextSearchScanner {
                 loc += 1
             }
             guard loc < storageLength else { return storageLength }
-            let prev = composed.range(containing: loc - 1)
-            if !composed.isWordCharacter(in: prev) { return loc }
+            let prev = composed.range(containing: loc - 1); if !composed.isWordCharacter(in: prev) { return loc }
             let cur = composed.range(containing: loc)
             if composed.usesWordSegmentation(in: prev) || composed.usesWordSegmentation(in: cur) { return loc }
             loc = NSMaxRange(cur)
@@ -175,15 +162,16 @@ private struct TextSearchScanner {
         }
         lineCursor!.advance(to: range.location)
         let cursor = lineCursor!
+        guard includePreview else {
+            return TextSearchMatch(range: range, line: cursor.lineNumber, preview: "", previewMatchRange: NSRange(0, 0))
+        }
         let lineRange = NSRange(cursor.contentStart, cursor.contentEnd - cursor.contentStart)
             .clipped(toUTF16Length: storageLength)
-        let exact = range.clipped(toUTF16Length: storageLength), lineEnd = NSMaxRange(lineRange)
+        let exact = range.clipped(toUTF16Length: storageLength), exactEnd = NSMaxRange(exact)
+        let lineEnd = NSMaxRange(lineRange), cap = TextSearchEngine.maximumPreviewContextUTF16PerSide
         let encStart = exact
             .length > 0 ? max(composed.range(containing: exact.location).location, lineRange.location) : exact.location
-        let encEnd = exact
-            .length > 0 ? min(NSMaxRange(composed.range(containing: NSMaxRange(exact) - 1)), lineEnd) :
-            NSMaxRange(exact)
-        let cap = TextSearchEngine.maximumPreviewContextUTF16PerSide, exactEnd = NSMaxRange(exact)
+        let encEnd = exact.length > 0 ? min(NSMaxRange(composed.range(containing: exactEnd - 1)), lineEnd) : exactEnd
         let encL = exact.location - encStart, encR = max(encStart, encEnd) - exactEnd
         let left = expandPreview(
             from: encL <= cap ? encStart : exact.location,
@@ -225,10 +213,7 @@ private struct TextSearchLineCursor {
     private var nextLineStart = 0
 
     init(
-        text: String,
-        storage: NSString,
-        isASCII: Bool,
-        utf16Units: [UInt16]?,
+        text: String, storage: NSString, isASCII: Bool, utf16Units: [UInt16]?,
         instrumentation: TextSearchInstrumentation?
     ) {
         self.text = text; self.storage = storage; self.isASCII = isASCII
@@ -247,18 +232,17 @@ private struct TextSearchLineCursor {
 
     private mutating func advanceASCII(bytes: UnsafeBufferPointer<UInt8>, to loc: Int) {
         guard let base = bytes.baseAddress else { return }
-        let start = nextLineStart
+        let start = nextLineStart, count = bytes.count
         var pos = start, lastStart = start
-        while pos <= loc, pos < bytes.count {
-            let nl = memchr(base + pos, 10, bytes.count - pos)
-                .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? bytes.count
+        while pos <= loc, pos < count {
+            let nl = memchr(base + pos, 10, count - pos)
+                .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? count
             let term = memchr(base + pos, 13, nl - pos)
                 .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? nl
             lineNumber += 1
-            let next = term < bytes
-                .count ? term + (bytes[term] == 13 && term + 1 < bytes.count && bytes[term + 1] == 10 ? 2 : 1) : bytes
-                .count
-            if term >= loc || term == bytes.count {
+            let step = term < count && bytes[term] == 13 && term + 1 < count && bytes[term + 1] == 10 ? 2 : 1
+            let next = term < count ? term + step : count
+            if term >= loc || term == count {
                 contentStart = lastStart; contentEnd = term; nextLineStart = next
                 instrumentation?.recordLineVisit(length: nextLineStart - start); return
             }
@@ -267,15 +251,14 @@ private struct TextSearchLineCursor {
     }
 
     private mutating func advanceUTF16(units: [UInt16], to loc: Int) {
-        let start = nextLineStart
+        let start = nextLineStart, count = units.count
         var pos = start
-        while pos <= loc, pos < units.count {
+        while pos <= loc, pos < count {
             lineNumber += 1; contentStart = pos
-            let end = units[pos...].firstIndex { $0 == 10 || $0 == 13 } ?? units.count
+            let end = units[pos...].firstIndex { $0 == 10 || $0 == 13 } ?? count
             contentEnd = end
-            nextLineStart = end < units
-                .count ? end + (units[end] == 13 && end + 1 < units.count && units[end + 1] == 10 ? 2 : 1) : units.count
-            pos = nextLineStart
+            let step = end < count && units[end] == 13 && end + 1 < count && units[end + 1] == 10 ? 2 : 1
+            nextLineStart = end < count ? end + step : count; pos = nextLineStart
         }
         instrumentation?.recordLineVisit(length: nextLineStart - start)
     }

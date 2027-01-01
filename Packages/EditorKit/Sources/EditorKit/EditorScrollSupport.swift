@@ -25,7 +25,8 @@ final class EditorLineIndexCache {
                           live.editedMask.contains(.editedCharacters), var current = self.index else { return }
                     self.index = nil
                     let ed = live.editedRange, prev = ed.length - live.changeInLength, src = live.mutableString
-                    if ed.location != NSNotFound, prev >= 0, NSMaxRange(ed) <= src.length,
+                    if ed.location != NSNotFound, prev >= 0,
+                       ed.length <= EditorScrollLineIndex.incrementalReplacementLimit, NSMaxRange(ed) <= src.length,
                        current.replaceCharacters(in: NSRange(ed.location, prev), with: src.substring(with: ed)),
                        current.textUTF16Count == src.length { self.index = current }
                 }
@@ -90,17 +91,15 @@ public final class EditorScrollProxy: ObservableObject {
               let tr = NSTextRange(range, in: tv.textContentManager) else { return }
         let clip = scroll.contentView, lm = tv.textLayoutManager
         for pass in 0 ..< 4 {
-            let lineTop: CGFloat
-            if pass == 0 {
-                lineTop = lm.textViewportLayoutController.relocateViewport(to: tr.location)
-            } else if let frame = lm.textSegmentFrame(in: tr, type: .standard) {
-                lineTop = frame.minY
-            } else { return }
+            let lineTop: CGFloat? = pass == 0
+                ? lm.textViewportLayoutController.relocateViewport(to: tr.location)
+                : lm.textSegmentFrame(in: tr, type: .standard)?.minY
+            guard let lineTop else { return }
             var bounds = clip.bounds; bounds.origin.y += lineTop - tv.visibleRect.minY
             let target = clip.constrainBoundsRect(bounds).origin
             guard pass == 0 || abs(target.y - clip.bounds.origin.y) >= 0.5 else { return }
-            clip.scroll(to: target); scroll.reflectScrolledClipView(clip)
-            tv.needsLayout = true; tv.layoutSubtreeIfNeeded()
+            clip.scroll(to: target); scroll.reflectScrolledClipView(clip); tv.needsLayout = true; tv
+                .layoutSubtreeIfNeeded()
         }
     }
 
@@ -131,9 +130,10 @@ public final class EditorScrollProxy: ObservableObject {
             forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
         ) { [weak self, weak textView] _ in
             Task { @MainActor [weak self, weak textView] in
-                if let tv = textView {
-                    self?.emitVisibleLine(containingUTF16Offset: EditorVisibleTop.utf16Offset(in: tv) ?? 0, in: tv)
-                }
+                if let tv = textView { self?.emitVisibleLine(
+                    containingUTF16Offset: EditorVisibleTop.utf16Offset(in: tv) ?? 0,
+                    in: tv
+                ) }
             }
         })
     }
@@ -252,10 +252,9 @@ final class EditorTextElementCacheTrimmer {
 
     static func protectedChunk(_ range: NSRange, in textView: STTextView) -> NSRange? {
         guard let storage = MarkdownTextView.textStorage(of: textView),
-              let vp = textView.textLayoutManager.textViewportLayoutController.viewportRange, !vp.isEmpty
-        else { return nil }
-        let len = storage.length
-        guard range.length > 0, range.fits(inUTF16Length: len) else { return nil }
+              let vp = textView.textLayoutManager.textViewportLayoutController.viewportRange,
+              !vp.isEmpty else { return nil }
+        let len = storage.length; guard range.length > 0, range.fits(inUTF16Length: len) else { return nil }
         let cm = textView.textContentManager, doc = cm.documentRange.location
         let vpStart = cm.offset(from: doc, to: vp.location), vpEnd = cm.offset(from: doc, to: vp.endLocation)
         guard vpStart != NSNotFound, vpEnd != NSNotFound, vpStart >= 0, vpEnd > vpStart,
@@ -268,10 +267,10 @@ final class EditorTextElementCacheTrimmer {
             let para = storage.mutableString.paragraphRange(for: sel)
             let pLo = max(0, para.location - margin), pHi = min(len, NSMaxRange(para) + margin)
             if end > pHi { let lo = max(start, pHi); return NSRange(lo, end - lo) }
-            if end > pLo {
-                guard pLo > keep else { return nil }
-                let pre = max(keep, pLo - chunkLength); return NSRange(pre, pLo - pre)
-            }
+            if end > pLo { guard pLo > keep else { return nil }; let pre = max(keep, pLo - chunkLength); return NSRange(
+                pre,
+                pLo - pre
+            ) }
         }
         return NSRange(start, end - start)
     }

@@ -113,6 +113,39 @@ final class EditorScrollLineIndexTypingTests: XCTestCase {
         XCTAssertEqual(emitted, [.navigation(line: 3, documentIdentity: document)])
     }
 
+    func testLargeWholeTextReplacementUpdatesStorageClampsSelectionAndInvalidatesLineIndex() throws {
+        let (_, textView, coordinator) = try makeFixture(source: "initial\ntext")
+        let proxy = EditorScrollProxy()
+        var emitted: [EditorScrollIntent] = []
+        proxy.onScrollIntent = { emitted.append($0) }
+        coordinator.attachScrollProxy(proxy, to: textView)
+        let initialRebuilds = proxy.lineIndexRebuildCount
+        XCTAssertGreaterThan(initialRebuilds, 0)
+
+        let large = String(repeating: "line content\n", count: 6000) // > incrementalReplacementLimit (65536)
+        coordinator.isUpdating = true
+        textView.textSelection = NSRange(location: 8, length: 0)
+        textView.text = large
+        coordinator.isUpdating = false
+
+        XCTAssertEqual(MarkdownTextView.textStorage(of: textView)?.length, (large as NSString).length)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 8, length: 0))
+        XCTAssertEqual(textView.undoManager?.canUndo, false)
+        emitted.removeAll()
+        let endOff = (large as NSString).length - 2
+        proxy.emitNavigationLine(containingUTF16Offset: endOff, documentIdentity: .init(rawValue: "doc"), in: textView)
+        XCTAssertEqual(emitted, [.navigation(line: 6000, documentIdentity: .init(rawValue: "doc"))])
+        XCTAssertGreaterThan(proxy.lineIndexRebuildCount, initialRebuilds)
+
+        // Shrinking back clamps selection cleanly without undo registration.
+        coordinator.isUpdating = true
+        textView.textSelection = NSRange(location: endOff, length: 0)
+        textView.text = "ab"
+        coordinator.isUpdating = false
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 2, length: 0))
+        XCTAssertEqual(MarkdownTextView.textStorage(of: textView)?.string, "ab")
+    }
+
     private func makeFixture(source: String) throws
         -> (NSWindow, MarkdownSTTextView, MarkdownTextViewCoordinator)
     {
