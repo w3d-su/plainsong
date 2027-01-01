@@ -647,6 +647,9 @@ break closes on the next line. The closing fence always ends with a line break o
 there, so a blank line or the document's final line break after the selection stays. The
 fences use the line's own terminator. Selecting a whole block, fences included, unwraps it.
 
+In single-file mode, New file refuses a file with unsaved text or unpublished editor input,
+under any spelling of its name.
+
 All commands appear in the menu bar (Format menu) — menu first, shortcut second, so they
 are discoverable and scriptable. Format menu actions route through the AppKit responder
 chain so commands apply to the focused editor in the key window; if focus is in the

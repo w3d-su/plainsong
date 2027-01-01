@@ -72,20 +72,54 @@ extension AppState {
         try refuseWindowFileOpenIfNeeded()
         try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
         // Unsaved text for the chosen file would be written over the new empty file, or lost.
-        let stateURL = url.standardizedFileURL
-        let dirtyOwner = registry.sessions(from: [
-            .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .windowDocuments,
-        ]).first { session in
-            guard session.isDirty, let ownedURL = sessionStateURL(for: session) else { return false }
-            return exactFileURLSpellingMatches(ownedURL, stateURL)
-        }
-        guard dirtyOwner == nil else {
-            throw AppStateError.duplicateSessionOwnership(url)
+        if let owner = try unsavedSession(owning: url) {
+            throw owner.isDirty
+                ? AppStateError.duplicateSessionOwnership(url)
+                : AppStateError.pendingEditorSource(url)
         }
         try closeWorkspaceForReplacement()
         try SecurityScopedAccess.withAccess(to: url) {
             try Data().write(to: url, options: [.atomic])
         }
         try open(url: url, rememberAsLastOpened: true, preserveWorkspace: false)
+    }
+}
+
+@MainActor
+private extension AppState {
+    /// The document whose unsaved text belongs to the file that `url` names. The save panel can
+    /// name it in another letter case, in another Unicode form or through an alias of its folder.
+    func unsavedSession(owning url: URL) throws -> DocumentSession? {
+        // `open` needs the same location, so a folder that refuses it must fail before the write.
+        guard let chosen = try? WorkspaceFileSystemLocation(fileURL: url) else {
+            throw MarkdownFileStoreError.unwritable(url)
+        }
+        let parentIsCaseSensitive =
+            (try? WorkspaceNoFollowItemInspector.parentIsCaseSensitive(of: chosen)) ?? false
+        let replacedIdentity: WorkspaceFileSystemIdentity? =
+            if case let .regular(identity) = WorkspaceNoFollowFileInspector.status(at: chosen) { identity } else { nil }
+
+        return workspaceSaveCopyOwnershipCandidates().first { session in
+            // Text that an input method is composing has not reached the document yet.
+            guard session.isDirty || hasPendingEditorSource(for: session) else { return false }
+            if let replacedIdentity, retainedFileIdentity(of: session) == replacedIdentity { return true }
+            guard let ownedURL = sessionStateURL(for: session) else { return false }
+            // Without a retained location the URL may still name its folder through an alias.
+            let location = retainedManagedSessionLocation(for: session)
+                ?? (try? WorkspaceFileSystemLocation(fileURL: ownedURL))
+            return workspaceSaveCopyFileURLsMayAlias(
+                location?.fileURL ?? ownedURL,
+                chosen.fileURL,
+                parentIsCaseSensitive: parentIsCaseSensitive
+            )
+        }
+    }
+
+    func retainedFileIdentity(of session: DocumentSession) -> WorkspaceFileSystemIdentity? {
+        if let binding = anchoredSessionFileBinding(for: session) { return binding.identity }
+        guard case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[ObjectIdentifier(session)] else {
+            return nil
+        }
+        return proof.identity
     }
 }
