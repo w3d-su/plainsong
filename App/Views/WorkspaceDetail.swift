@@ -45,16 +45,18 @@ struct EditorWorkspace: View {
                 let title = "Close “\(missing.fileURL.lastPathComponent)” without saving a copy?"
                 let msg = "This file is no longer on disk."
                 NoticeBar(tone: .critical, systemImage: "exclamationmark.octagon.fill", message: msg) {
-                    Button("Close") { confirmCloseMissing = true }; Button("Save Copy…") {
-                        appState.saveMissingFileCopy()
-                    }
+                    Button("Close") { confirmCloseMissing = true }
+                    Button("Save Copy…") { appState.saveMissingFileCopy() }
                 }.confirmationDialog(title, isPresented: $confirmCloseMissing, titleVisibility: .visible) {
                     Button("Close Without Saving", role: .destructive) { appState.closeMissingFile() }
                     Button("Save Copy…") { appState.saveMissingFileCopy() }; Button("Cancel", role: .cancel) {}
                 } message: { Text(detail) }.columnRow()
             } else if ws.externalChangePrompt != nil {
-                let msg = "This file changed on disk."
-                NoticeBar(tone: .caution, systemImage: "exclamationmark.triangle.fill", message: msg) {
+                NoticeBar(
+                    tone: .caution,
+                    systemImage: "exclamationmark.triangle.fill",
+                    message: "This file changed on disk."
+                ) {
                     Button("Keep Mine") { appState.keepMineForExternallyChangedFile() }
                     Button("Reload") { appState.reloadExternallyChangedFile() }
                 }.columnRow()
@@ -75,16 +77,21 @@ struct EditorWorkspace: View {
                     .environmentObject(appState).fillFrame().workspaceFrameProbe("editor").clipped().zIndex(0)
                 if appState.isPreviewVisible {
                     Divider()
-                    PreviewPane(session: ses, controller: preview.controller { [appState, scrollCoordinator] ctrl in
-                        scrollCoordinator.connect(previewController: ctrl)
-                        ctrl.onPreviewScrolled = {
-                            if appState.preferences.typewriterSyncEnabled { scrollCoordinator.previewScrolled(to: $0) }
+                    PreviewPane(
+                        session: ses,
+                        controller: preview.controller { [weak appState, weak scrollCoordinator] ctrl in
+                            scrollCoordinator?.connect(previewController: ctrl)
+                            ctrl.onPreviewScrolled = {
+                                if appState?.preferences.typewriterSyncEnabled == true {
+                                    scrollCoordinator?.previewScrolled(to: $0)
+                                }
+                            }
+                            ctrl.onCheckboxToggled = {
+                                appState?.setTaskCheckbox(line: $0, checked: $1, version: $2, in: $3)
+                            }
+                            ctrl.onLinkClicked = { appState?.openPreviewLink($0) }
                         }
-                        ctrl.onCheckboxToggled = {
-                            appState.setTaskCheckbox(line: $0, checked: $1, version: $2, in: $3)
-                        }
-                        ctrl.onLinkClicked = { appState.openPreviewLink($0) }
-                    }).fillFrame().workspaceFrameProbe("preview").clipped().zIndex(1)
+                    ).fillFrame().workspaceFrameProbe("preview").clipped().zIndex(1)
                 }
             }
             Divider(); WorkspaceStatusBar(session: ses).columnRow()
@@ -208,13 +215,11 @@ private struct PreviewPane: View {
         case let .viewportChanged(line):
             guard isEditorScrollForwardingEnabled, scrollOwner != .preview else { return }
             claimedScrollOwner = .editor; scrollOwnerDeadline = now() &+ Self.ownerDecayNanoseconds
-            if let ov = previewScrollDeliveryOverride { ov(line, false, nil) { _ in } } else {
-                previewController?.scrollToLine(line, animated: false)
-            }
+            if let ov = previewScrollDeliveryOverride {
+                ov(line, false, nil) { _ in }
+            } else { previewController?.scrollToLine(line, animated: false) }
         case let .navigation(line, docID):
-            if scrollOwner == .preview {
-                claimedScrollOwner = .preview; scrollOwnerDeadline = now() &+ Self.ownerDecayNanoseconds
-            }
+            if scrollOwner == .preview { scrollOwnerDeadline = now() &+ Self.ownerDecayNanoseconds }
             previewScrollRequestID &+= 1; let reqID = previewScrollRequestID, owner = scrollOwner, id = docID.rawValue
             let done: @MainActor (Bool) -> Void = { [weak self] ok in
                 guard let self, reqID == previewScrollRequestID else { return }

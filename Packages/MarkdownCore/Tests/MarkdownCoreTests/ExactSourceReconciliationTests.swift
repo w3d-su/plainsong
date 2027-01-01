@@ -182,4 +182,26 @@ final class ExactSourceReconciliationTests: XCTestCase {
             proposed: "abYd"
         ), "xabYd")
     }
+
+    func testLargeDocumentCommonWindowReconciliationMatchesEdgeUnicodeAndConflictSemantics() {
+        let padding = String(repeating: "alpha 繁體中文 🧪 line\n", count: 200)
+        let base = "AoldB" + padding + "ColdD"
+        let currentPrefix = "A\u{1F9EA}B" + padding + "ColdD"
+        let proposedPrefix = "Aold\u{81FA}e\u{0301}B" + padding + "ColdD"
+        XCTAssertEqual(
+            ExactSourceText.reconciling(base: base, current: currentPrefix, proposed: proposedPrefix),
+            "A\u{1F9EA}\u{81FA}e\u{0301}B" + padding + "ColdD"
+        )
+
+        let currentTail = "AoldB" + padding + "CnewD"
+        let proposedTail = "AoldB" + padding + "Cold!"
+        XCTAssertEqual(
+            ExactSourceText.reconciling(base: base, current: currentTail, proposed: proposedTail),
+            "AoldB" + padding + "Cnew!"
+        )
+
+        let conflictingA = "AoldB" + padding + "CXXXD"
+        let conflictingB = "AoldB" + padding + "CYYYD"
+        XCTAssertNil(ExactSourceText.reconciling(base: base, current: conflictingA, proposed: conflictingB))
+    }
 }

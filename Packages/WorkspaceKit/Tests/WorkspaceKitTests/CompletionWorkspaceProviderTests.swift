@@ -191,6 +191,21 @@ final class CompletionWorkspaceProviderTests: XCTestCase {
         XCTAssertFalse(workspace.frontmatterKeys.contains("b_key"))
     }
 
+    func testHeadingAnchorsStreamingScannerHandlesFrontmatterFencesNewlinesAndUnicode() {
+        let text = "\u{FEFF}---\ntitle: Skip\n# Not a heading\n---\r\n"
+            + "# Hello_World -- 2026!\r\n"
+            + "   ```md\n# Inside Backtick Fence\n   ```\n"
+            + "~~~swift\r# Inside Tilde Fence\r~~~\u{2028}"
+            + "## 繁體中文 Title\u{2029}"
+            + "####### Too Deep\n"
+            + "###NoSpace\n"
+            + "###   Clean  Heading  \n"
+        XCTAssertEqual(
+            CompletionWorkspaceProvider.headingAnchors(in: text),
+            ["#hello-world-2026", "#繁體中文-title", "#clean-heading"]
+        )
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("CompletionWorkspaceProviderTests")

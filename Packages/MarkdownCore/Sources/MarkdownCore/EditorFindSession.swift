@@ -33,7 +33,9 @@ public struct EditorFindSession: Equatable, Sendable {
         in text: String, query: TextSearchQuery, caretAnchorUTF16: Int = 0, preferredOrdinal: Int? = nil
     ) -> Self {
         Self(
-            engineResults: TextSearchEngine.matches(in: text, query: query, limit: EditorFindLimits.engineMatchLimit),
+            engineResults: TextSearchEngine.runMatches(
+                in: text, query: query, limit: EditorFindLimits.engineMatchLimit, includePreview: false
+            ),
             query: query, caretAnchorUTF16: caretAnchorUTF16, preferredOrdinal: preferredOrdinal
         )
     }
@@ -47,18 +49,11 @@ public struct EditorFindSession: Equatable, Sendable {
     }
 
     public func withUnresolvedCurrent(caretAnchorUTF16: Int) -> Self {
-        copy(
-            caret: caretAnchorUTF16,
-            ordinal: nil,
-            unresolved: true
-        )
+        copy(caret: caretAnchorUTF16, ordinal: nil, unresolved: true)
     }
 
     public func withCurrentOrdinal(_ ordinal: Int, caretAnchorUTF16: Int) -> Self {
-        copy(
-            caret: caretAnchorUTF16,
-            ordinal: ordinal
-        )
+        copy(caret: caretAnchorUTF16, ordinal: ordinal)
     }
 
     public func next() -> Self {
@@ -76,11 +71,8 @@ public struct EditorFindSession: Equatable, Sendable {
         if let currentOrdinal {
             startIndex = currentOrdinal - 1; offset = wrapped
         } else {
-            let resolved = Self.ordinal(
-                nearestTo: caretAnchorUTF16,
-                preferring: steps > 0 ? .next : .previous,
-                in: matches
-            )
+            let pref: EditorFindAnchorPreference = steps > 0 ? .next : .previous
+            let resolved = Self.ordinal(nearestTo: caretAnchorUTF16, preferring: pref, in: matches)
                 ?? (steps > 0 ? 1 : total)
             startIndex = resolved - 1; offset = wrapped - (steps > 0 ? 1 : -1)
         }

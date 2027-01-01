@@ -22,6 +22,29 @@ final class MarkdownSTTextView: STTextView {
         storedLineIndexCache?.reset(); storedLineIndexCache = nil
     }
 
+    /// Replaces storage in place without `STTextView.replaceCharacters` copies or deferred scroll layout.
+    override var text: String? {
+        get { super.text }
+        set {
+            guard let storage = (textContentManager as? NSTextContentStorage)?.textStorage
+            else { super.text = newValue; return }
+            let source = newValue ?? "", prev = selectedRange().location
+            let mgr = undoManager, restoreUndo = mgr?.isUndoRegistrationEnabled == true
+            if restoreUndo { mgr?.disableUndoRegistration() }
+            defer { if restoreUndo { mgr?.enableUndoRegistration() } }
+            resetTypingAttributes(); let attrs = typingAttributes
+            storage.beginEditing(); storage.replaceCharacters(in: NSRange(0, storage.length), with: source)
+            if storage.length > 0 { storage.setAttributes(attrs, range: NSRange(0, storage.length)) }
+            storage.endEditing()
+            let docStart = textContentManager.documentRange.location
+            let off = prev == NSNotFound ? 0 : min(max(0, prev), storage.length)
+            let range = NSTextRange(location: textContentManager.location(docStart, offsetBy: off) ?? docStart)
+            let sel = NSTextSelection(range: range, affinity: .downstream, granularity: .character)
+            textLayoutManager.textSelections = [sel]; needsLayout = true; needsDisplay = true
+            NotificationCenter.default.post(name: STTextView.textDidChangeNotification, object: self)
+        }
+    }
+
     var lineNumberGutter: EditorLineNumberGutterView?
     var editorSelectionColor: NSColor? {
         didSet { if editorSelectionColor != oldValue { refreshEditorSelectionColor() } }
@@ -159,9 +182,7 @@ final class MarkdownSTTextView: STTextView {
         let inserted = (string as? NSAttributedString)?.string ?? string as? String
         if NSMaxRange(insRange) <= text.length, let inserted,
            ExactSourceText.matches(text.substring(with: insRange), inserted)
-        {
-            textSelection = NSRange(NSMaxRange(insRange), 0)
-        }
+        { textSelection = NSRange(NSMaxRange(insRange), 0) }
     }
 
     override func moveLeft(_ sender: Any?) {
@@ -200,9 +221,8 @@ extension MarkdownSTTextView {
     func confirmPotentialMarkedTextReplacementRange(_ range: NSRange) {
         guard let cand = markedTextReplacementRange, !isMarkedTextReplacementRangeConfirmed,
               range.location != NSNotFound else { return }
-        if range.length > 0 || range.location != cand.location {
-            markedTextReplacementRange = NSRange(range.location, 0)
-        }
+        if range.length > 0 || range.location != cand
+            .location { markedTextReplacementRange = NSRange(range.location, 0) }
         isMarkedTextReplacementRangeConfirmed = true
     }
 
@@ -255,11 +275,8 @@ extension MarkdownSTTextView {
     private func restoreMarkedTextIfInputContextDiscarded(_ snapshot: MarkedTextLocalSnapshot?, after event: NSEvent) {
         guard let snap = snapshot, !hasMarkedText(),
               let storage = (textContentManager as? NSTextContentStorage)?.textStorage?.mutableString else { return }
-        let strays: [String] = switch event.keyCode {
-        case 49: [" "]
-        case 36, 76: ["\n", "\r"]
-        default: []
-        }
+        let strays: [String] = event.keyCode == 49 ? [" "]
+            : (event.keyCode == 36 || event.keyCode == 76 ? ["\n", "\r"] : [])
         let baseLen = snap.totalUTF16Length - snap.range.length
         let preLen = (snap.prefixSlice as NSString).length, sufLen = (snap.suffixSlice as NSString).length
         guard let repLen = ([""] + strays).compactMap({ rep -> Int? in

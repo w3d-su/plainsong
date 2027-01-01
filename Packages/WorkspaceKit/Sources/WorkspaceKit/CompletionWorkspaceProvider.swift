@@ -14,12 +14,9 @@ public struct CompletionWorkspaceBase: Sendable, Equatable {
         currentFilePath: String, currentFileKind: FileKind?,
         markdownFilePaths: [String], imageFilePaths: [String], frontmatterKeys: [String]
     ) {
-        (self.currentFilePath, self.currentFileKind) = (currentFilePath, currentFileKind)
-        (self.markdownFilePaths, self.imageFilePaths, self.frontmatterKeys) = (
-            markdownFilePaths,
-            imageFilePaths,
-            frontmatterKeys
-        )
+        self.currentFilePath = currentFilePath; self.currentFileKind = currentFileKind
+        self.markdownFilePaths = markdownFilePaths; self.imageFilePaths = imageFilePaths
+        self.frontmatterKeys = frontmatterKeys
     }
 }
 
@@ -33,9 +30,8 @@ public struct CompletionWorkspaceProvider: Sendable {
         rootURL: URL, currentFileURL: URL, currentText: String, snapshot: WorkspaceFileSnapshot
     ) throws -> CompletionWorkspace {
         let root = try WorkspaceFileSystemRootAuthority(rootURL: rootURL)
-        guard let loc = try? root.canonicalizedLocation(forFileURL: currentFileURL) else {
-            throw CompletionWorkspaceProviderError.currentFileOutsideWorkspace
-        }
+        guard let loc = try? root.canonicalizedLocation(forFileURL: currentFileURL)
+        else { throw CompletionWorkspaceProviderError.currentFileOutsideWorkspace }
         return try workspace(
             rootAuthority: root,
             currentFileLocation: loc,
@@ -106,14 +102,9 @@ public struct CompletionWorkspaceProvider: Sendable {
     }
 
     private func entries(in node: WorkspaceFileNode) -> [WorkspaceFileSnapshot.Entry] {
-        node.children.flatMap { ch in
-            [.init(
-                relativePath: ch.relativePath,
-                kind: ch.kind,
-                identity: ch.id,
-                contentModificationDate: ch.contentModificationDate
-            )]
-                + entries(in: ch)
+        node.children.flatMap {
+            [.init(relativePath: $0.relativePath, kind: $0.kind, identity: $0.id,
+                   contentModificationDate: $0.contentModificationDate)] + entries(in: $0)
         }
     }
 
@@ -128,9 +119,7 @@ public struct CompletionWorkspaceProvider: Sendable {
                 try Task.checkCancellation()
                 guard let text = try Self.frontmatterPrefixTextThrowing(rootAuthority: root, relativePath: path)
                 else { continue }
-                for key in Self.frontmatterKeys(in: text) where seen.insert(key).inserted {
-                    keys.append(key)
-                }
+                keys.append(contentsOf: Self.frontmatterKeys(in: text).filter { seen.insert($0).inserted })
             }
         }
         return keys
@@ -150,16 +139,10 @@ extension CompletionWorkspaceProvider {
         else { return nil }
         let truncated = peek.metadata.byteCount > Int64(peek.data.count)
         if truncated, let text = decodeComplete(peek.data, truncated: true),
-           MarkdownFenceScanner.frontmatter(in: text) != nil
-        {
-            return text
-        }
-        let res: WorkspaceAnchoredFileSystem.ReadResult
-        if truncated {
-            guard let full = try readPrefix(rootAuthority, relativePath, limit: siblingFrontmatterPrefixByteLimit)
-            else { return nil }
-            res = full
-        } else { res = peek }
+           MarkdownFenceScanner.frontmatter(in: text) != nil { return text }
+        guard let res = truncated
+            ? try readPrefix(rootAuthority, relativePath, limit: siblingFrontmatterPrefixByteLimit) : peek
+        else { return nil }
         return decodeComplete(res.data, truncated: res.metadata.byteCount > Int64(res.data.count))
     }
 
@@ -170,10 +153,8 @@ extension CompletionWorkspaceProvider {
     static func decodedUTF8Prefix(_ data: Data, mayEndInsideScalar: Bool) -> String? {
         if let text = String(data: data, encoding: .utf8) { return text }
         guard mayEndInsideScalar else { return nil }
-        for drop in 1 ... 3 where data.count > drop {
-            if let text = String(data: data.dropLast(drop), encoding: .utf8) { return text }
-        }
-        return nil
+        return (1 ... 3).lazy.filter { data.count > $0 }
+            .compactMap { String(data: data.dropLast($0), encoding: .utf8) }.first
     }
 
     static func frontmatterKeys(in text: String) -> [String] {
@@ -190,29 +171,42 @@ extension CompletionWorkspaceProvider {
                   let colon = trimmed.firstIndex(of: ":") else { continue }
             let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces)
             if !key.isEmpty { keys.append(key) }
-            if isBlockScalar(trimmed[trimmed.index(after: colon)...].trimmingCharacters(in: .whitespaces)) {
-                blockIndent = indent
-            }
+            let rest = trimmed[trimmed.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if isBlockScalar(rest) { blockIndent = indent }
         }
         return keys
     }
 
     static func headingAnchors(in text: String) -> [String] {
-        let body: Substring = if let fm = MarkdownFenceScanner.frontmatter(in: text) {
-            text[String.Index(
-                utf16Offset: min(fm.range.location + fm.range.length, (text as NSString).length),
-                in: text
-            )...]
-        } else { text.first == "\u{FEFF}" ? text.dropFirst() : text[...] }
-        var anchors: [String] = [], openFence: (ch: Character, count: Int)?
-        for line in body.split(whereSeparator: \.isNewline) {
-            if updateFence(&openFence, line: line) { continue }
-            let count = line.prefix { $0 == "#" }.count
-            guard (1 ... 6).contains(count), line.dropFirst(count).first?.isWhitespace == true else { continue }
-            let anchor = slug(line.dropFirst(count).trimmingCharacters(in: .whitespaces))
-            if !anchor.isEmpty { anchors.append("#\(anchor)") }
+        let startIdx: String.Index = if let fm = MarkdownFenceScanner.frontmatter(in: text) {
+            String.Index(utf16Offset: min(fm.range.location + fm.range.length, (text as NSString).length), in: text)
+        } else { text.first == "\u{FEFF}" ? text.index(after: text.startIndex) : text.startIndex }
+        var anchors: [String] = [], openFence: (ch: UInt8, count: Int)?
+        var copy = text; copy.makeContiguousUTF8()
+        let startOff = copy.utf8.distance(from: copy.startIndex, to: startIdx)
+        copy.withUTF8 { buf in
+            var pos = startOff
+            while pos < buf.count {
+                let (end, next) = nextHeadingLineBounds(in: buf, from: pos)
+                if end > pos { processHeadingLine(buf[pos ..< end], openFence: &openFence, anchors: &anchors) }
+                pos = next
+            }
         }
         return anchors
+    }
+
+    private static func nextHeadingLineBounds(in buf: UnsafeBufferPointer<UInt8>, from start: Int) -> (Int, Int) {
+        let len = buf.count
+        for idx in start ..< len {
+            let byte = buf[idx]
+            if (0x0A ... 0x0D).contains(byte) {
+                return (idx, idx + (byte == 0x0D && idx + 1 < len && buf[idx + 1] == 0x0A ? 2 : 1))
+            }
+            if byte == 0xC2, idx + 1 < len, buf[idx + 1] == 0x85 { return (idx, idx + 2) }
+            if byte == 0xE2, idx + 2 < len, buf[idx + 1] == 0x80,
+               buf[idx + 2] == 0xA8 || buf[idx + 2] == 0xA9 { return (idx, idx + 3) }
+        }
+        return (len, len)
     }
 
     private static func readPrefix(
@@ -249,40 +243,65 @@ extension CompletionWorkspaceProvider {
     private static func isBlockScalar(_ val: String) -> Bool {
         guard let ch = val.first, ch == "|" || ch == ">" else { return false }
         let rest = val.dropFirst()
-        return rest.allSatisfy { $0 == "-" || $0 == "+" || ("1" ... "9").contains($0) } || rest.first?
-            .isWhitespace == true || rest.contains("#")
+        return rest.allSatisfy { $0 == "-" || $0 == "+" || ("1" ... "9").contains($0) }
+            || rest.first?.isWhitespace == true || rest.contains("#")
     }
 
-    private static func updateFence(_ fence: inout (ch: Character, count: Int)?, line: Substring) -> Bool {
-        let trimmed = line.drop { $0 == " " || $0 == "\t" }
+    private static func processHeadingLine(
+        _ line: Slice<UnsafeBufferPointer<UInt8>>, openFence: inout (ch: UInt8, count: Int)?, anchors: inout [String]
+    ) {
+        if updateFence(&openFence, line: line) { return }
+        guard line.first == 0x23 else { return }
+        let afterHashes = line.firstIndex { $0 != 0x23 } ?? line.endIndex
+        guard (1 ... 6).contains(afterHashes - line.startIndex), afterHashes < line.endIndex else { return }
+        let after = line[afterHashes]
+        if after < 0x80 {
+            guard after == 0x20 || after == 0x09 else { return }
+        } else if String(bytes: line[afterHashes...], encoding: .utf8)?.first?.isWhitespace != true { return }
+        if let anchor = headingAnchorSlug(line[afterHashes...]) { anchors.append(anchor) }
+    }
+
+    private static func updateFence(
+        _ fence: inout (ch: UInt8, count: Int)?, line: Slice<UnsafeBufferPointer<UInt8>>
+    ) -> Bool {
+        let pos = line.firstIndex { $0 != 0x20 && $0 != 0x09 } ?? line.endIndex
         if let cur = fence {
-            let count = trimmed.prefix { $0 == cur.ch }.count
-            if count >= cur.count, trimmed.dropFirst(count).allSatisfy({ $0 == " " || $0 == "\t" }) { fence = nil }
+            let end = line[pos...].firstIndex { $0 != cur.ch } ?? line.endIndex
+            if end - pos >= cur.count, line[end...].allSatisfy({ $0 == 0x20 || $0 == 0x09 }) { fence = nil }
             return true
         }
-        guard let ch = trimmed.first, ch == "`" || ch == "~" else { return false }
-        let count = trimmed.prefix { $0 == ch }.count
-        guard count >= 3, ch == "~" || !trimmed.dropFirst(count).contains("`") else { return false }
-        fence = (ch, count)
-        return true
+        guard pos < line.endIndex, line[pos] == 0x60 || line[pos] == 0x7E else { return false }
+        let ch = line[pos], end = line[pos...].firstIndex { $0 != ch } ?? line.endIndex
+        guard end - pos >= 3, ch == 0x7E || !line[end...].contains(0x60) else { return false }
+        fence = (ch, end - pos); return true
     }
 
-    private static func slug(_ heading: String) -> String {
-        var out = "", prevSep = false
+    private static func headingAnchorSlug(_ slice: Slice<UnsafeBufferPointer<UInt8>>) -> String? {
+        if !slice.contains(where: { $0 >= 0x80 }) { return asciiHeadingSlug(slice) }
+        guard let heading = String(bytes: slice, encoding: .utf8) else { return nil }
+        var out = "#", prevSep = false
         for sc in heading.lowercased().unicodeScalars {
             if CharacterSet.alphanumerics.contains(sc) {
-                out.unicodeScalars.append(sc)
-                prevSep = false
-            } else if CharacterSet.whitespacesAndNewlines.contains(sc) || sc == "-" || sc == "_", !out.isEmpty,
-                      !prevSep
-            {
-                out.append("-")
-                prevSep = true
+                out.unicodeScalars.append(sc); prevSep = false
+            } else if CharacterSet.whitespacesAndNewlines.contains(sc) || sc == "-" || sc == "_",
+                      out.count > 1, !prevSep { out.append("-"); prevSep = true }
+        }
+        if out.hasSuffix("-") { out.removeLast() }
+        return out.count > 1 ? out : nil
+    }
+
+    private static func asciiHeadingSlug(_ body: Slice<UnsafeBufferPointer<UInt8>>) -> String? {
+        var out: [UInt8] = [0x23]; out.reserveCapacity(body.count + 1); var prevSep = false
+        for byte in body {
+            if (0x30 ... 0x39).contains(byte) || (0x61 ... 0x7A).contains(byte) {
+                out.append(byte); prevSep = false
+            } else if (0x41 ... 0x5A).contains(byte) {
+                out.append(byte | 0x20); prevSep = false
+            } else if byte == 0x20 || byte == 0x09 || byte == 0x2D || byte == 0x5F, out.count > 1, !prevSep {
+                out.append(0x2D); prevSep = true
             }
         }
-        while out.hasSuffix("-") {
-            out.removeLast()
-        }
-        return out
+        if out.last == 0x2D { out.removeLast() }
+        return out.count > 1 ? String(bytes: out, encoding: .utf8) : nil
     }
 }

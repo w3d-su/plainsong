@@ -137,8 +137,8 @@ enum EditorPerformanceProbe {
         expectedNativeInput: Bool, iterations: Int, fixturePrefix: String = ""
     ) throws -> TypingHotPathResult {
         try autoreleasepool {
-            let tv = STTextView(frame: .zero); tv.text = fixturePrefix + fixtureText; tv.textSelection = NSRange(0, 0)
-            defer { tv.text = "" }
+            let tv = MarkdownSTTextView(frame: .zero); tv.text = fixturePrefix + fixtureText
+            tv.textSelection = NSRange(0, 0); defer { tv.text = "" }
             guard let range = NSTextRange(tv.selectedRange(), in: tv.textContentManager)
             else { throw ProbeError.missingTextRange }
             let guardState = EditingBehaviorGuard(); var maxMs = 0.0, mismatches = 0
@@ -161,7 +161,7 @@ enum EditorPerformanceProbe {
         highlightService: MarkdownHighlightService = MarkdownHighlightService()
     ) async throws -> VisibleRangeHighlightUpdateResult {
         struct Setup { let edited: String, len: Int, sel: NSRange, scroll: NSScrollView, tv: MarkdownSTTextView }
-        let setup: Setup = try autoreleasepool {
+        var setup: Setup? = try autoreleasepool {
             let ns = fixtureText as NSString, edit = NSRange(editLocation, 0).clamped(toLength: ns.length)
             let edited = ns.replacingCharacters(in: edit, with: insertion), len = (edited as NSString).length
             let sel = NSRange(edit.location + (insertion as NSString).length, 0).clamped(toLength: len)
@@ -176,16 +176,19 @@ enum EditorPerformanceProbe {
         }
         let start = DispatchTime.now().uptimeNanoseconds, hl = MarkdownSyntaxHighlighter.self
         let res = await highlightService.highlight(
-            setup.edited, fileKind: fileKind, visibleRange: visibleRange.clamped(toLength: setup.len), theme: .standard,
-            fontName: hl.systemMonospacedFontName, fontSize: hl.defaultFont.pointSize,
-            developmentPresentation: developmentPresentation, selection: setup.sel
+            setup!.edited, fileKind: fileKind, visibleRange: visibleRange.clamped(toLength: setup!.len),
+            theme: .standard, fontName: hl.systemMonospacedFontName, fontSize: hl.defaultFont.pointSize,
+            developmentPresentation: developmentPresentation, selection: setup!.sel
         )
         return autoreleasepool {
-            let styled = HighlightedText(revision: 1, result: res)
-            let didApply = MarkdownTextView.applyHighlightedText(styled, to: setup.tv)
-            setup.scroll.displayIfNeeded()
+            let current = setup!; setup = nil
+            let didApply = MarkdownTextView.applyHighlightedText(
+                HighlightedText(revision: 1, result: res),
+                to: current.tv
+            )
+            current.scroll.displayIfNeeded()
             let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-            let selAfter = setup.tv.selectedRange(); setup.tv.text = ""; setup.scroll.documentView = nil
+            let selAfter = current.tv.selectedRange(); current.tv.text = ""; current.scroll.documentView = nil
             return .init(elapsedMilliseconds: ms, highlightedRange: res.range,
                          didApplyHighlight: didApply, selectionAfterApply: selAfter)
         }
@@ -206,18 +209,16 @@ struct EditorNavigationContext {
     let isDocumentTextInstalled: Bool, documentTextUTF16Length: Int, hasMarkedText, isAttached: Bool
 }
 
-enum EditorNavigationPendingReason: Equatable {
-    case documentMismatch, markedText, documentTextNotInstalled, notAttached
+enum EditorNavigationPendingReason: Equatable { case documentMismatch, markedText, documentTextNotInstalled,
+                                                     notAttached
 }
 
 enum EditorNavigationDecision: Equatable {
-    case noRequest, pending(EditorNavigationPendingReason)
-    case rejected(EditorNavigationRequest), ready(EditorNavigationRequest)
+    case noRequest, pending(EditorNavigationPendingReason), rejected(EditorNavigationRequest),
+         ready(EditorNavigationRequest)
 }
 
-enum EditorNavigationCommandObservation: Equatable {
-    case ignored, acceptedNavigation, acceptedCancellation
-}
+enum EditorNavigationCommandObservation: Equatable { case ignored, acceptedNavigation, acceptedCancellation }
 
 /// Keeps request ordering and range validation independent from AppKit effects.
 struct EditorNavigationStateMachine {
@@ -346,18 +347,17 @@ extension MarkdownTextViewCoordinator {
             }
             isUpdating = prevUpdating; isApplyingNavigation = false
         }
-        let prevFocus = Self.focusOwner(of: win.firstResponder)
+        let prevFocus = Self.focusOwner(of: win.firstResponder), sel = request.selection, doc = request.documentIdentity
         let effects = EditorNavigationEffects(
-            applySelection: { sel in
-                textView.textSelection = sel; textView.needsDisplay = true; textView.needsLayout = true
-                return textView.selectedRange() == sel
+            applySelection: { rng in
+                textView.textSelection = rng; textView.needsDisplay = true; textView.needsLayout = true
+                return textView.selectedRange() == rng
             },
             scrollRangeToVisible: { textView.scrollRangeToVisible($0) },
             focusEditor: {
                 win.firstResponder === textView || (win.makeFirstResponder(textView) && win.firstResponder === textView)
             }
         )
-        let sel = request.selection, doc = request.documentIdentity
         guard effects.perform(selection: sel, shouldFocusEditor: request.shouldFocusEditor) else { return false }
         scrollProxy?.emitNavigationLine(containingUTF16Offset: sel.location, documentIdentity: doc, in: textView)
         if !request.shouldFocusEditor { restoreFocusOwner(prevFocus, in: win, editor: textView) }
@@ -376,7 +376,7 @@ extension MarkdownTextViewCoordinator {
 
     func restoreFocusOwner(_ owner: NSResponder?, in window: NSWindow, editor textView: STTextView) {
         guard let owner, owner !== textView, window.firstResponder !== owner else { return }
-        if let ctrl = owner as? NSControl, let ed = ctrl.currentEditor(), window.firstResponder === ed { return }
+        if let ed = (owner as? NSControl)?.currentEditor(), window.firstResponder === ed { return }
         _ = window.makeFirstResponder(owner)
     }
 }
