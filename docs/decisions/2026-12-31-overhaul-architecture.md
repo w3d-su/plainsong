@@ -1,45 +1,48 @@
-# Architectural overhaul: hot-path redesign, 50.2% LOC consolidation, and unlimited-time technical re-evaluation
+# Architectural overhaul: hot-path redesign, 50.0% LOC consolidation, and unlimited-time technical re-evaluation
 
 ## Executive Decision Summary
 
-On branch `phase3-top-tier-overhaul` (base `0ee9e8bb` → `feae0f9c`), Plainsong adopted a
-repository-wide architectural overhaul combining algorithmic hot-path redesign, structural
-consolidation across all 11 first-party production subsystems, and targeted security and
-correctness hardening, while preserving strict layering (`project-reference.md` §17.3),
-the zero-new-dependency policy (§2, §17.7), Swift 6 strict concurrency without
-`DispatchQueue.global` (§17.9), and the 400-line file ceiling (§17.10).
+On branch `phase3-top-tier-overhaul` (base `0ee9e8bb` → `5b8a45c1`, with release
+benchmark evidence recorded in
+[`docs/perf/2027-01-01-overhaul-release-gates.md`](../perf/2027-01-01-overhaul-release-gates.md)),
+Plainsong adopted a repository-wide architectural overhaul combining algorithmic hot-path
+redesign, structural consolidation across all 11 first-party production subsystems, and
+targeted security, memory-retention, and correctness hardening, while preserving strict
+layering (`project-reference.md` §17.3), the zero-new-dependency policy (§2, §17.7),
+Swift 6 strict concurrency without `DispatchQueue.global` (§17.9), and the 400-line file
+ceiling (§17.10).
 
-### Verified Codebase Footprint (`0ee9e8bb` → `feae0f9c`)
+### Verified Codebase Footprint (`0ee9e8bb` → `5b8a45c1`)
 
 First-party production source across `.swift`, `.c`, `.h`, `.ts`, `.css`, and `.html`
 (excluding vendored C grammars under `Packages/SyntaxKit/Sources/TreeSitter*` and
 generated bundles under `App/Resources/preview/`):
 
-| Subsystem | Baseline (`0ee9e8bb`) | Overhaul (`feae0f9c`) | Net LOC Change |
+| Subsystem | Baseline (`0ee9e8bb`) | Overhaul (`5b8a45c1`) | Net LOC Change |
 | --- | ---: | ---: | ---: |
-| `Packages/MarkdownCore/Sources` | 68 files / 12,230 LOC | 36 files / 7,562 LOC | −4,668 (−38.2%) |
-| `Packages/SyntaxKit/Sources/SyntaxKit` | 11 files / 2,338 LOC | 6 files / 1,196 LOC | −1,142 (−48.8%) |
+| `Packages/MarkdownCore/Sources` | 68 files / 12,230 LOC | 36 files / 7,600 LOC | −4,630 (−37.9%) |
+| `Packages/SyntaxKit/Sources/SyntaxKit` | 11 files / 2,338 LOC | 6 files / 1,202 LOC | −1,136 (−48.6%) |
 | `Packages/WorkspaceCore/Sources` | 8 files / 991 LOC | 7 files / 914 LOC | −77 (−7.8%) |
-| `Packages/EditorKit/Sources` | 105 files / 14,435 LOC | 26 files / 6,998 LOC | −7,437 (−51.5%) |
+| `Packages/EditorKit/Sources` | 105 files / 14,435 LOC | 26 files / 7,062 LOC | −7,373 (−51.1%) |
 | `Packages/EditorKitIOS/Sources` | 23 files / 2,133 LOC | 7 files / 1,202 LOC | −931 (−43.6%) |
 | `Packages/PreviewKit/Sources` | 46 files / 6,417 LOC | 15 files / 3,127 LOC | −3,290 (−51.3%) |
 | `preview-src/src` | 34 files / 5,411 LOC | 18 files / 2,581 LOC | −2,830 (−52.3%) |
-| `Packages/WorkspaceKit/Sources` | 60 files / 15,010 LOC | 36 files / 9,465 LOC | −5,545 (−36.9%) |
+| `Packages/WorkspaceKit/Sources` | 60 files / 15,010 LOC | 36 files / 9,549 LOC | −5,461 (−36.4%) |
 | `Packages/WorkspaceKitIOS/Sources` | 46 files / 6,838 LOC | 14 files / 3,761 LOC | −3,077 (−45.0%) |
-| `App` | 209 files / 40,979 LOC | 59 files / 16,291 LOC | −24,688 (−60.2%) |
+| `App` | 209 files / 40,979 LOC | 59 files / 16,302 LOC | −24,677 (−60.2%) |
 | `AppIOS` | 75 files / 12,087 LOC | 20 files / 6,127 LOC | −5,960 (−49.3%) |
-| **Total first-party source** | **685 files / 118,869 LOC** | **244 files / 59,224 LOC** | **−59,645 (−50.2%)** |
+| **Total first-party source** | **685 files / 118,869 LOC** | **244 files / 59,427 LOC** | **−59,442 (−50.01%)** |
 
-*(Including the unchanged 4-line `Packages/MarkdownCore/Sources/SourceTextBuffers/include/module.modulemap` gives 686 → 245 files and 118,873 → 59,228 LOC, identical −50.2% reduction.)*
+*(Including the unchanged 4-line `Packages/MarkdownCore/Sources/SourceTextBuffers/include/module.modulemap` gives 686 → 245 files and 118,873 → 59,431 LOC, −50.00% reduction.)*
 
-Key structural invariants upheld on `feae0f9c`:
+Key structural invariants upheld on `5b8a45c1`:
 
 - **File-size ceiling (§17.10):** **0** first-party production files exceed 400 lines (down
   from **43** files > 400 lines at `0ee9e8bb`, where the largest was 1,471 lines).
 - **Preview bundle budget (§7.4):** `App/Resources/preview/bundle.js` shrank from
-  **821,051 → 765,243 bytes** (−6.8%, well below the 1 MB ceiling), and `bundle.css` shrank
-  from **34,423 → 31,203 bytes** (−9.4%); lazily loaded `mermaid.js` remains unchanged at
-  3,457,964 bytes.
+  **821,051 → 765,246 bytes** (−6.8%, well below the 1 MB ceiling; bridge protocol v10),
+  and `bundle.css` shrank from **34,423 → 31,203 bytes** (−9.4%); lazily loaded
+  `mermaid.js` remains unchanged at 3,457,964 bytes.
 - **Frozen iOS C0 contracts (`docs/ios/contracts.md`):** **0-byte diff** vs `0ee9e8bb` on
   all 8 frozen seam files across `WorkspaceKitIOS` (`Contracts.swift`,
   `DocumentContracts.swift`, `ImageContracts.swift`), `PreviewKit`
