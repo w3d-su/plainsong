@@ -216,7 +216,8 @@ extension AppState {
     func hasStatefulRetainedAuthorityCollision(
         at canonicalURL: URL,
         candidateLocation: WorkspaceFileSystemLocation,
-        excludingRecoveryID: UUID? = nil
+        excludingRecoveryID: UUID? = nil,
+        retaining: (DocumentSession) -> Bool = { _ in true }
     ) -> Bool {
         if isWorkspaceMutationRecoveryCandidate(
             candidateLocation,
@@ -246,7 +247,9 @@ extension AppState {
                 || indeterminateSessionWrites[sessionIdentity] != nil
                 || indeterminateSessionWriteContexts[sessionIdentity] != nil
                 || indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
-            guard hasSessionState else { continue }
+            // A closing root prunes the state of a released owner. Count that owner above
+            // so we still distinguish it from a fence with no provable owner at all.
+            guard hasSessionState, retaining(session) else { continue }
 
             if indeterminateWorkspaceMutationSessions.contains(sessionIdentity) {
                 return true

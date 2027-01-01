@@ -46,7 +46,7 @@ extension AppState {
                     ?? URL(fileURLWithPath: "/")
             )
         }
-        let retirementPlans = workspaceRetirementPlans(for: sessionsToClose)
+        let retirementPlans = try workspaceRetirementPlans(for: sessionsToClose)
         var retiringSessionIdentities = Set(retirementPlans.map {
             ObjectIdentifier($0.session)
         })
@@ -104,8 +104,8 @@ extension AppState {
         )
     }
 
-    /// Whether `closeWorkspaceForReplacement()` leaves the session registered.
-    func survivesWorkspaceReplacement(_ session: DocumentSession) -> Bool {
+    /// Whether closing this workspace leaves the session in the warm cache.
+    func remainsWarmAfterWorkspaceReplacement(_ session: DocumentSession) -> Bool {
         isPreservedForAnotherWindow(session)
             || !workspaceSessionsForRootPreflight(
                 detachingSharedRoot: sharesWorkspaceRootWithAnotherWindow
@@ -160,9 +160,10 @@ private extension AppState {
 
     func workspaceRetirementPlans(
         for sessions: [DocumentSession]
-    ) -> [EditorDocumentRetirementPlan] {
+    ) throws -> [EditorDocumentRetirementPlan] {
         let workspaceAuthority = workspaceSearchRootAuthority
-        return sessions.compactMap { session in
+        var owners = retiredEditorDocumentSessions.mapValues(\.session)
+        return try sessions.compactMap { session in
             let sessionIdentity = ObjectIdentifier(session)
             guard let canonicalURL = sessionStateURL(for: session),
                   let retainedLocation = retainedManagedSessionLocation(for: session)
@@ -183,6 +184,11 @@ private extension AppState {
                 result.insert(installation)
             }
             guard !installations.isEmpty else { return nil }
+            // A second switch can arrive before the previous editor has let go. Refuse
+            // before transferring any scope or trying to retire two sessions at one URL.
+            if let owner = owners.updateValue(session, forKey: canonicalURL), owner !== session {
+                throw AppStateError.duplicateSessionOwnership(canonicalURL)
+            }
             let requiresWorkspaceAuthority: Bool = if retainedLocation.rootAuthority == workspaceAuthority {
                 true
             } else if case let .proven(proof)? =
