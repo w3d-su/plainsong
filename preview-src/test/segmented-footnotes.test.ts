@@ -96,7 +96,9 @@ describe("footnotes in segments", () => {
     ["CRLF", "x[^1]\r\n\r\n[^1]: one\r\n\r\n    more\r\n\r\n# Heading\r\n"],
     ["a lone CR", "x[^1]\n\n[^1]: one\r# Heading\n\nEnd.\n"],
   ])("equals a whole render with %s", async (_, text) => {
-    const document = `${text}\n${perf100.slice(0, 40_000).replace(/<!--.*?-->/gs, "")}`;
+    const padding = perf100.slice(0, 40_000);
+    expect(padding).not.toContain("<!--"); // This fixture must parse as both MD and MDX.
+    const document = `${text}\n${padding}`;
     for (const limits of [finest, coarse, undefined])
       for (const kind of ["md", "mdx"] as const)
         await expectEquivalent(new SegmentedRenderer(kind, limits), kind, document, "edge");
@@ -140,10 +142,11 @@ describe("footnotes in segments", () => {
     expect(html).not.toMatch(/\r(?!\n)/u);
   });
 
-  it("patches the page to what a fresh render shows", async () => {
+  // Keep all 600 edits, but give each independent group its own normal Vitest deadline.
+  it.each([1, 11, 21, 31, 41, 51])("patches the page like a fresh render from seed %i", async (first) => {
     registerHighlightLanguages();
     let patched = 0;
-    for (let seed = 1; seed <= 60; seed += 1) {
+    for (let seed = first; seed < first + 10; seed += 1) {
       const renderer = new SegmentedRenderer("md", finest),
         root = document.createElement("main");
       let shown: Awaited<ReturnType<SegmentedRenderer["renderPreview"]>>["segments"];
@@ -171,6 +174,6 @@ describe("footnotes in segments", () => {
         expect(root.innerHTML, JSON.stringify(text)).toBe(fresh.innerHTML);
       }
     }
-    expect(patched).toBeGreaterThan(150);
+    expect(patched).toBeGreaterThan(25);
   });
 });

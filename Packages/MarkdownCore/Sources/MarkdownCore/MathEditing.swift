@@ -298,7 +298,7 @@ enum MathInsertionContext {
         let first = units[indent]
         if [0x3E, 0x23, 0x7C].contains(first) { return true }
         if [0x2D, 0x2A, 0x2B].contains(first) { return indent + 1 < units.count && units[indent + 1].isSpaceOrTab }
-        let after = units[indent...].firstIndex { !$0.isASCIIDigit } ?? units.count
+        let after: Int = units[indent...].firstIndex { !$0.isASCIIDigit } ?? units.count
         return (1 ... 9).contains(after - indent) && after + 1 < units.count
             && (units[after] == 0x2E || units[after] == 0x29) && units[after + 1].isSpaceOrTab
     }

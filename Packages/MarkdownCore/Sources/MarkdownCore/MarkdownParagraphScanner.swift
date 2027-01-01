@@ -81,7 +81,7 @@ struct MarkdownParagraphScanner {
         var lineStart = start
         while lineStart < units.count {
             if let limit = stopAfterUTF16, lineStart > limit, scanner.leaf != .paragraph { break }
-            let end = units[lineStart...].firstIndex { $0 == 0x0A || $0 == 0x0D } ?? units.count
+            let end: Int = units[lineStart...].firstIndex { $0 == 0x0A || $0 == 0x0D } ?? units.count
             let isCRLF = end + 1 < units.count && units[end] == 0x0D && units[end + 1] == 0x0A
             let termEnd = end < units.count ? end + (isCRLF ? 2 : 1) : end
             scanner.process(start: lineStart, end: end, termEnd: termEnd)

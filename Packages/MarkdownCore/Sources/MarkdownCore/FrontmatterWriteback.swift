@@ -187,7 +187,8 @@ extension Frontmatter {
         let colonIdx: String.Index, keyToken: String, key: String
         if first == "\"" || first == "'" {
             guard let close = closingQuoteIndex(in: line, quote: first) else { return nil }
-            let idx = line[line.index(after: close)...].firstIndex { $0 != " " && $0 != "\t" } ?? line.endIndex
+            let idx: String.Index = line[line.index(after: close)...].firstIndex { $0 != " " && $0 != "\t" } ?? line
+                .endIndex
             guard idx < line.endIndex, line[idx] == ":", isIndicator(idx) else { return nil }
             colonIdx = idx
             keyToken = String(line[...close])

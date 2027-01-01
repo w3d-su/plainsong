@@ -354,7 +354,7 @@ private struct TextSearchLineCursor {
         while pos <= loc, pos < units.count {
             lineNumber += 1
             contentStart = pos
-            let end = units[pos...].firstIndex { $0 == 10 || $0 == 13 } ?? units.count
+            let end: Int = units[pos...].firstIndex { $0 == 10 || $0 == 13 } ?? units.count
             contentEnd = end
             nextLineStart = end < units.count
                 ? end + (units[end] == 13 && end + 1 < units.count && units[end + 1] == 10 ? 2 : 1)

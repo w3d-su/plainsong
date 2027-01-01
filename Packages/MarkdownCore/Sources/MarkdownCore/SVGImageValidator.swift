@@ -137,7 +137,7 @@ public enum SVGImageValidator {
         let after = src.index(idx, offsetBy: 2)
         guard let end = src.range(of: "?>", range: after ..< src.endIndex)?.upperBound
         else { return .failure(.malformed) }
-        let targetEnd = src[after...].firstIndex { $0.isWhitespace || $0 == "?" } ?? src.endIndex
+        let targetEnd: String.Index = src[after...].firstIndex { $0.isWhitespace || $0 == "?" } ?? src.endIndex
         let target = src[after ..< targetEnd].lowercased()
         guard target == "xml", allowsXMLDecl else { return .failure(.processingInstruction(target)) }
         let lowered = src[idx ..< end].lowercased()

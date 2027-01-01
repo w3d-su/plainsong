@@ -137,7 +137,7 @@ extension MarkdownParagraphScanner {
         guard start < end else { return nil }
         let first = units[start], len: Int
         if first.isASCIIDigit {
-            let digitsEnd = units[start ..< end].firstIndex { !$0.isASCIIDigit } ?? end
+            let digitsEnd: Int = units[start ..< end].firstIndex { !$0.isASCIIDigit } ?? end
             guard digitsEnd - start <= 9, digitsEnd < end,
                   units[digitsEnd] == 0x2E || units[digitsEnd] == 0x29 else { return nil }
             len = digitsEnd - start + 1
@@ -222,7 +222,7 @@ extension MarkdownParagraphScanner {
         if next + 1 < end, units[next] == 0x21, units[next + 1].isASCIILetter { return .containing(Self.htmlDeclClose) }
         let isClosing = next < end && units[next] == 0x2F, nameStart = isClosing ? next + 1 : next
         guard nameStart < end, units[nameStart].isASCIILetter else { return nil }
-        let nameEnd = units[nameStart ..< end]
+        let nameEnd: Int = units[nameStart ..< end]
             .firstIndex { !($0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2D) } ?? end
         let name = String(decoding: units[nameStart ..< nameEnd].map(\.asciiLowercased), as: UTF16.self)
         let after: UInt16? = nameEnd < end ? units[nameEnd] : nil
