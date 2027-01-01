@@ -10,22 +10,22 @@ used `0666 & ~umask` and `0644`.
 
 **Decision.**
 
-- Before the swap, a replacing write copies the original's extended attributes, extended
-  ACL (`acl_get_fd_np`/`acl_set_fd_np`) and creation date (`fgetattrlist`/`fsetattrlist`)
-  onto the prepared file, right after the `fchmod` and before the second `fsync` and exact
+- Before the swap, a replacing write copies the original's extended attributes, hidden flag,
+  creation date (`fgetattrlist`/`fsetattrlist`) and extended ACL (`acl_get_fd_np`/`acl_set_fd_np`)
+  onto the prepared file before the final `fchmod`, second `fsync` and exact
   verification, so the prepared metadata the transaction later compares already includes
   them. The copy is best effort: the bytes are what Save promises, and the shipped sandbox
   or the volume may refuse an attribute. `com.apple.macl`, `com.apple.provenance`,
   `com.apple.decmpfs` and the `com.apple.system.` namespace are system-owned per inode and
   are never copied.
 - A missing destination's staging file is created `0666`, letting the kernel apply the
-  umask; New File does the same. A replacement's staging file stays `0600` until it receives
-  the original's bits, so it is never briefly more permissive than the original.
+  umask. New File does the same. A replacement requests `0600`.
 
-**Corrected 2027-01-01.** The copy now runs before the `fchmod`: after it, a read-only file
-refused the attributes and lost its tags. The prepared file is still `0600` at that point. A file
-without an ACL no longer gains the entries its replacement inherited from the folder, and the
-hidden flag is kept.
+**Corrected 2027-01-01.** A replacement can inherit a folder rule that denies `writeextattr`,
+and umask `0222` can leave it at `0400`. Both lose Finder tags even when the original is writable.
+Before writing any bytes, clear the exclusive staging file's inherited ACL and set `0600` on
+its descriptor. These steps are best effort. Restore the original's ACL only after copying the
+attributes, hidden flag and creation date. The final mode remains required, even for `0000`.
 
 **Not changed.**
 
@@ -41,6 +41,8 @@ hidden flag is kept.
 `URLResourceValues.tagNames`), a custom and an empty attribute, the creation date and an
 `everyone allow` ACL survive a save that is proven to publish a new inode; a save to a
 missing destination publishes `0666 & ~umask`; the system-owned attribute names are skipped.
+Regression cases cover a read-only original under an inherited denial, a writable original
+under umask `0222` in a child process, and a hidden `0000` file with a restrictive ACL.
 `testCreatedFileModeFollowsTheUmask` covers New File. `ExactContentTests` still sees the
 replacement staging file at `0600`. `Scripts/check-single-file-save-sandbox.sh` now also sets
 an extended attribute on the probe document and requires it after two sandboxed saves

@@ -214,7 +214,6 @@ extension WorkspaceAnchoredFileSystem {
         if !staging.isSeparateDirectory, hooks.injectedFailure?(.createSiblingTemporary) != nil {
             throw SiblingStagingRefused()
         }
-        // `0600` for a replacement, `0666` under the umask for a new file.
         let descriptor = name.withCStringPreservingErrno {
             Darwin.openat(
                 staging.descriptor,
@@ -237,6 +236,7 @@ extension WorkspaceAnchoredFileSystem {
             }
             throw writeFailure(errorNumber: createError, otherwise: .unreadable)
         }
+        prepareStagingPermissions(on: descriptor, for: target)
         let (expectedBytes, expectedDigest) = source.snapshot()
         let expectedByteCount = Int64(expectedBytes.count)
         let createdMetadata: WorkspaceCoherentFileMetadata

@@ -288,6 +288,10 @@ revision.
   sibling staging. Any recovery artifact is reported at its staging-directory path;
   the emptied directory is removed. `Scripts/check-single-file-save-sandbox.sh` exercises
   this in a signed sandboxed probe under a LaunchServices file-only grant.
+- Replacements clear the staging file's inherited ACL and set owner-only `0600` before
+  writing bytes. They copy Finder tags and other extended attributes, the hidden flag and
+  creation date before restoring the original ACL and `rwx` bits. Metadata is best effort.
+  The final mode is required. New documents retain ACL inheritance and `0666 & ~umask`.
 - Before staging, a save reads the destination volume through the retained parent descriptor.
   It creates nothing and fails when the mount is read-only or the volume does not advertise
   `RENAME_EXCL` (and `RENAME_SWAP` when replacing): exFAT and FAT32 for every save, Mac OS
