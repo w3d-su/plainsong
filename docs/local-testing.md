@@ -8,7 +8,12 @@ in the foreground. It installs no hooks or background services.
 | --- | --- |
 | See which checks would run | `make test-plan` |
 | Check the current edits once | `make test-changed` |
+| Fastest focused entry point | `make test-fast TEST_FILE=path/to/test.swift` |
+| Run one hosted XCTest method | `make test-method TEST_METHOD=PlainsongTests/Class/testMethod` |
+| Run the full suite with two package lanes | `make test-parallel` |
+| Run only the package stage with two lanes | `make test-packages-parallel` |
 | Repeat on save until Ctrl-C | `make test-watch` |
+| Run the review gate | `make verify` |
 | Include commits on the current branch | `make test-changed TEST_BASE=origin/main` |
 | Repeat just the completion tests while editing Swift code | `make test-watch TEST_FILE=Packages/MarkdownCore/Tests/MarkdownCoreTests/CompletionEngineTests.swift` |
 | Test one app-hosted file | `make test-changed TEST_FILE=AppTests/AppAppearanceTests.swift` |
@@ -16,11 +21,23 @@ in the foreground. It installs no hooks or background services.
 | Check whitespace across the branch and working tree | `make diff-check` |
 | Check the Mac acceptance harness | `make test-changed TEST_FILE=IOSAcceptanceTests/Package.swift` |
 
-All three commands accept either option. `TEST_FILE` selects an existing
+The `test-plan`, `test-changed` and `test-watch` selector commands accept either option.
+`TEST_FILE` selects an existing
 repository-relative file and overrides automatic selection. Point it at a
 **test file** to keep the same quick check running as you edit its implementation.
 Point it at source code to run its owning suite. `TEST_BASE` adds paths changed
 since the merge base with a local Git ref. The command does not fetch that ref.
+`test-fast` uses the same selector, or forwards `TEST_METHOD` to Xcode when one
+hosted XCTest method is the only useful feedback.
+A changed hosted test file selects its XCTest classes. Shared helper files and
+files without test methods select the whole bundle.
+The local hosted target rejects inherited `XCODE_TEST_PHASE` and
+`XCODE_SKIP_TESTS` values before generation. CI uses the separate
+`test-hosted-build` and `test-hosted-shard` targets for those controls.
+The parallel targets change only the number of package test lanes. Package
+builds, signed sandbox probes and the hosted and preview stages keep their
+normal ordering. Use plain `make test` when timing-sensitive checks need a
+quiet single-lane run.
 
 ## What runs
 
@@ -84,9 +101,11 @@ for example timings and test counts.
 
 Selection gives feedback on the files being edited. It does not follow every
 downstream dependency, exercise every sandbox probe, or establish release
-performance. Follow [§17](../project-reference.md#17-collaboration-rules-for-llm-agents),
-including `make test` and `make format`. Keep the preview bundle, acceptance
-manifest, iOS checks and Release measurements up to date when relevant.
+performance. Run `make verify` before review. It combines the non-mutating lint,
+iOS tooling tests, full Mac test suite, preview TypeScript check,
+committed preview bundle check and
+`git diff --check`. Keep the acceptance manifest, iOS checks and Release
+measurements up to date when relevant.
 
 On a quiet Mac, `make test-packages TEST_PACKAGES_JOBS=3` rebuilds the six
 packages and runs their tests in three lanes. Use `make test TEST_PACKAGES_JOBS=3`

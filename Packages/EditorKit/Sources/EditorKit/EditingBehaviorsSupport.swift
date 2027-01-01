@@ -2,13 +2,10 @@ import AppKit
 import MarkdownCore
 import STTextView
 
-final class EditingBehaviorGuard {
-    var isApplying = false
-}
+final class EditingBehaviorGuard { var isApplying = false }
 
 enum EditingBehaviorProposal {
-    case allowNativeInput
-    case selectionOnly(MarkdownEditResult)
+    case allowNativeInput, selectionOnly(MarkdownEditResult)
     /// `restoresSelectionOnRedo` is set only for the Format-menu math
     /// commands, whose inner selection differs from STTextView's redo selection.
     case textMutation(MarkdownEditResult, restoresSelectionOnRedo: Bool = false)
@@ -16,27 +13,23 @@ enum EditingBehaviorProposal {
 
 @MainActor
 public final class EditorCommandProxy: ObservableObject {
+    fileprivate static let routes = NSMapTable<STTextView, RouteBox>.weakToStrongObjects()
     private weak var textView: STTextView?
-    private var fileKind: FileKind = .markdown
+    private(set) var fileKind: FileKind = .markdown
     private var performCommand: ((MarkdownEditCommand) -> Void)?
     private var performReplacement: ((EditorTextReplacement) -> Bool)?
-
     public init() {}
-
     public func perform(_ command: MarkdownEditCommand) {
-        guard textView != nil else { return }
-        performCommand?(command)
+        if textView != nil { performCommand?(command) }
     }
 
-    /// Makes `replacement` in the attached editor as a native, undoable edit, the way a
-    /// Format command does, and moves the caret to its end. The editor refuses unless it
-    /// holds the request's document at its revision with the expected text in place, and
-    /// nothing else is changing its text. Returns false when no editor is attached or the
-    /// editor refused, so the caller can fall back.
+    /// Makes `replacement` in the attached editor as a native, undoable edit, the way a Format
+    /// command does, and moves the caret to its end. The editor refuses unless it holds the
+    /// request's document at its revision with the expected text in place, and nothing else is
+    /// changing its text. Returns false when no editor is attached or it refused.
     @discardableResult
     public func replace(_ replacement: EditorTextReplacement) -> Bool {
-        guard textView != nil else { return false }
-        return performReplacement?(replacement) ?? false
+        textView != nil && performReplacement?(replacement) ?? false
     }
 
     public func update(fileKind: FileKind) {
@@ -44,353 +37,160 @@ public final class EditorCommandProxy: ObservableObject {
     }
 
     func attach(
-        to textView: STTextView,
-        fileKind: FileKind,
-        performCommand: @escaping (MarkdownEditCommand) -> Void,
-        performReplacement: @escaping (EditorTextReplacement) -> Bool
+        to textView: STTextView, fileKind: FileKind, performCommand: @escaping (MarkdownEditCommand) -> Void,
+        performReplacement: ((EditorTextReplacement) -> Bool)? = nil
     ) {
         self.textView = textView
         self.fileKind = fileKind
         self.performCommand = performCommand
         self.performReplacement = performReplacement
-        EditorCommandResponderRegistry.attach(to: textView, performCommand: performCommand)
+        Self.routes.setObject(RouteBox(performCommand), forKey: textView)
     }
 
     func detach(from textView: STTextView) {
-        if self.textView === textView {
-            self.textView = nil
-            performCommand = nil
-            performReplacement = nil
-            EditorCommandResponderRegistry.detach(from: textView)
-        }
+        guard self.textView === textView else { return }
+        self.textView = nil
+        performCommand = nil
+        performReplacement = nil
+        Self.routes.removeObject(forKey: textView)
     }
+}
 
-    func currentFileKind() -> FileKind {
-        fileKind
+final class MarkdownEditCommandBox: NSObject {
+    let command: MarkdownEditCommand
+    init(_ command: MarkdownEditCommand) {
+        self.command = command
+    }
+}
+
+private final class RouteBox: NSObject {
+    let perform: (MarkdownEditCommand) -> Void
+    init(_ perform: @escaping (MarkdownEditCommand) -> Void) {
+        self.perform = perform
     }
 }
 
 @MainActor
 public enum EditorCommandDispatcher {
     public static func perform(_ command: MarkdownEditCommand) {
-        NSApp.sendAction(selector(for: command), to: nil, from: nil)
-    }
-
-    // Intentional flat mapping from public edit commands to responder-chain selectors.
-    // swiftlint:disable:next cyclomatic_complexity
-    private static func selector(for command: MarkdownEditCommand) -> Selector {
-        switch command {
-        case .format(.bold):
-            #selector(STTextView.plainsongFormatBold(_:))
-        case .format(.italic):
-            #selector(STTextView.plainsongFormatItalic(_:))
-        case .format(.strikethrough):
-            #selector(STTextView.plainsongFormatStrikethrough(_:))
-        case .format(.inlineCode):
-            #selector(STTextView.plainsongFormatInlineCode(_:))
-        case .format(.link):
-            #selector(STTextView.plainsongFormatLink(_:))
-        case .format(.heading(level: 1)):
-            #selector(STTextView.plainsongFormatHeading1(_:))
-        case .format(.heading(level: 2)):
-            #selector(STTextView.plainsongFormatHeading2(_:))
-        case .format(.heading(level: 3)):
-            #selector(STTextView.plainsongFormatHeading3(_:))
-        case .format(.heading(level: 4)):
-            #selector(STTextView.plainsongFormatHeading4(_:))
-        case .format(.heading(level: 5)):
-            #selector(STTextView.plainsongFormatHeading5(_:))
-        case .format(.heading(level: 6)):
-            #selector(STTextView.plainsongFormatHeading6(_:))
-        case .format(.paragraph):
-            #selector(STTextView.plainsongFormatParagraph(_:))
-        case .format(.quote):
-            #selector(STTextView.plainsongFormatQuote(_:))
-        case .format(.codeFence):
-            #selector(STTextView.plainsongFormatCodeFence(_:))
-        case .format(.insertInlineMath):
-            #selector(STTextView.plainsongFormatInsertInlineMath(_:))
-        case .format(.insertDisplayMath):
-            #selector(STTextView.plainsongFormatInsertDisplayMath(_:))
-        case .toggleCheckbox:
-            #selector(STTextView.plainsongToggleCheckbox(_:))
-        case .formatTable:
-            #selector(STTextView.plainsongFormatTable(_:))
-        case .insertNewline, .insertTab, .type, .format(.heading):
-            #selector(STTextView.plainsongNoopCommand(_:))
-        }
-    }
-}
-
-@MainActor
-private enum EditorCommandResponderRegistry {
-    private final class Route {
-        let performCommand: (MarkdownEditCommand) -> Void
-
-        init(performCommand: @escaping (MarkdownEditCommand) -> Void) {
-            self.performCommand = performCommand
-        }
-    }
-
-    private static var routes: [ObjectIdentifier: Route] = [:]
-
-    static func attach(
-        to textView: STTextView,
-        performCommand: @escaping (MarkdownEditCommand) -> Void
-    ) {
-        routes[ObjectIdentifier(textView)] = Route(performCommand: performCommand)
-    }
-
-    static func detach(from textView: STTextView) {
-        routes[ObjectIdentifier(textView)] = nil
-    }
-
-    static func perform(_ command: MarkdownEditCommand, in textView: STTextView) {
-        routes[ObjectIdentifier(textView)]?.performCommand(command)
+        NSApp.sendAction(
+            #selector(STTextView.plainsongPerformEditCommand(_:)), to: nil, from: MarkdownEditCommandBox(command)
+        )
     }
 }
 
 @MainActor
 extension STTextView {
-    @objc func plainsongFormatBold(_ sender: Any?) {
-        plainsongPerform(.format(.bold), sender: sender)
-    }
-
-    @objc func plainsongFormatItalic(_ sender: Any?) {
-        plainsongPerform(.format(.italic), sender: sender)
-    }
-
-    @objc func plainsongFormatStrikethrough(_ sender: Any?) {
-        plainsongPerform(.format(.strikethrough), sender: sender)
-    }
-
-    @objc func plainsongFormatInlineCode(_ sender: Any?) {
-        plainsongPerform(.format(.inlineCode), sender: sender)
-    }
-
-    @objc func plainsongFormatLink(_ sender: Any?) {
-        plainsongPerform(.format(.link), sender: sender)
-    }
-
-    @objc func plainsongFormatHeading1(_ sender: Any?) {
-        plainsongPerform(.format(.heading(level: 1)), sender: sender)
-    }
-
-    @objc func plainsongFormatHeading2(_ sender: Any?) {
-        plainsongPerform(.format(.heading(level: 2)), sender: sender)
-    }
-
-    @objc func plainsongFormatHeading3(_ sender: Any?) {
-        plainsongPerform(.format(.heading(level: 3)), sender: sender)
-    }
-
-    @objc func plainsongFormatHeading4(_ sender: Any?) {
-        plainsongPerform(.format(.heading(level: 4)), sender: sender)
-    }
-
-    @objc func plainsongFormatHeading5(_ sender: Any?) {
-        plainsongPerform(.format(.heading(level: 5)), sender: sender)
-    }
-
-    @objc func plainsongFormatHeading6(_ sender: Any?) {
-        plainsongPerform(.format(.heading(level: 6)), sender: sender)
-    }
-
-    @objc func plainsongFormatParagraph(_ sender: Any?) {
-        plainsongPerform(.format(.paragraph), sender: sender)
-    }
-
-    @objc func plainsongFormatQuote(_ sender: Any?) {
-        plainsongPerform(.format(.quote), sender: sender)
-    }
-
-    @objc func plainsongFormatCodeFence(_ sender: Any?) {
-        plainsongPerform(.format(.codeFence), sender: sender)
-    }
-
-    @objc func plainsongFormatInsertInlineMath(_ sender: Any?) {
-        plainsongPerform(.format(.insertInlineMath), sender: sender)
-    }
-
-    @objc func plainsongFormatInsertDisplayMath(_ sender: Any?) {
-        plainsongPerform(.format(.insertDisplayMath), sender: sender)
-    }
-
-    @objc func plainsongToggleCheckbox(_ sender: Any?) {
-        plainsongPerform(.toggleCheckbox, sender: sender)
-    }
-
-    @objc func plainsongFormatTable(_ sender: Any?) {
-        plainsongPerform(.formatTable, sender: sender)
-    }
-
-    @objc func plainsongNoopCommand(_: Any?) {}
-
-    private func plainsongPerform(_ command: MarkdownEditCommand, sender _: Any?) {
-        // AppKit can fall back to the main window while Settings (or another non-workspace
-        // window) is key. A text view that is not itself key must not apply the command.
-        if let window, !window.isKeyWindow, NSApp?.keyWindow != nil {
-            return
-        }
-        EditorCommandResponderRegistry.perform(command, in: self)
+    @objc func plainsongPerformEditCommand(_ sender: Any?) {
+        guard let box = sender as? MarkdownEditCommandBox else { return }
+        if let window, !window.isKeyWindow, NSApp?.keyWindow != nil { return }
+        EditorCommandProxy.routes.object(forKey: self)?.perform(box.command)
     }
 }
 
 @MainActor
 enum EditingBehaviorsSupport {
     static func handleProposedChange(
-        in textView: STTextView,
-        affectedRange: NSTextRange,
-        replacementString: String?,
-        fileKind: FileKind,
-        editingGuard: EditingBehaviorGuard
+        in textView: STTextView, affectedRange: NSTextRange,
+        replacementString: String?, fileKind: FileKind, editingGuard: EditingBehaviorGuard
     ) -> Bool {
-        let proposal = proposedChange(
-            in: textView,
-            affectedRange: affectedRange,
-            replacementString: replacementString,
-            fileKind: fileKind,
-            editingGuard: editingGuard
+        let prop = proposedChange(
+            in: textView, affectedRange: affectedRange, replacementString: replacementString,
+            fileKind: fileKind, editingGuard: editingGuard
         )
-        return apply(proposal, to: textView, editingGuard: editingGuard)
+        return apply(prop, to: textView, editingGuard: editingGuard)
     }
 
     static func proposedChange(
-        in textView: STTextView,
-        affectedRange: NSTextRange,
-        replacementString: String?,
-        fileKind: FileKind,
-        editingGuard: EditingBehaviorGuard
+        in textView: STTextView, affectedRange: NSTextRange,
+        replacementString: String?, fileKind: FileKind, editingGuard: EditingBehaviorGuard
     ) -> EditingBehaviorProposal {
-        guard !editingGuard.isApplying else { return .allowNativeInput }
-        guard MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()) else {
-            return .allowNativeInput
-        }
-        guard let replacementString,
-              let command = MarkdownEditCommand(typedText: replacementString, fileKind: fileKind),
-              let selection = nsRange(for: affectedRange, in: textView)
-        else {
-            return .allowNativeInput
-        }
-
-        guard let edit = edit(for: command, textView: textView, selection: selection, fileKind: fileKind) else {
-            return .allowNativeInput
-        }
-
-        return proposal(for: edit)
+        guard let rep = replacementString, let cmd = MarkdownEditCommand(typedText: rep, fileKind: fileKind)
+        else { return .allowNativeInput }
+        let sel = NSRange(affectedRange, in: textView.textContentManager)
+        guard sel.location != NSNotFound else { return .allowNativeInput }
+        return propose(cmd, selection: sel, in: textView, editingGuard: editingGuard, fileKind: fileKind)
+            ?? .allowNativeInput
     }
 
     static func apply(
-        _ proposal: EditingBehaviorProposal,
-        to textView: STTextView,
-        editingGuard: EditingBehaviorGuard
+        _ proposal: EditingBehaviorProposal, to textView: STTextView, editingGuard: EditingBehaviorGuard
     ) -> Bool {
         switch proposal {
-        case .allowNativeInput:
-            return true
+        case .allowNativeInput: return true
         case let .selectionOnly(edit):
             textView.textSelection = edit.newSelection
             return false
-        case let .textMutation(edit, restoresSelectionOnRedo):
-            apply(
-                edit,
-                to: textView,
-                editingGuard: editingGuard,
-                restoresSelectionOnRedo: restoresSelectionOnRedo
-            )
+        case let .textMutation(edit, redoSel):
+            applyEdit(edit, to: textView, editingGuard: editingGuard, restoresSelectionOnRedo: redoSel)
             return false
         }
     }
 
     static func applyCommand(
-        _ command: MarkdownEditCommand,
-        to textView: STTextView,
-        editingGuard: EditingBehaviorGuard,
-        fileKind: FileKind = .markdown
+        _ command: MarkdownEditCommand, to textView: STTextView,
+        editingGuard: EditingBehaviorGuard, fileKind: FileKind = .markdown
     ) {
-        guard let proposal = proposedCommand(
-            command,
-            in: textView,
-            editingGuard: editingGuard,
-            fileKind: fileKind
-        ) else {
-            return
+        if let prop = proposedCommand(command, in: textView, editingGuard: editingGuard, fileKind: fileKind) {
+            _ = apply(prop, to: textView, editingGuard: editingGuard)
         }
-
-        _ = apply(proposal, to: textView, editingGuard: editingGuard)
     }
 
     static func proposedCommand(
-        _ command: MarkdownEditCommand,
-        in textView: STTextView,
-        editingGuard: EditingBehaviorGuard,
-        fileKind: FileKind = .markdown
+        _ command: MarkdownEditCommand, in textView: STTextView,
+        editingGuard: EditingBehaviorGuard, fileKind: FileKind = .markdown
     ) -> EditingBehaviorProposal? {
-        guard !editingGuard.isApplying else { return nil }
-        guard MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText()) else { return nil }
-        let selection = textView.selectedRange()
-        guard let edit = edit(for: command, textView: textView, selection: selection, fileKind: fileKind)
-        else { return nil }
-
-        return proposal(for: edit, restoresSelectionOnRedo: isMathCommand(command))
+        propose(
+            command, selection: textView.selectedRange(), in: textView, editingGuard: editingGuard,
+            fileKind: fileKind, restoresSelectionOnRedo: isMathCommand(command)
+        )
     }
 
     static func applyReplacement(
-        _ replacementString: String,
-        replacementRange: NSRange,
-        newSelection: NSRange,
-        to textView: STTextView,
-        editingGuard: EditingBehaviorGuard
+        _ replacementString: String, replacementRange: NSRange, newSelection: NSRange,
+        to textView: STTextView, editingGuard: EditingBehaviorGuard
     ) {
         let edit = MarkdownEditResult(
-            replacementRange: replacementRange,
-            replacementString: replacementString,
-            newSelection: newSelection
+            replacementRange: replacementRange, replacementString: replacementString, newSelection: newSelection
         )
-        apply(edit, to: textView, editingGuard: editingGuard, restoresSelectionOnRedo: false)
+        applyEdit(edit, to: textView, editingGuard: editingGuard, restoresSelectionOnRedo: false)
     }
 
-    private static func edit(
-        for command: MarkdownEditCommand,
-        textView: STTextView,
-        selection: NSRange,
-        fileKind: FileKind
-    ) -> MarkdownEditResult? {
-        let afterTypingFence = (textView as? MarkdownSTTextView)?.typedFenceOpener.ends(at: selection) ?? false
-        if let storage = MarkdownTextView.textStorage(of: textView) {
-            return MarkdownEditing.apply(
-                command, in: storage, selection: selection, fileKind: fileKind, afterTypingFence: afterTypingFence
+    static func isMathCommand(_ command: MarkdownEditCommand) -> Bool {
+        if case .format(.insertInlineMath) = command { return true }
+        if case .format(.insertDisplayMath) = command { return true }
+        return false
+    }
+
+    private static func propose(
+        _ command: MarkdownEditCommand, selection: NSRange, in textView: STTextView,
+        editingGuard: EditingBehaviorGuard, fileKind: FileKind, restoresSelectionOnRedo: Bool = false
+    ) -> EditingBehaviorProposal? {
+        guard !editingGuard.isApplying, MarkdownEditing.shouldHandleBehavior(hasMarkedText: textView.hasMarkedText())
+        else { return nil }
+        let afterFence = (textView as? MarkdownSTTextView)?.typedFenceOpener.ends(at: selection) ?? false
+        let edit = if let storage = MarkdownTextView.textStorage(of: textView) {
+            MarkdownEditing.apply(
+                command, in: storage, selection: selection, fileKind: fileKind, afterTypingFence: afterFence
+            ) { (textView.textDelegate as? MarkdownTextViewCoordinator)?.nativeSourceCache.copy(from: storage) }
+        } else {
+            MarkdownEditing.apply(
+                command, to: textView.text ?? "", selection: selection, fileKind: fileKind, afterTypingFence: afterFence
             )
         }
-        return MarkdownEditing.apply(
-            command, to: textView.text ?? "", selection: selection, fileKind: fileKind,
-            afterTypingFence: afterTypingFence
-        )
+        guard let edit else { return nil }
+        return edit.replacementRange.length == 0 && edit.replacementString.isEmpty
+            ? .selectionOnly(edit) : .textMutation(edit, restoresSelectionOnRedo: restoresSelectionOnRedo)
     }
 
-    private static func proposal(
-        for edit: MarkdownEditResult,
-        restoresSelectionOnRedo: Bool = false
-    ) -> EditingBehaviorProposal {
-        if edit.replacementRange.length == 0, edit.replacementString.isEmpty {
-            return .selectionOnly(edit)
-        }
-        return .textMutation(edit, restoresSelectionOnRedo: restoresSelectionOnRedo)
-    }
-
-    private static func apply(
-        _ edit: MarkdownEditResult,
-        to textView: STTextView,
-        editingGuard: EditingBehaviorGuard,
-        restoresSelectionOnRedo: Bool
+    private static func applyEdit(
+        _ edit: MarkdownEditResult, to textView: STTextView,
+        editingGuard: EditingBehaviorGuard, restoresSelectionOnRedo: Bool
     ) {
         if edit.replacementRange.length == 0, edit.replacementString.isEmpty {
             textView.textSelection = edit.newSelection
             return
         }
-
-        // Keep this as direct reference-state mutation. STTextView synchronously
-        // re-enters shouldChangeText during insertText, so an inout guard here traps.
         editingGuard.isApplying = true
         defer { editingGuard.isApplying = false }
         if restoresSelectionOnRedo {
@@ -401,8 +201,62 @@ enum EditingBehaviorsSupport {
         textView.textSelection = edit.newSelection
     }
 
-    private static func nsRange(for textRange: NSTextRange, in textView: STTextView) -> NSRange? {
-        let range = NSRange(textRange, in: textView.textContentManager)
-        return range.location == NSNotFound ? nil : range
+    /// STTextView's undo closure reselects the whole replacement on redo. Group a second action
+    /// that puts the caret back on the inner selection (`$[[formula]]$`, not `$formula$`).
+    private static func insertMath(_ edit: MarkdownEditResult, in textView: STTextView) {
+        let mgr = textView.undoManager.flatMap { $0.isUndoRegistrationEnabled ? $0 : nil }
+        let length = { MarkdownTextView.textStorage(of: textView)?.length ?? 0 }
+        let previousSelection = textView.selectedRange(), previousLength = length()
+        var applied = false
+        // App has accepted or refused the edit when this arrives, and STTextView registers it
+        // afterwards. A refusal has restored the source, so it must not open a group.
+        let observer = NotificationCenter.default.addObserver(
+            forName: STTextView.textDidChangeNotification, object: textView, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated {
+                guard !applied, holdsReplacement(edit, previousLength: previousLength, in: textView) else { return }
+                applied = true
+                // End typing before opening our group, or STTextView will close ours instead.
+                textView.breakUndoCoalescing()
+                mgr?.beginUndoGrouping()
+            }
+        }
+        textView.insertText(edit.replacementString, replacementRange: edit.replacementRange)
+        NotificationCenter.default.removeObserver(observer)
+        guard applied else {
+            textView.textSelection = previousSelection.clamped(toLength: length())
+            return
+        }
+        // Key dispatch can start another typing group inside the command.
+        textView.breakUndoCoalescing()
+        registerMathCommandSelectionRedo(edit.newSelection, on: textView)
+        mgr?.endUndoGrouping()
+        textView.textSelection = edit.newSelection
+    }
+
+    /// Compares the length and the edited range, so the check does not grow with the document.
+    private static func holdsReplacement(
+        _ edit: MarkdownEditResult, previousLength: Int, in textView: STTextView
+    ) -> Bool {
+        let range = NSRange(edit.replacementRange.location, (edit.replacementString as NSString).length)
+        guard let storage = MarkdownTextView.textStorage(of: textView),
+              storage.length == previousLength - edit.replacementRange.length + range.length else { return false }
+        return MarkdownTextViewCoordinator.storage(storage, holds: edit.replacementString, at: range)
+    }
+
+    /// Redo of a math insertion selects the whole inserted string. Re-register
+    /// on both undo and redo so a later redo still restores `selection` after
+    /// the text action, which runs first.
+    private static func registerMathCommandSelectionRedo(_ selection: NSRange, on textView: STTextView) {
+        guard let mgr = textView.undoManager, mgr.isUndoRegistrationEnabled else { return }
+        mgr.registerUndo(withTarget: textView) { view in
+            MainActor.assumeIsolated {
+                registerMathCommandSelectionRedo(selection, on: view)
+                if view.undoManager?.isRedoing == true {
+                    let len = MarkdownTextView.textStorage(of: view)?.length ?? 0
+                    view.textSelection = selection.clamped(toLength: len)
+                }
+            }
+        }
     }
 }

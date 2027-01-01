@@ -3,100 +3,61 @@ import Foundation
 /// A run of `*`, `_` or `~` in a paragraph's text, classified as micromark's attention
 /// and GFM strikethrough tokenizers classify it.
 struct MarkdownDelimiterRun: Equatable {
-    let position: Int
-    let marker: UInt16
-    let length: Int
-    let canOpen: Bool
-    let canClose: Bool
+    let position: Int, marker: UInt16, length: Int, canOpen: Bool, canClose: Bool
 
     /// `nil` for a run of three or more `~`, which is not strikethrough.
     init?(in text: [UInt16], from start: Int, to end: Int) {
         let marker = text[start]
-        guard marker != MarkdownUnit.tilde || end - start <= 2 else { return nil }
-        let before = MarkdownCharacterGroup(endingAt: start, in: text)
-        let after = MarkdownCharacterGroup(startingAt: end, in: text)
-        let unitBefore = start > 0 ? text[start - 1] : nil
-        let unitAfter = end < text.count ? text[end] : nil
-        // micromark: an adjacent attention marker also allows opening or closing.
-        let open = after == .other || after == .punctuation && before != .other
-            || unitAfter.map(Self.isAttentionMarker) == true
-        let close = before == .other || before == .punctuation && after != .other
-            || unitBefore.map(Self.isAttentionMarker) == true
+        guard marker != 0x7E || end - start <= 2 else { return nil }
+        let before = MarkdownCharacterGroup(in: text, at: start, backward: true)
+        let after = MarkdownCharacterGroup(in: text, at: end, backward: false)
+        let isAtt: (UInt16) -> Bool = { $0 == 0x2A || $0 == 0x5F || $0 == 0x7E }
+        let open = after == .other || (after == .punctuation && before != .other) ||
+            (end < text.count && isAtt(text[end]))
+        let close = before == .other || (before == .punctuation && after != .other) ||
+            (start > 0 && isAtt(text[start - 1]))
         position = start
         self.marker = marker
         length = end - start
-        if marker == MarkdownUnit.underscore {
-            canOpen = open && (before != .other || !close)
-            canClose = close && (after != .other || !open)
-        } else {
-            canOpen = open
-            canClose = close
-        }
-    }
-
-    private static func isAttentionMarker(_ unit: UInt16) -> Bool {
-        unit == MarkdownUnit.asterisk || unit == MarkdownUnit.underscore || unit == MarkdownUnit.tilde
+        canOpen = marker == 0x5F ? open && (before != .other || !close) : open
+        canClose = marker == 0x5F ? close && (after != .other || !open) : close
     }
 }
 
 /// CommonMark's character classes for flanking: whitespace (line endings and the text's
 /// edges included), Unicode punctuation and symbols (P and S), and everything else.
 enum MarkdownCharacterGroup: Equatable {
-    case whitespace
-    case punctuation
-    case other
+    case whitespace, punctuation, other
 
-    init(startingAt index: Int, in text: [UInt16]) {
-        guard index < text.count else {
+    init(in text: [UInt16], at index: Int, backward: Bool) {
+        guard backward ? index > 0 : index < text.count else {
             self = .whitespace
             return
         }
-        let unit = text[index]
-        if UTF16.isLeadSurrogate(unit), index + 1 < text.count, UTF16.isTrailSurrogate(text[index + 1]) {
-            self.init(Self.scalar(lead: unit, trail: text[index + 1]))
-        } else {
-            self.init(Unicode.Scalar(unit))
-        }
-    }
-
-    init(endingAt index: Int, in text: [UInt16]) {
-        guard index > 0 else {
-            self = .whitespace
-            return
-        }
-        let unit = text[index - 1]
-        if UTF16.isTrailSurrogate(unit), index > 1, UTF16.isLeadSurrogate(text[index - 2]) {
-            self.init(Self.scalar(lead: text[index - 2], trail: unit))
-        } else {
-            self.init(Unicode.Scalar(unit))
-        }
-    }
-
-    private static func scalar(lead: UInt16, trail: UInt16) -> Unicode.Scalar? {
-        Unicode.Scalar(0x10000 + (UInt32(lead - 0xD800) << 10) + UInt32(trail - 0xDC00))
-    }
-
-    init(_ scalar: Unicode.Scalar?) {
+        let unit = text[backward ? index - 1 : index]
+        let scalar: Unicode.Scalar? = if backward, UTF16.isTrailSurrogate(unit), index > 1,
+                                         UTF16.isLeadSurrogate(text[index - 2])
+        {
+            Unicode.Scalar(0x10000 + (UInt32(text[index - 2] - 0xD800) << 10) + UInt32(unit - 0xDC00))
+        } else if !backward, UTF16.isLeadSurrogate(unit), index + 1 < text.count,
+                  UTF16.isTrailSurrogate(text[index + 1])
+        {
+            Unicode.Scalar(0x10000 + (UInt32(unit - 0xD800) << 10) + UInt32(text[index + 1] - 0xDC00))
+        } else { Unicode.Scalar(unit) }
         guard let scalar else {
             self = .other
             return
         }
-        switch scalar.value {
-        case 0x09, 0x0A, 0x0C, 0x0D:
+        if [0x09, 0x0A, 0x0C, 0x0D].contains(scalar.value) {
             self = .whitespace
             return
-        default:
-            break
         }
         switch scalar.properties.generalCategory {
-        case .spaceSeparator:
-            self = .whitespace
+        case .spaceSeparator: self = .whitespace
         case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
              .initialPunctuation, .finalPunctuation, .otherPunctuation,
-             .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol:
-            self = .punctuation
-        default:
-            self = .other
+             .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol: self = .punctuation
+        default: self = .other
         }
     }
 }
@@ -114,120 +75,97 @@ enum MarkdownEmphasisMatcher {
     static let maximumRuns = 1000
 
     static func matchedSpans(
-        runs: [MarkdownDelimiterRun],
-        inlineLinkTexts: [Range<Int>],
-        bracketPairs: [Range<Int>]
+        runs: [MarkdownDelimiterRun], inlineLinkTexts: [Range<Int>], bracketPairs: [Range<Int>]
     ) -> [Range<Int>]? {
         guard runs.count <= maximumRuns else { return nil }
         let confirmed = spans(of: runs, linkTexts: inlineLinkTexts)
-        guard inlineLinkTexts.count < bracketPairs.count else { return confirmed }
-        return confirmed + spans(of: runs, linkTexts: bracketPairs)
+        return inlineLinkTexts.count < bracketPairs.count
+            ? confirmed + spans(of: runs, linkTexts: bracketPairs)
+            : confirmed
     }
 
     private static func spans(of runs: [MarkdownDelimiterRun], linkTexts: [Range<Int>]) -> [Range<Int>] {
-        var state = MatchState(runs: runs)
-        for linkText in linkTexts {
-            let lower = runs.partitioningIndex { $0.position > linkText.lowerBound }
-            let upper = runs.partitioningIndex { $0.position >= linkText.upperBound }
-            let members = (lower ..< max(lower, upper)).filter { state.isActive[$0] }
-            state.resolve(members)
-            for member in members {
-                state.isActive[member] = false
+        var remaining = runs.map(\.length), active = Array(repeating: true, count: runs.count), out: [Range<Int>] = []
+        func resolve(_ members: [Int], tilde: Bool) {
+            for (slot, closer) in members.enumerated()
+                where runs[closer].canClose && (runs[closer].marker == 0x7E) == tilde
+            {
+                while active[closer], remaining[closer] > 0,
+                      let opSlot = findOpener(
+                          for: closer,
+                          in: members[..<slot],
+                          runs: runs,
+                          rem: remaining,
+                          active: active
+                      )
+                {
+                    let op = members[opSlot]
+                    let used = tilde ? remaining[closer] : (remaining[op] > 1 && remaining[closer] > 1 ? 2 : 1)
+                    remaining[op] -= used
+                    remaining[closer] -= used
+                    out.append(runs[op].position ..< runs[closer].position + runs[closer].length)
+                    if !tilde { for mid in members[(opSlot + 1) ..< slot] {
+                        active[mid] = false
+                    } }
+                }
             }
         }
-        state.resolve(runs.indices.filter { state.isActive[$0] })
-        return state.spans
+        for link in linkTexts {
+            let low = runs.lowerBound { $0.position > link.lowerBound },
+                high = runs.lowerBound { $0.position >= link.upperBound }
+            let members = (low ..< max(low, high)).filter { active[$0] }
+            resolve(members, tilde: false)
+            resolve(members.filter { active[$0] }, tilde: true)
+            for idx in members {
+                active[idx] = false
+            }
+        }
+        let rest = runs.indices.filter { active[$0] }
+        resolve(rest, tilde: false)
+        resolve(rest.filter { active[$0] }, tilde: true)
+        return out
     }
 
-    private struct MatchState {
-        let runs: [MarkdownDelimiterRun]
-        var remaining: [Int]
-        var isActive: [Bool]
-        var spans: [Range<Int>] = []
-
-        init(runs: [MarkdownDelimiterRun]) {
-            self.runs = runs
-            remaining = runs.map(\.length)
-            isActive = Array(repeating: true, count: runs.count)
-        }
-
-        /// Emphasis first, removing the runs inside each span as CommonMark does, then
-        /// strikethrough over the runs left, which micromark resolves after emphasis.
-        mutating func resolve(_ members: [Int]) {
-            resolve(members, markers: [MarkdownUnit.asterisk, MarkdownUnit.underscore])
-            resolve(members.filter { isActive[$0] }, markers: [MarkdownUnit.tilde])
-        }
-
-        private mutating func resolve(_ members: [Int], markers: Set<UInt16>) {
-            for (closerSlot, closer) in members.enumerated()
-                where markers.contains(runs[closer].marker) && runs[closer].canClose
-            {
-                while isActive[closer], remaining[closer] > 0,
-                      let openerSlot = opener(for: closer, in: members[..<closerSlot])
-                {
-                    match(
-                        opener: members[openerSlot],
-                        closer: closer,
-                        between: members[(openerSlot + 1) ..< closerSlot]
-                    )
-                }
+    private static func findOpener(
+        for closer: Int, in candidates: ArraySlice<Int>, runs: [MarkdownDelimiterRun], rem: [Int], active: [Bool]
+    ) -> Int? {
+        let closing = runs[closer]
+        for slot in candidates.indices.reversed() {
+            let cand = candidates[slot], opening = runs[cand]
+            guard active[cand], rem[cand] > 0, opening.canOpen, opening.marker == closing.marker else { continue }
+            if closing.marker == 0x7E {
+                if rem[cand] == rem[closer] { return slot }
+                continue
             }
+            if opening.canClose || closing.canOpen, rem[closer] % 3 != 0,
+               (rem[cand] + rem[closer]) % 3 == 0 { continue }
+            return slot
         }
-
-        private func opener(for closer: Int, in candidates: ArraySlice<Int>) -> Int? {
-            let closing = runs[closer]
-            for slot in candidates.indices.reversed() {
-                let candidate = candidates[slot]
-                let opening = runs[candidate]
-                guard isActive[candidate], remaining[candidate] > 0, opening.canOpen,
-                      opening.marker == closing.marker
-                else { continue }
-                if closing.marker == MarkdownUnit.tilde {
-                    if remaining[candidate] == remaining[closer] { return slot }
-                    continue
-                }
-                // CommonMark's rule of three, on the sizes left, as micromark applies it.
-                let sizes = remaining[candidate] + remaining[closer]
-                if opening.canClose || closing.canOpen, remaining[closer] % 3 != 0, sizes % 3 == 0 {
-                    continue
-                }
-                return slot
-            }
-            return nil
-        }
-
-        private mutating func match(opener: Int, closer: Int, between: ArraySlice<Int>) {
-            let used = if runs[closer].marker == MarkdownUnit.tilde {
-                remaining[closer]
-            } else {
-                remaining[opener] > 1 && remaining[closer] > 1 ? 2 : 1
-            }
-            remaining[opener] -= used
-            remaining[closer] -= used
-            spans.append(runs[opener].position ..< runs[closer].position + runs[closer].length)
-            if runs[closer].marker != MarkdownUnit.tilde {
-                for member in between {
-                    isActive[member] = false
-                }
-            }
-        }
+        return nil
     }
 }
 
-private extension Array {
-    /// The first index whose element satisfies `predicate`, for a predicate that is
-    /// false and then true along the array.
-    func partitioningIndex(where predicate: (Element) -> Bool) -> Int {
-        var low = 0
-        var high = count
-        while low < high {
-            let middle = (low + high) / 2
-            if predicate(self[middle]) {
-                high = middle
-            } else {
-                low = middle + 1
-            }
+/// Zero-regex CommonMark §6.5 URI and email autolink check directly over UTF-16 code units.
+enum MarkdownAutolinkMatcher {
+    static func isAutolink(_ slice: ArraySlice<UInt16>) -> Bool {
+        guard let first = slice.first else { return false }
+        if first.isASCIILetter, let colon = slice.dropFirst().prefix(32).firstIndex(of: 0x3A),
+           colon > slice.index(after: slice.startIndex),
+           slice[slice.index(after: slice.startIndex) ..< colon].allSatisfy({
+               $0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2B || $0 == 0x2E || $0 == 0x2D
+           }) { return true }
+        guard let atIdx = slice.firstIndex(of: 0x40), atIdx > slice.startIndex else { return false }
+        let afterAt = slice.index(after: atIdx)
+        guard afterAt < slice.endIndex, !slice[afterAt...].contains(0x40),
+              slice[..<atIdx].allSatisfy({
+                  $0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2E || $0 == 0x21 || (0x23 ... 0x27).contains($0)
+                      || $0 == 0x2A || $0 == 0x2B || $0 == 0x2D || $0 == 0x2F || $0 == 0x3D || $0 == 0x3F
+                      || (0x5E ... 0x60).contains($0) || (0x7B ... 0x7E).contains($0)
+              }) else { return false }
+        return slice[afterAt...].split(separator: 0x2E, omittingEmptySubsequences: false).allSatisfy { label in
+            (1 ... 63).contains(label.count) && (label.first!.isASCIILetter || label.first!.isASCIIDigit)
+                && (label.last!.isASCIILetter || label.last!.isASCIIDigit)
+                && label.allSatisfy { $0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2D }
         }
-        return low
     }
 }

@@ -1,152 +1,159 @@
-import morphdom from "morphdom";
-import { MathDOMPatch } from "./math-dom";
-import type { PreviewMathSlots } from "./math-fragments";
-import {
-  applyMermaidBlockOutcome,
-  type MermaidBlockDescriptor,
+import { languageClass } from "./code-highlight";
+import type {
+  MermaidBlockDescriptor,
+  MermaidBlockOutcome,
   MermaidRenderCoordinator,
-  markMermaidWrapperPending,
-  shouldUpdatePreviewChildren,
-  shouldUpdatePreviewElement,
-} from "./mermaid-renderer";
+  PreparedMermaidBlocks,
+} from "./mermaid";
+import { sanitizeMermaidSVGString } from "./mermaid-sanitize";
 
-export type PreparedMermaidBlocks = ReadonlyArray<
-  MermaidBlockDescriptor | undefined
->;
+const matchesDescriptor = (el: HTMLElement, d: MermaidBlockDescriptor): boolean =>
+  el.dataset.mermaidSource === d.source &&
+  el.dataset.mermaidOrdinal === String(d.ordinal) &&
+  el.dataset.mermaidGeneration === String(d.themeGeneration);
 
-export function patchPreviewRoot(
-  liveRoot: HTMLElement,
-  nextRoot: HTMLElement,
-  coordinator: MermaidRenderCoordinator,
-  slots?: PreviewMathSlots,
-): Promise<void> {
-  const math = new MathDOMPatch(nextRoot, slots);
-  const descriptors = prepareMermaidBlocks(nextRoot, coordinator);
-  const pendingWrappers = new Set<HTMLElement>();
-
-  morphdom(liveRoot, nextRoot, {
-    childrenOnly: true,
-    onBeforeElUpdated: shouldUpdatePreviewElement,
-    onBeforeElChildrenUpdated(live, next) {
-      return math.updateChildren(live, next) && shouldUpdatePreviewChildren(live, next);
-    },
-    onElUpdated(element) {
-      collectPendingMermaidWrapper(element, pendingWrappers);
-    },
-    onNodeAdded(node) {
-      math.added(node);
-      collectPendingMermaidWrapper(node, pendingWrappers);
-    },
-  });
-  math.finish();
-
-  return renderPendingMermaidBlocks(
-    liveRoot,
-    pendingWrappers,
-    descriptors,
-    coordinator,
-  );
+export function markMermaidWrapperPending(wrapper: HTMLElement, d: MermaidBlockDescriptor): void {
+  wrapper.classList.add("mermaid-rendered", "mermaid-pending");
+  wrapper.dataset.mermaidSource = d.source;
+  wrapper.dataset.mermaidOrdinal = String(d.ordinal);
+  wrapper.dataset.mermaidGeneration = String(d.themeGeneration);
 }
 
 export function prepareMermaidBlocks(
   root: ParentNode,
-  coordinator: MermaidRenderCoordinator,
+  coord: MermaidRenderCoordinator,
+  startOrdinal = 0,
 ): PreparedMermaidBlocks {
   const descriptors: Array<MermaidBlockDescriptor | undefined> = [];
   const blocks = Array.from(
-    root.querySelectorAll<HTMLElement>(
-      "pre > code.language-mermaid, pre > code.lang-mermaid",
-    ),
+    root.querySelectorAll<HTMLElement>("pre > code.language-mermaid, pre > code.lang-mermaid"),
   );
-
-  for (const [ordinal, code] of blocks.entries()) {
-    const pre = code.closest("pre");
+  for (let i = 0; i < blocks.length; i += 1) {
+    const code = blocks[i]!,
+      pre = code.closest("pre");
     if (!pre) continue;
-
-    const descriptor = coordinator.descriptor(code.textContent ?? "", ordinal);
-    const wrapper = document.createElement("div");
-    markMermaidWrapperPending(wrapper, descriptor);
+    const ordinal = startOrdinal + i,
+      d = coord.descriptor(code.textContent ?? "", ordinal),
+      wrapper = (pre.ownerDocument ?? document).createElement("div");
+    if (pre.dataset.line !== undefined) wrapper.dataset.line = pre.dataset.line; // BUG-06
+    markMermaidWrapperPending(wrapper, d);
     pre.replaceWith(wrapper);
-    descriptors[ordinal] = descriptor;
+    descriptors[ordinal] = d;
   }
-
   return descriptors;
 }
 
-export function collectPendingMermaidWrapper(
-  node: Node,
-  pendingWrappers: Set<HTMLElement>,
-): void {
+export function collectPendingMermaidWrapper(node: Node, pending: Set<HTMLElement>): void {
   if (
     node instanceof HTMLElement &&
     node.classList.contains("mermaid-rendered") &&
     node.classList.contains("mermaid-pending")
-  ) {
-    pendingWrappers.add(node);
+  )
+    pending.add(node);
+}
+
+export function applyMermaidBlockOutcome(
+  wrapper: HTMLElement,
+  d: MermaidBlockDescriptor,
+  outcome: MermaidBlockOutcome,
+  alreadySanitized = false,
+): boolean {
+  if (
+    outcome.kind === "stale" ||
+    !wrapper.classList.contains("mermaid-pending") ||
+    !matchesDescriptor(wrapper, d)
+  )
+    return false;
+  wrapper.classList.remove("mermaid-pending", "mermaid-error");
+  if (outcome.kind === "success") {
+    const tpl = (wrapper.ownerDocument ?? document).createElement("template");
+    tpl.innerHTML = alreadySanitized ? outcome.svg : sanitizeMermaidSVGString(outcome.svg);
+    wrapper.replaceChildren(tpl.content);
+  } else {
+    wrapper.classList.add("mermaid-error");
+    wrapper.textContent = outcome.message;
   }
+  return true;
 }
 
 export async function renderPendingMermaidBlocks(
   liveRoot: HTMLElement,
   pendingWrappers: ReadonlySet<HTMLElement>,
   descriptors: PreparedMermaidBlocks,
-  coordinator: MermaidRenderCoordinator,
+  coord: MermaidRenderCoordinator,
 ): Promise<void> {
-  const pendingBlocks: Array<{
-    descriptor: MermaidBlockDescriptor;
-    wrapper: HTMLElement;
-  }> = [];
-
+  const misses: Array<{ d: MermaidBlockDescriptor; wrapper: HTMLElement }> = [];
   for (const wrapper of pendingWrappers) {
-    const ordinal = Number.parseInt(wrapper.dataset.mermaidOrdinal ?? "", 10);
-    const descriptor = descriptors[ordinal];
-    if (
-      !Number.isSafeInteger(ordinal) ||
-      !descriptor ||
-      wrapper.dataset.mermaidSource !== descriptor.source ||
-      wrapper.dataset.mermaidGeneration !==
-        String(descriptor.themeGeneration)
-    ) {
-      continue;
-    }
-    pendingBlocks.push({ descriptor, wrapper });
+    const ordinal = Number.parseInt(wrapper.dataset.mermaidOrdinal ?? "", 10),
+      d = descriptors[ordinal];
+    if (!Number.isSafeInteger(ordinal) || !d || !matchesDescriptor(wrapper, d)) continue;
+    const cached = coord.cachedOutcome(d);
+    if (cached) {
+      if (liveRoot.contains(wrapper)) applyMermaidBlockOutcome(wrapper, d, cached, true);
+    } else misses.push({ d, wrapper });
   }
-
-  pendingBlocks.sort(
-    (left, right) => left.descriptor.ordinal - right.descriptor.ordinal,
-  );
-
-  for (const { descriptor, wrapper } of pendingBlocks) {
-    const outcome = await coordinator.render(descriptor);
-    if (!liveRoot.contains(wrapper)) continue;
-    applyMermaidBlockOutcome(wrapper, descriptor, outcome);
+  misses.sort((a, b) => a.d.ordinal - b.d.ordinal);
+  for (const { d, wrapper } of misses) {
+    // The next document may have removed this wrapper or reused it for its own diagram.
+    if (!liveRoot.contains(wrapper) || !matchesDescriptor(wrapper, d)) continue;
+    const outcome = await coord.render(d);
+    if (liveRoot.contains(wrapper)) applyMermaidBlockOutcome(wrapper, d, outcome, true);
   }
 }
 
 export async function rerenderVisibleMermaidBlocks(
   liveRoot: HTMLElement,
-  coordinator: MermaidRenderCoordinator,
+  coord: MermaidRenderCoordinator,
 ): Promise<void> {
-  const descriptors: Array<MermaidBlockDescriptor | undefined> = [];
-  const pendingWrappers = new Set<HTMLElement>();
-
-  for (const wrapper of liveRoot.querySelectorAll<HTMLElement>(
-    ".mermaid-rendered",
-  )) {
-    const source = wrapper.dataset.mermaidSource;
-    const ordinal = Number.parseInt(wrapper.dataset.mermaidOrdinal ?? "", 10);
+  const descriptors: Array<MermaidBlockDescriptor | undefined> = [],
+    pending = new Set<HTMLElement>();
+  for (const wrapper of liveRoot.querySelectorAll<HTMLElement>(".mermaid-rendered")) {
+    const source = wrapper.dataset.mermaidSource,
+      ordinal = Number.parseInt(wrapper.dataset.mermaidOrdinal ?? "", 10);
     if (source === undefined || !Number.isSafeInteger(ordinal)) continue;
-
-    const descriptor = coordinator.descriptor(source, ordinal);
-    markMermaidWrapperPending(wrapper, descriptor);
-    descriptors[ordinal] = descriptor;
-    pendingWrappers.add(wrapper);
+    const d = coord.descriptor(source, ordinal);
+    markMermaidWrapperPending(wrapper, d);
+    descriptors[ordinal] = d;
+    pending.add(wrapper);
   }
+  await renderPendingMermaidBlocks(liveRoot, pending, descriptors, coord);
+}
 
-  await renderPendingMermaidBlocks(
-    liveRoot,
-    pendingWrappers,
-    descriptors,
-    coordinator,
+export function shouldUpdatePreviewElement(fromEl: Element, toEl: Element): boolean {
+  if (!(fromEl instanceof HTMLElement) || !(toEl instanceof HTMLElement)) return true;
+  if (
+    fromEl.classList.contains("mermaid-rendered") &&
+    !fromEl.classList.contains("mermaid-error") &&
+    !fromEl.classList.contains("mermaid-pending") &&
+    toEl.classList.contains("mermaid-rendered") &&
+    toEl.classList.contains("mermaid-pending") &&
+    fromEl.dataset.mermaidSource !== undefined &&
+    fromEl.dataset.mermaidSource === toEl.dataset.mermaidSource &&
+    fromEl.dataset.mermaidOrdinal === toEl.dataset.mermaidOrdinal &&
+    fromEl.dataset.mermaidGeneration === toEl.dataset.mermaidGeneration
+  ) {
+    if (toEl.dataset.line !== fromEl.dataset.line) {
+      if (toEl.dataset.line === undefined) delete fromEl.dataset.line;
+      else fromEl.dataset.line = toEl.dataset.line;
+    }
+    return false;
+  }
+  return (
+    !fromEl.matches("pre code") ||
+    !toEl.matches("pre code") ||
+    fromEl.textContent !== toEl.textContent ||
+    (fromEl.dataset.plainsongLanguage ?? languageClass(fromEl)) !== languageClass(toEl)
   );
+}
+
+export function shouldUpdatePreviewChildren(fromEl: Element, toEl: Element): boolean {
+  if (
+    !(fromEl instanceof HTMLElement) ||
+    !(toEl instanceof HTMLElement) ||
+    !toEl.classList.contains("mermaid-rendered") ||
+    !toEl.classList.contains("mermaid-pending")
+  )
+    return true;
+  const svg = fromEl.firstElementChild;
+  return !(svg?.localName === "svg" && svg.namespaceURI === "http://www.w3.org/2000/svg");
 }

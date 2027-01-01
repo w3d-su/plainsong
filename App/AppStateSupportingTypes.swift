@@ -17,6 +17,51 @@ protocol RecentItemPersisting: AnyObject {
 
 extension RecentItemStore: RecentItemPersisting {}
 
+protocol WorkspaceDirectoryScanning: Sendable {
+    func snapshotCapture(root: URL) async throws -> WorkspaceDirectorySnapshotCapture
+    func snapshotCapture(root: URL, pruning: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture
+}
+
+extension WorkspaceDirectoryScanning {
+    func snapshotCapture(root: URL, pruning _: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture {
+        try await snapshotCapture(root: root)
+    }
+}
+
+extension WorkspaceDirectoryScanner: WorkspaceDirectoryScanning {}
+
+/// Carry the navigator's focus choice through the synchronous activation commit for
+/// anchored/cached/retired sessions, including files prepared off the main actor.
+enum WorkspaceSelectionFocus {
+    @TaskLocal static var requestsEditorFocus = true
+}
+
+/// Where a container hook goes when `AppState` has not connected it
+/// (`docs/window-state-gates.md` §3.2).
+///
+/// `WindowState`, `WorkspaceRootContext`, and `AppDocumentRegistry` call back into `AppState`
+/// from their `didSet` hooks. An unconnected hook would skip the Replace authority advance,
+/// so a stale Replace plan could still commit, or it would lose an Export as HTML… context
+/// change. The `AppState` initializers build the containers and connect every hook before
+/// any can fire; new code that creates a `WindowState` must do the same.
+///
+/// Debug builds stop at an unconnected call. `assertionFailure` does nothing in Release, so
+/// there the call stays a silent no-op, as it was before this check existed.
+@MainActor
+enum UnwiredContainerHook {
+    static var reportOverrideForTesting: (@MainActor (_ hook: StaticString, _ fileID: StaticString, _ line: UInt)
+        -> Void)?
+
+    /// `hook` names the container and callback; `fileID`/`line` name the hooked property.
+    static func report(_ hook: StaticString, fileID: StaticString, line: UInt) {
+        if let reportOverrideForTesting {
+            reportOverrideForTesting(hook, fileID, line)
+            return
+        }
+        assertionFailure("\(hook) was called before AppState connected it, from \(fileID):\(line)")
+    }
+}
+
 protocol ExternalReloadApplicationPreparing: Sendable {
     func prepare(
         snapshot: WorkspaceCoherentFileSnapshot,
@@ -24,6 +69,7 @@ protocol ExternalReloadApplicationPreparing: Sendable {
     ) async -> ExternalReloadApplicationPayload?
 }
 
+// swiftlint:disable:next type_name
 struct ProductionExternalReloadApplicationPreparer: ExternalReloadApplicationPreparing {
     private let willPrepare: (@Sendable () -> Void)?
     private let didPrepare: (@Sendable () -> Void)?
@@ -89,12 +135,14 @@ struct FileWriteArtifactNotice: Identifiable, Equatable {
     }
 }
 
+// swiftlint:disable:next type_name
 enum IndeterminateFileWriteReconciliationState: Equatable {
     case symbolicLink
     case notRegularFile
     case unreadable
 }
 
+// swiftlint:disable:next type_name
 struct IndeterminateFileWriteReconciliationPrompt: Equatable {
     let fileURL: URL
     let state: IndeterminateFileWriteReconciliationState
@@ -230,6 +278,8 @@ enum AppStateError: LocalizedError {
     case workspaceMutationRecoveryUnavailable(URL)
     case unsavedChangesPreventTermination(URL)
     case recoveryDestinationConflictsOriginal(URL)
+    /// A second hard link: `otherPath` in the same folder, or `nil` for a document that is open.
+    case searchResultHasAnotherName(URL, otherPath: String?)
     /// A production extra scene refuses every file and root open until PR D2.
     case windowFileOpenRefused
 
@@ -259,6 +309,10 @@ enum AppStateError: LocalizedError {
         case let .recoveryDestinationConflictsOriginal(url):
             "Choose a different name or folder for the recovery copy; " +
                 "\(url.lastPathComponent) may belong to another file."
+        case let .searchResultHasAnotherName(url, otherPath?):
+            "This result was not opened because \(url.lastPathComponent) and \(otherPath) are two names of one file."
+        case let .searchResultHasAnotherName(url, nil):
+            "This result was not opened because \(url.lastPathComponent) is already open under another name."
         case .windowFileOpenRefused:
             "This window cannot open files. Use the existing window."
         }

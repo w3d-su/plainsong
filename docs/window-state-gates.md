@@ -451,7 +451,6 @@ In order (closing a tab is closing a window):
    `workspaceSessionsForRootPreflight` and `clearClosedWorkspaceState` in
    `App/AppState+WorkspaceRetirement.swift`, and `pruneMetadataAfterRootRelease` in
    `App/AppState+WorkspaceRootReleasePruning.swift`.
-   The global `registry.removeAllWarmSessions()` remains outside the root-release path.
    Release installed membership explicitly; retained authority/security-scope references
    remain alive until their sessions can safely retire (`App/AppStateSupportingTypes.swift:143-218`).
 5. **Cancel** window tasks and invalidate its preview
@@ -471,6 +470,7 @@ retention proof. Closing the last window is expected to leave the app running (W
   `App/AppState+WorkspaceMutationTextRecovery.swift:442-447`). A refusal focuses the
   showing/home window; for an unseen warm session, show the retained prompt and error in
   the frontmost workspace window (create a recovery window if none).
+- When the last save of a document fails, the "Could Not Quit" alert gives that save's error.
 - Autosave flushes once. The per-window `willTerminate` observer
   (`App/PlainsongApp.swift:55-57`) moves to the delegate.
 - Restoration records are written before AppKit closes the windows. Closes during

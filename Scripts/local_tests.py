@@ -205,31 +205,68 @@ def snapshot():
 class WatchedChecks:
     """Retry a failed group on the next save without repeating the other group."""
 
-    def __init__(self, *, native):
+    def __init__(self, *, native, planner=None):
         self.native = native
+        self.planner = planner
         self.paths = set()
         self.failed = False
+        self._successful_steps = set()
 
     def include(self, paths, steps):
         self.failed = False
-        if any(step.native == self.native for step in steps):
+        selected = [step for step in steps if step.native == self.native]
+        if selected:
             self.paths.update(paths)
+            self._successful_steps.difference_update(self._step_key(step) for step in selected)
 
     @property
     def pending(self):
         return bool(self.paths) and not self.failed
 
+    @staticmethod
+    def _step_key(step):
+        command = step.command
+        if command[:2] in (("swift", "build"), ("swift", "test")):
+            return ("swift", step.directory, command[1])
+        if command[:2] == ("./node_modules/.bin/vitest", "run"):
+            return ("vitest", step.directory)
+        if command[:2] == ("npm", "run"):
+            return ("npm", step.directory, command[2] if len(command) > 2 else "")
+        if command[:2] == ("make", "test-hosted"):
+            bundles = tuple(sorted({name.partition("/")[0] for name in step.xctests}))
+            return ("hosted", bundles)
+        return ("command", step.directory, command)
+
     def steps(self):
         # Replan once for the combined saves. A bridge edit can affect both
         # groups, but a retry always stays within the group that failed.
-        for step in plan(self.paths, watching=True):
-            if not step.manual and step.native == self.native:
-                yield step
+        planned = (self.planner or plan)(set(self.paths), watching=True)
+        return [
+            step for step in planned
+            if not step.manual
+            and step.native == self.native
+            and self._step_key(step) not in self._successful_steps
+        ]
 
     def run(self, *, turn=None):
-        self.failed = not run_steps(self.steps(), turn=turn, watching=True)
-        if not self.failed:
-            self.paths.clear()
+        try:
+            with turn.result() if turn is not None else (
+                native_lock() if self.native else nullcontext()
+            ):
+                # Replan inside the lock's lifetime, so a failed plan releases it.
+                steps = self.steps()
+                for step in steps:
+                    validate_step(step)
+                for step in steps:
+                    run_timed(step)
+                    self._successful_steps.add(self._step_key(step))
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            print(f"Local checks failed. {error}", file=sys.stderr, flush=True)
+            self.failed = True
+            return
+        self.failed = False
+        self.paths.clear()
+        self._successful_steps.clear()
 
 
 def watch_edits(initial, focus):

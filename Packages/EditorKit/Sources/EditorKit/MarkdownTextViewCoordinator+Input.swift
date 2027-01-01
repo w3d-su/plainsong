@@ -2,21 +2,129 @@ import AppKit
 import MarkdownCore
 import STTextView
 
+// MARK: - Commands, Completion, Paste, Drop & Bridges
+
 @MainActor
 extension MarkdownTextViewCoordinator {
-    func attachPasteAndDragHandlers(to textView: MarkdownSTTextView) {
-        textView.pasteHandler = { [weak self, weak textView] _, pasteboard in
-            guard let self, let textView else { return false }
-            return handlePaste(in: textView, pasteboard: pasteboard)
+    func attachScrollProxy(_ proxy: EditorScrollProxy?, to textView: STTextView) {
+        if scrollProxy !== proxy {
+            scrollProxy?.detach()
+            scrollProxy = proxy
         }
+        proxy?.attach(to: textView)
+    }
 
-        if imageAssetInserter == nil {
-            textView.imageFileDropHandler = nil
-        } else {
-            textView.imageFileDropHandler = { [weak self, weak textView] _, urls in
-                guard let self, let textView else { return false }
-                return handleImageFileDrop(in: textView, urls: urls)
+    func attachVisibleRangeReporter(_ handler: @escaping (NSRange) -> Void, to textView: STTextView) {
+        visibleRangeChangeHandler = handler
+        if visibleRangeTextView !== textView {
+            visibleRangeObserver = nil
+            visibleRangeTextView = textView
+            lastVisibleTextRange = nil
+            lastCacheTrimSelection = nil
+            if let clip = textView.enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                visibleRangeObserver = NotificationToken(NotificationCenter.default.addObserver(
+                    forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
+                ) { [weak self, weak textView] _ in
+                    Task { @MainActor [weak self, weak textView] in
+                        if let textView { self?.reportVisibleRangeIfNeeded(in: textView) }
+                    }
+                })
             }
+            // The first layout after a file opens, and a taller window, show more text without moving the clip view.
+            (textView as? MarkdownSTTextView)?.layoutHandler = { [weak self] textView in
+                guard let self, MarkdownTextView.visibleTextRange(of: textView) != lastVisibleTextRange else { return }
+                Task { @MainActor [weak self, weak textView] in
+                    if let textView { self?.reportVisibleRangeIfNeeded(in: textView) }
+                }
+            }
+        }
+        reportVisibleRangeIfNeeded(in: textView)
+    }
+
+    func detachVisibleRangeReporter() {
+        textElementCacheTrimmer.cancel()
+        visibleRangeObserver = nil
+        (visibleRangeTextView as? MarkdownSTTextView)?.layoutHandler = nil
+        visibleRangeTextView = nil
+        visibleRangeChangeHandler = nil
+        lastVisibleTextRange = nil
+        lastCacheTrimSelection = nil
+    }
+
+    func attachCommandProxy(_ proxy: EditorCommandProxy?, to textView: STTextView) {
+        if commandProxy !== proxy {
+            commandProxy?.detach(from: textView)
+            commandProxy = proxy
+        }
+        proxy?.attach(
+            to: textView, fileKind: proxy?.fileKind ?? .markdown,
+            performCommand: { [weak self, weak textView] in
+                if let self, let textView { performCommand($0, in: textView) }
+            },
+            performReplacement: { [weak self, weak textView] in
+                guard let self, let textView else { return false }
+                return performTextReplacement($0, in: textView)
+            }
+        )
+    }
+
+    func detachCommandProxy(from textView: STTextView) {
+        commandProxy?.detach(from: textView)
+        commandProxy = nil
+    }
+
+    func updateCompletionWorkspace(_ workspace: CompletionWorkspace) {
+        completionWorkspace = workspace
+    }
+
+    func updateImageAssetInserter(_ inserter: EditorImageAssetInserter?) {
+        imageAssetInserter = inserter
+    }
+
+    func updateImageAssetContextID(_ contextID: String?) {
+        if !imageAssetContextIDMatches(contextID) { imageAssetInsertionGeneration &+= 1 }
+        imageAssetContextID = contextID
+    }
+
+    private func imageAssetContextIDMatches(_ contextID: String?) -> Bool {
+        switch (imageAssetContextID, contextID) {
+        case (nil, nil): true
+        case let (cur?, cand?): ExactSourceText.matches(cur, cand)
+        default: false
+        }
+    }
+
+    func reportVisibleRangeIfNeeded(in textView: STTextView) {
+        guard let vis = MarkdownTextView.visibleTextRange(of: textView) else { return }
+        let changed = vis != lastVisibleTextRange
+        if changed {
+            lastVisibleTextRange = vis
+            let topOffset = EditorVisibleTop.utf16Offset(in: textView) ?? vis.location
+            scrollProxy?.emitVisibleLine(containingUTF16Offset: topOffset, in: textView)
+            visibleRangeChangeHandler?(vis)
+            if let tv = textView as? MarkdownSTTextView, highlightConfiguration != nil, highlightViewport.update(vis) {
+                scheduleDirectHighlight(in: tv)
+            }
+            refreshFindMatchHighlightAfterViewportChange(in: textView)
+        }
+        let sel = textView.selectedRange()
+        guard changed || sel != lastCacheTrimSelection else { return }
+        lastCacheTrimSelection = sel
+        textElementCacheTrimmer.visibleRangeDidChange(vis, in: textView) { [weak self] in
+            self.map { !$0.isUpdating && !$0.hasPendingWriterLease } ?? false
+        }
+    }
+
+    func attachPasteAndDragHandlers(to textView: MarkdownSTTextView) {
+        textView.pasteHandler = { [weak self, weak textView] _, pb in
+            self.flatMap { coord in textView.map { coord.handlePaste(in: $0, pasteboard: pb) } } ?? false
+        }
+        textView.imageFileDropHandler = imageAssetInserter == nil ? nil : { [weak self, weak textView] _, urls in
+            guard let self, let tv = textView, imageAssetInserter != nil, !urls.isEmpty,
+                  tv.canPerformDirectEdit else { return false }
+            insertImageAssets(urls.map(EditorImageAsset.file), into: tv, replacementRange: tv.selectedRange())
+            return true
         }
     }
 
@@ -26,242 +134,135 @@ extension MarkdownTextViewCoordinator {
     }
 
     func performCommand(_ command: MarkdownEditCommand, in textView: STTextView) {
-        guard let proposal = EditingBehaviorsSupport.proposedCommand(
-            command,
-            in: textView,
-            editingGuard: editingBehaviorGuard,
-            fileKind: commandProxy?.currentFileKind() ?? .markdown
+        let kind = commandProxy?.fileKind ?? .markdown
+        guard let prop = EditingBehaviorsSupport.proposedCommand(
+            command, in: textView, editingGuard: editingBehaviorGuard, fileKind: kind
         ) else {
-            // A math command that resolves to no edit (unsafe context) beeps; a
-            // nil proposal while IME marked text or a re-entrant edit is active
-            // stays silent like every other command.
-            if EditingBehaviorsSupport.isMathCommand(command),
-               !editingBehaviorGuard.isApplying,
-               !textView.hasMarkedText()
-            {
-                NSSound.beep()
-            }
+            if EditingBehaviorsSupport.isMathCommand(command), !editingBehaviorGuard.isApplying,
+               !textView.hasMarkedText() { NSSound.beep() }
             return
         }
-
-        switch proposal {
-        case .allowNativeInput:
-            return
-        case .selectionOnly:
-            _ = EditingBehaviorsSupport.apply(
-                proposal,
-                to: textView,
-                editingGuard: editingBehaviorGuard
-            )
-        case .textMutation:
-            performPreflightedTextMutation(in: textView) {
-                _ = EditingBehaviorsSupport.apply(
-                    proposal,
-                    to: textView,
-                    editingGuard: editingBehaviorGuard
-                )
-            }
+        let run = { _ = EditingBehaviorsSupport.apply(prop, to: textView, editingGuard: self.editingBehaviorGuard) }
+        switch prop {
+        case .allowNativeInput: return
+        case .selectionOnly: run()
+        case .textMutation: performPreflightedTextMutation(in: textView, run)
         }
     }
 
+    func updateImageThumbnailPresentationConfiguration(
+        _ configuration: EditorImageThumbnailConfiguration?, documentIdentity: EditorDocumentIdentity?,
+        isPresentationEnabled: Bool, in textView: MarkdownSTTextView
+    ) {
+        imageThumbnailPresentationController.updateConfiguration(
+            configuration, documentIdentity: documentIdentity, isPresentationEnabled: isPresentationEnabled,
+            in: textView
+        )
+    }
+
+    func applyImageThumbnailPresentation(
+        foldPlan: WYSIWYGFoldPlan?, in textView: MarkdownSTTextView, forceReapply: Bool
+    ) {
+        guard let src = MarkdownTextView.textStorage(of: textView)?.string else { return }
+        imageThumbnailPresentationController.apply(
+            foldPlan: foldPlan, source: src, selection: textView.selectedRange(), forceReapply: forceReapply,
+            in: textView
+        )
+    }
+
+    func detachImageThumbnailPresentation(from textView: MarkdownSTTextView) {
+        imageThumbnailPresentationController.detach(from: textView)
+    }
+
     private func handlePaste(in textView: MarkdownSTTextView, pasteboard: NSPasteboard) -> Bool {
-        guard textView.canPerformDirectEdit else {
-            return false
-        }
-
-        if applyURLSmartPaste(in: textView, pasteboard: pasteboard) {
-            return true
-        }
-
+        guard textView.canPerformDirectEdit else { return false }
+        if applyURLSmartPaste(in: textView, pasteboard: pasteboard) { return true }
         guard imageAssetInserter != nil else { return false }
         let assets = MarkdownSTTextView.imageAssets(from: pasteboard)
         guard !assets.isEmpty else { return false }
-
         insertImageAssets(assets, into: textView, replacementRange: textView.selectedRange())
         return true
     }
 
     private func applyURLSmartPaste(in textView: MarkdownSTTextView, pasteboard: NSPasteboard) -> Bool {
-        guard let url = pasteboard.string(forType: .string),
-              SmartPaste.isSingleURL(url)
-        else {
-            return false
-        }
-
-        let text = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        let textLength = (text as NSString).length
-        let selectionRange = textView.selectedRange().clamped(toLength: textLength)
-        guard selectionRange.length > 0 else { return false }
-
-        let selectedText = (text as NSString).substring(with: selectionRange)
-        guard let replacement = SmartPaste.linkReplacement(selection: selectedText, url: url) else {
-            return false
-        }
-
-        let newSelection = NSRange(
-            location: selectionRange.location + (replacement as NSString).length,
-            length: 0
-        )
+        guard let url = pasteboard.string(forType: .string), SmartPaste.isSingleURL(url) else { return false }
+        let storage = MarkdownTextView.textStorage(of: textView)?.mutableString
+        let fallback = (textView.text ?? "") as NSString, len = storage?.length ?? fallback.length
+        let range = textView.selectedRange().clamped(toLength: len)
+        guard range.length > 0 else { return false }
+        let selected = storage?.substring(with: range) ?? fallback.substring(with: range)
+        guard let rep = SmartPaste.linkReplacement(selection: selected, url: url) else { return false }
+        let nextSel = NSRange(range.location + (rep as NSString).length, 0)
         performPreflightedTextMutation(in: textView) {
             EditingBehaviorsSupport.applyReplacement(
-                replacement,
-                replacementRange: selectionRange,
-                newSelection: newSelection,
-                to: textView,
-                editingGuard: editingBehaviorGuard
+                rep, replacementRange: range, newSelection: nextSel, to: textView, editingGuard: editingBehaviorGuard
             )
         }
-        return true
-    }
-
-    private func handleImageFileDrop(in textView: MarkdownSTTextView, urls: [URL]) -> Bool {
-        guard imageAssetInserter != nil,
-              textView.canPerformDirectEdit,
-              !urls.isEmpty
-        else {
-            return false
-        }
-
-        insertImageAssets(urls.map(EditorImageAsset.file), into: textView, replacementRange: textView.selectedRange())
         return true
     }
 
     private func insertImageAssets(
-        _ assets: [EditorImageAsset],
-        into textView: MarkdownSTTextView,
-        replacementRange: NSRange
+        _ assets: [EditorImageAsset], into textView: MarkdownSTTextView, replacementRange: NSRange
     ) {
-        guard let imageAssetInserter,
-              beginAsynchronousTextMutationLease(in: textView)
-        else {
-            return
+        guard let inserter = imageAssetInserter, beginAsynchronousTextMutationLease(in: textView) else { return }
+        let captured = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        let repRange = replacementRange.clamped(toLength: (captured as NSString).length)
+        let ctxID = imageAssetContextID, gen = imageAssetInsertionGeneration
+        let needsProof = documentBinding?.sourceContract != nil
+        let canCommit: (EditorImageAssetInsertion, MarkdownSTTextView) -> Bool = { tx, tv in
+            guard !tx.replacement.isEmpty, self.imageAssetInsertionGeneration == gen,
+                  self.imageAssetContextIDMatches(ctxID), !needsProof || self.documentBinding?.sourceContract != nil,
+                  tv.canPerformDirectEdit else { return false }
+            let cur = MarkdownTextView.textStorage(of: tv)?.string ?? tv.text ?? ""
+            guard ExactSourceText.matches(cur, captured) else {
+                tx.onDocumentChanged()
+                return false
+            }
+            return true
         }
-        let capturedText = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        let context = EditorImageAssetInsertionContext(
-            text: capturedText,
-            replacementRange: replacementRange.clamped(toLength: (capturedText as NSString).length),
-            imageAssetContextID: imageAssetContextID,
-            generation: imageAssetInsertionGeneration,
-            requiresPublicationProof: installedDocument.hasSourceContract
-        )
-
         Task { @MainActor [self, weak textView] in
-            var isLeaseActive = true
-            defer {
-                if isLeaseActive {
-                    endAsynchronousTextMutationLease()
-                }
+            var leaseActive = true
+            let endLease = {
+                guard leaseActive else { return }
+                leaseActive = false
+                self.endAsynchronousTextMutationLease()
             }
+            defer { endLease() }
             guard let textView else { return }
-            let transaction = await imageAssetInserter(assets)
-            guard canCommitImageAssetInsertion(
-                transaction,
-                in: textView,
-                context: context
-            ) else {
-                endAsynchronousTextMutationLease()
-                isLeaseActive = false
-                await transaction.discard()
-                return
-            }
-            let isPlacementAuthorityValid = await transaction.validateBeforeCommit()
-            guard isPlacementAuthorityValid,
-                  canCommitImageAssetInsertion(
-                      transaction,
-                      in: textView,
-                      context: context
-                  )
+            let tx = await inserter(assets)
+            guard canCommit(tx, textView), await tx.validateBeforeCommit(), canCommit(tx, textView)
             else {
-                endAsynchronousTextMutationLease()
-                isLeaseActive = false
-                await transaction.discard()
+                endLease()
+                await tx.discard()
                 return
             }
-            // Validation and the final context/source fence completed while the persistent
-            // writer lease was held. Release its pending-source marker and commit in this same
-            // MainActor turn so publication rejection can release the active writer normally.
-            endAsynchronousTextMutationLease()
-            isLeaseActive = false
-            guard commitImageAssetInsertion(
-                transaction,
-                in: textView,
-                context: context
-            ) else {
-                await transaction.discard()
+            endLease()
+            guard commitImageAssetInsertion(tx, in: textView, replacementRange: repRange, needsProof: needsProof)
+            else {
+                await tx.discard()
                 return
             }
-            transaction.commit()
+            tx.commit()
         }
-    }
-
-    private func canCommitImageAssetInsertion(
-        _ transaction: EditorImageAssetInsertion,
-        in textView: MarkdownSTTextView,
-        context: EditorImageAssetInsertionContext
-    ) -> Bool {
-        guard !transaction.replacement.isEmpty,
-              imageAssetInsertionGeneration == context.generation,
-              imageAssetContextIDMatches(context.imageAssetContextID),
-              !context.requiresPublicationProof || installedDocument.hasSourceContract,
-              textView.canPerformDirectEdit
-        else {
-            return false
-        }
-        let currentText = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        guard ExactSourceText.matches(currentText, context.text) else {
-            transaction.onDocumentChanged()
-            return false
-        }
-        return true
     }
 
     private func commitImageAssetInsertion(
-        _ transaction: EditorImageAssetInsertion,
-        in textView: MarkdownSTTextView,
-        context: EditorImageAssetInsertionContext
+        _ tx: EditorImageAssetInsertion, in textView: MarkdownSTTextView,
+        replacementRange: NSRange, needsProof: Bool
     ) -> Bool {
-        guard canCommitImageAssetInsertion(
-            transaction,
-            in: textView,
-            context: context
-        ) else { return false }
-
-        let insertion = transaction.replacement
-        let currentText = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        let replacementRange = context.replacementRange.clamped(toLength: (currentText as NSString).length)
-        let newSelection = NSRange(
-            location: replacementRange.location + (insertion as NSString).length,
-            length: 0
-        )
-        let expectedText = (currentText as NSString).replacingCharacters(
-            in: replacementRange,
-            with: insertion
-        )
+        let ins = tx.replacement, cur = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        let range = replacementRange.clamped(toLength: (cur as NSString).length)
+        let nextSel = NSRange(range.location + (ins as NSString).length, 0)
+        let expected = (cur as NSString).replacingCharacters(in: range, with: ins)
         guard performPreflightedTextMutation(in: textView, {
             EditingBehaviorsSupport.applyReplacement(
-                insertion,
-                replacementRange: replacementRange,
-                newSelection: newSelection,
-                to: textView,
-                editingGuard: editingBehaviorGuard
+                ins, replacementRange: range, newSelection: nextSel, to: textView, editingGuard: editingBehaviorGuard
             )
-        }) else {
-            return false
-        }
-
-        let finalText = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
-        guard ExactSourceText.matches(finalText, expectedText) else { return false }
-        guard context.requiresPublicationProof else { return true }
-        guard let snapshot = currentInstalledSourceSnapshot else { return false }
-        return ExactSourceText.matches(snapshot.source, expectedText) &&
-            installedDocument.isSourceRevisionCurrent()
+        }) else { return false }
+        let live = MarkdownTextView.textStorage(of: textView)?.string ?? textView.text ?? ""
+        guard ExactSourceText.matches(live, expected) else { return false }
+        guard needsProof else { return true }
+        guard let snap = currentInstalledSourceSnapshot else { return false }
+        return ExactSourceText.matches(snap.source, expected) && isSourceRevisionCurrent()
     }
-}
-
-private struct EditorImageAssetInsertionContext {
-    let text: String
-    let replacementRange: NSRange
-    let imageAssetContextID: String?
-    let generation: UInt64
-    let requiresPublicationProof: Bool
 }

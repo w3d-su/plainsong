@@ -103,3 +103,31 @@ printf 'cleanup_status=%s\nlifecycle=%s\npid=%s\n' \
                     result.stderr,
                 )
                 self.assertIn(f"drain_status={drain_status}", result.stderr)
+
+    def test_wait_runner_marks_unproven_drain_after_forced_kill(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="f2-wait-forced-cleanup.", dir="/private/tmp"
+        ) as temporary:
+            control = Path(temporary)
+            (control / "session-status").write_text("0\n", encoding="ascii")
+            command = f"""
+source {shlex.quote(str(self.capture / 'run.sh'))}
+F2_CONTROL_DIRECTORY={shlex.quote(str(control))}
+F2_ACTIVE_RUNNER_PID=200
+F2_RUNNER_LIFECYCLE=signalable
+F2_TERMINATION_FAILED=0
+f2_runner_enter_reap_only() {{ F2_RUNNER_LIFECYCLE=reap-only; return 0; }}
+f2_terminate_run_tree() {{ return 0; }}
+f2_wait_run_group_members_gone() {{ return 1; }}
+f2_wait_runner
+printf 'termination_failed=%s\\n' "$F2_TERMINATION_FAILED"
+"""
+            result = subprocess.run(
+                ["/bin/bash", "--noprofile", "--norc", "-c", command],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "termination_failed=1\n")

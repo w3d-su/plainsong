@@ -21,6 +21,15 @@ presentation attributes already treated as URL sinks by export (`fill`, `stroke`
 `fill="url(https://…)"` is the same load as a `style` attribute, and to the SMIL value
 attributes `from`, `to`, `by` and `values`. Caps are 50,000 elements and depth 256.
 
+Added on 2026-12-31, stricter than before and not yet confirmed by the owner: elements in the XHTML
+namespace reject, because `img` or `video` there loads its own resources, and so does the attribute
+`xml:base`, because it can make `#id` an external reference.
+
+Unchanged: elements in any other foreign namespace are editor metadata (Adobe, XMP, Boxy, Creative
+Commons) and stay admitted, under the same name, attribute and CSS rules. CSS comments are never
+removed before the scan: CSS reads no comment inside an unquoted `url(`, so
+`url(/*);background:url(https://…);x:*/#a)` would hide its second load.
+
 PreviewKit serves the admitted bytes with `Content-Type: image/svg+xml; charset=utf-8`,
 `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none';
 style-src 'unsafe-inline'`. If that header response cannot be built, the request fails;

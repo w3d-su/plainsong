@@ -133,4 +133,15 @@ final class SmartPasteTests: XCTestCase {
             "![](<assets/My Photo (final).png>)"
         )
     }
+
+    func testBug06RejectsUnsafeSchemesAndEscapesDestinationEdgeCases() {
+        XCTAssertFalse(SmartPaste.isSingleURL("javascript:alert(1)"))
+        XCTAssertFalse(SmartPaste.isSingleURL("JAVASCRIPT:alert(1)"))
+        XCTAssertFalse(SmartPaste.isSingleURL("HTTP:///no-host"))
+        XCTAssertFalse(SmartPaste.isSingleURL("HTTPS://"))
+        XCTAssertFalse(SmartPaste.isSingleURL("todo:fix"))
+        XCTAssertFalse(SmartPaste.isSingleURL("://example.com"))
+        XCTAssertTrue(SmartPaste.isSingleURL("HTTPS://example.com/ok"))
+        XCTAssertEqual(SmartPaste.imageInsertion(relativePath: "a\nb.png"), "![](a%0Ab.png)")
+    }
 }

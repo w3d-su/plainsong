@@ -6,8 +6,8 @@ import MarkdownCore
 /// authority generation moves past a current plan only when the plan's session is mentioned.
 typealias EditorReplaceAuthorityMention = (_ session: DocumentSession, _ stateURL: URL?) -> Bool
 
-/// The `didSet` hooks of the registry's Replace authority inputs. Each takes the hooked
-/// property's own `#fileID`/`#line`.
+/// The hooks of the registry's Replace authority inputs. Each takes the changed input's own
+/// `#fileID`/`#line`.
 @MainActor
 extension AppDocumentRegistry {
     /// Every live editor has an entry, so a session is mentioned only when an installation of
@@ -23,20 +23,8 @@ extension AppDocumentRegistry {
         }
     }
 
-    // An entry of the other inputs refuses Replace for its session. Every entry held before or
-    // now counts, changed or not: a session that keeps one is refused anyway.
-
-    func noteFenceDidChange(
-        from old: some Collection<ObjectIdentifier>,
-        to new: some Collection<ObjectIdentifier>,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        noteEditorReplaceAuthorityInputDidChange(fileID: fileID, line: line) { session, _ in
-            let identity = ObjectIdentifier(session)
-            return old.contains(identity) || new.contains(identity)
-        }
-    }
+    // An entry of the other inputs refuses Replace for its session, so every entry held before
+    // or now is mentioned. Clearing an entry that was not there mentions nothing.
 
     func noteFenceDidChange(
         from old: some Collection<DocumentSession>,
@@ -51,14 +39,50 @@ extension AppDocumentRegistry {
 
     /// An entry for a state URL cannot refuse a session that has none.
     func noteFenceDidChange(
-        from old: some Collection<URL>,
-        to new: some Collection<URL>,
+        sessions: [ObjectIdentifier] = [],
+        urls: [URL] = [],
         fileID: StaticString = #fileID,
         line: UInt = #line
     ) {
-        noteEditorReplaceAuthorityInputDidChange(fileID: fileID, line: line) { _, stateURL in
-            stateURL.map { old.contains($0) || new.contains($0) } ?? false
+        noteEditorReplaceAuthorityInputDidChange(fileID: fileID, line: line) { session, stateURL in
+            sessions.contains(ObjectIdentifier(session)) || stateURL.map(urls.contains) == true
         }
+    }
+
+    func setFence<Value>(
+        _ keyPath: WritableKeyPath<ManagedSessionRecord, Value?>,
+        _ value: Value?,
+        for id: ObjectIdentifier,
+        fileID: StaticString = #fileID,
+        line: UInt = #line
+    ) {
+        let isMentioned = value != nil || table[session: id][keyPath: keyPath] != nil
+        table[session: id][keyPath: keyPath] = value
+        noteFenceDidChange(sessions: isMentioned ? [id] : [], fileID: fileID, line: line)
+    }
+
+    func setFence(
+        _ keyPath: WritableKeyPath<ManagedSessionRecord, Bool>,
+        _ value: Bool,
+        for id: ObjectIdentifier,
+        fileID: StaticString = #fileID,
+        line: UInt = #line
+    ) {
+        let isMentioned = value || table[session: id][keyPath: keyPath]
+        table[session: id][keyPath: keyPath] = value
+        noteFenceDidChange(sessions: isMentioned ? [id] : [], fileID: fileID, line: line)
+    }
+
+    func setFence<Value>(
+        _ keyPath: WritableKeyPath<ManagedURLRecord, Value?>,
+        _ value: Value?,
+        for url: URL,
+        fileID: StaticString = #fileID,
+        line: UInt = #line
+    ) {
+        let isMentioned = value != nil || table[url: url][keyPath: keyPath] != nil
+        table[url: url][keyPath: keyPath] = value
+        noteFenceDidChange(urls: isMentioned ? [url] : [], fileID: fileID, line: line)
     }
 
     /// Every registry Replace-authority input that `canSave` also reads (pending external

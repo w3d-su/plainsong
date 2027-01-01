@@ -1,16 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { sanitizeStyleText } from "../src/css-sanitize";
 import {
-  EXPORT_CSP,
-  EXPORT_IMAGE_PLACEHOLDER_LABEL,
   buildStaticExportHTML,
-  collectImageResources,
+  EXPORT_CSP,
   freezeExportTheme,
   handleExportHTML,
   isExportBlocked,
   resetExportHTMLSession,
-  sanitizeStaticClone,
-  sanitizeStyleText,
 } from "../src/export-html";
+import { collectImageResources } from "../src/export-images";
+import { EXPORT_IMAGE_PLACEHOLDER_LABEL, sanitizeStaticClone } from "../src/export-sanitize";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
 afterEach(() => {

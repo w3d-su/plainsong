@@ -17,8 +17,7 @@ final class ExportPDFG3ShapeAppTests: XCTestCase {
             let contentSize = try await controller.settleExportGeometry()
             let measurement = try await controller.measureUnsplittableSpans()
             let box = try XCTUnwrap(measurement.spans.max(by: { $0.height < $1.height }))
-            let extent = try XCTUnwrap(measurement.wide
-                .filter { $0.minY < box.maxY && $0.maxY > box.minY }
+            let extent = try XCTUnwrap(measurement.wide.filter { $0.minY < box.maxY && $0.maxY > box.minY }
                 .max(by: { $0.maxX < $1.maxX }))
             let captureWidth = min(
                 max(extent.maxX, measurement.baselineWidth), contentSize.width

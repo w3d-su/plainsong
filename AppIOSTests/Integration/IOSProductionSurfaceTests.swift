@@ -139,10 +139,13 @@ final class IOSProductionSurfaceTests: XCTestCase {
     func testHostedViewsRetainTheInjectedNativeProviders() throws {
         let harness = try makeHarness { _, _ in }
         XCTAssertTrue(harness.runtime.scene.editorHostView === harness.runtime.editor.textView)
-        XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
+        XCTAssertNil(harness.runtime.scene.previewHostView)
         harness.runtime.scene.showPane(.preview)
+        XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
         harness.runtime.scene.showPane(.source)
         XCTAssertTrue(harness.runtime.scene.editorHostView === harness.runtime.editor.textView)
+        XCTAssertNil(harness.runtime.scene.previewHostView)
+        harness.runtime.scene.showPane(.preview)
         XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
     }
 

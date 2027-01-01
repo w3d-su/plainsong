@@ -6,6 +6,9 @@ public enum WorkspaceDisplayNodeID {
         guard let identity else {
             return fallbackPrefix + WorkspacePathByteKey(relativePath).asciiHex
         }
+        if isReserved(identity) {
+            return escapedPrefix + WorkspacePathByteKey(identity).asciiHex
+        }
         return identity
     }
 
@@ -20,4 +23,12 @@ public enum WorkspaceDisplayNodeID {
 
     private static let fallbackPrefix = "__workspace_path_bytes__:"
     private static let duplicatePrefix = "__workspace_duplicate_identity__:"
+    private static let escapedPrefix = "__workspace_escaped_identity__:"
+
+    private static func isReserved(_ identity: String) -> Bool {
+        identity == root
+            || identity.hasPrefix(fallbackPrefix)
+            || identity.hasPrefix(duplicatePrefix)
+            || identity.hasPrefix(escapedPrefix)
+    }
 }

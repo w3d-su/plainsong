@@ -69,8 +69,7 @@ extension AppBackedEditorPerformanceTests {
         let pick = FilesSelectionDeferral()
         let start = DispatchTime.now().uptimeNanoseconds
         if sidebar {
-            let node = try XCTUnwrap(appState.workspaceTree?.root.children
-                .first { $0.name == file.lastPathComponent })
+            let node = try XCTUnwrap(appState.workspaceTree?.root.children.first { $0.name == file.lastPathComponent })
             pick.open(id: node.id, requestingEditorFocus: true, pickWindow: window, appState: appState) {
                 XCTFail("Sidebar selection dropped")
             }

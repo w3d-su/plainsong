@@ -4,6 +4,26 @@ import EditorKit
 import MarkdownCore
 import SwiftUI
 
+enum EditorLayoutMode: String, CaseIterable, Equatable {
+    case sourcePreview, sourceOnly, wysiwyg
+
+    var showsPreview: Bool {
+        self == .sourcePreview
+    }
+
+    var usesWYSIWYGPresentation: Bool {
+        self == .wysiwyg
+    }
+
+    func next(isWYSIWYGAvailable: Bool) -> EditorLayoutMode {
+        switch self {
+        case .sourcePreview: .sourceOnly
+        case .sourceOnly: isWYSIWYGAvailable ? .wysiwyg : .sourcePreview
+        case .wysiwyg: .sourcePreview
+        }
+    }
+}
+
 extension AppState {
     var isPreviewVisible: Bool {
         layoutMode.showsPreview
@@ -30,34 +50,6 @@ extension AppState {
         case .wysiwyg:
             "Show Source + Preview"
         }
-    }
-
-    var layoutModeToolbarTitle: String {
-        switch layoutMode {
-        case .sourcePreview:
-            "Source Only"
-        case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "WYSIWYG" : "Preview"
-        case .wysiwyg:
-            "Source + Preview"
-        }
-    }
-
-    var layoutModeToolbarSystemImage: String {
-        switch layoutMode {
-        case .sourcePreview:
-            "doc.text"
-        case .sourceOnly:
-            isExperimentalWYSIWYGAvailable ? "textformat" : "sidebar.right"
-        case .wysiwyg:
-            "sidebar.right"
-        }
-    }
-
-    var layoutModeToolbarHelp: String {
-        isExperimentalWYSIWYGAvailable
-            ? "Cycle layout: source + preview, source only, WYSIWYG (Experimental)"
-            : "Toggle layout between source + preview and source only"
     }
 
     func cycleLayoutMode() {
@@ -101,12 +93,40 @@ extension AppState {
     /// Dirty state and word counts change while typing; the editor, preview, inspector, status
     /// bar and window metadata observe the session themselves.
     func observeCurrentDocument() {
-        documentChangeCancellable?.cancel()
-        let fileURLChanges = shownSession.$fileURL.dropFirst().map { _ in () }
-        let fileKindChanges = shownSession.$fileKind.dropFirst().map { _ in () }
-        documentChangeCancellable = fileURLChanges.merge(with: fileKindChanges).sink { [weak self] in
-            self?.objectWillChange.send()
+        windowState.documentChangeCancellable?.cancel()
+        windowState.documentChangeCancellable = shownSession.$fileURL.dropFirst().map { _ in () }
+            .merge(with: shownSession.$fileKind.dropFirst().map { _ in () })
+            .sink { [weak self] in self?.objectWillChange.send() }
+    }
+
+    /// In-memory workspace-relative path of the current document, avoiding `realpath` syscalls
+    /// during SwiftUI `body` evaluation in `DocumentJumpBar`.
+    var currentDocumentRelativePathInWorkspace: String? {
+        guard let rootURL = workspaceRootURL else { return nil }
+        if let location = retainedManagedSessionLocation(for: shownSession) {
+            if let authority = workspaceRootContext.workspaceSearchRootAuthority, location.rootAuthority == authority {
+                return location.relativePath
+            }
+            if exactFileURLSpellingMatches(location.rootAuthority.originalRootURL, rootURL) {
+                return location.relativePath
+            }
         }
+        guard let fileURL = shownSession.fileURL else { return nil }
+        let filePath = fileURL.standardizedFileURL.path(percentEncoded: false)
+        var candidateRoots = [rootURL.standardizedFileURL.path(percentEncoded: false)]
+        if let canonicalRoot = (workspaceRootContext.workspaceSearchRootAuthority
+            ?? workspaceRootContext.registrationAuthority)?
+            .canonicalRootURL.standardizedFileURL.path(percentEncoded: false)
+        {
+            candidateRoots.append(canonicalRoot)
+        }
+        for rootPath in candidateRoots {
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            if filePath.hasPrefix(prefix) {
+                return String(filePath.dropFirst(prefix.count))
+            }
+        }
+        return nil
     }
 
     func handlePreferencesChanged() {
@@ -154,6 +174,6 @@ extension AppState {
     }
 
     private func persistLayoutMode(_ mode: EditorLayoutMode) {
-        userDefaults.set(mode.rawValue, forKey: Self.layoutModeDefaultsKey)
+        registry.userDefaults.set(mode.rawValue, forKey: Self.layoutModeDefaultsKey)
     }
 }

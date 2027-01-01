@@ -30,25 +30,18 @@ enum WindowStatePartitionInventory {
     ]
 
     static let registry: Set<String> = [
-        // Per file: writer, bindings, external state, cache/LRU, proofs, quarantine, fences.
-        "isSaving", "autosaveTask", "sessionAutosaveTasks",
-        "editorDocumentBindingIDs", "editorDocumentBindingSessions", "editorBindingInstallations",
-        "editorWriterInstallations", "pendingEditorSourceInstallations",
+        // Installation / multi-window & app-global registry properties (the 24 per-session /
+        // per-URL maps now live inside `AppDocumentRegistry.table: ManagedSessionTable`).
+        "isSaving", "autosaveTask",
+        "editorDocumentBindingSessions", "editorBindingInstallations",
+        "pendingEditorSourceInstallations",
         "editorDocumentSourceSynchronizers", "editorDocumentSourceFullComparisonCounts",
-        "retiredEditorDocumentSessions", "sessionLifecycleGenerations",
-        "deferredExternalChangeResolutions", "externalResolutionIntentCaptures", "externalReloadTasks",
-        "externalDiskInspectionTasks", "pendingExternalReloadApplications", "nextExternalReloadGeneration",
-        "externalDiskEventGenerations", "lastKnownDiskHashes", "lastKnownDiskModificationDates",
-        "pendingExternalTexts", "pendingExternalFileVersions", "detachedSessionURLs",
-        "anchoredSessionFileBindings", "unanchoredManagedSessionOwnershipProofs",
-        "editorImageAssetDocumentAuthorities", "indeterminateSessionWrites",
-        "indeterminateSessionWriteContexts",
-        // App-global: one cache/LRU, one namespace transaction, one recovery loader.
-        "sessionCache", "sessionPolicy", "workspaceMutationWriteFences", "workspaceMutationNamespaceDepth",
-        "indeterminateWorkspaceMutationSessions", "workspaceMutationRecoveries",
+        "nextExternalReloadGeneration",
+        // App-global: one LRU, one namespace transaction, one recovery loader.
+        "sessionPolicy", "workspaceMutationNamespaceDepth",
+        "workspaceMutationRecoveries",
         "workspaceMutationOperationRecoveryRecords", "workspaceMutationOperationRecoveryIDsWithUnpromotedText",
-        "workspaceMutationRecoveryIDBySession", "workspaceMutationTextRecoveryContexts",
-        "workspaceMutationTextRecoverySessions", "workspaceMutationTextRecoveryTasks",
+        "workspaceMutationTextRecoverySessions",
         "pendingWorkspaceMutationTextRecoveryRecords", "pendingWorkspaceMutationOperationRecoveryRecords",
         "workspaceMutationRecoveryLoadErrors", "workspaceMutationOperationRecoveryLoadError",
         "workspaceMutationTextRecoveryLoadError", "workspaceMutationOperationRecoveryLoadFailed",

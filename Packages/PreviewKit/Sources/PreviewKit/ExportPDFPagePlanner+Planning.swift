@@ -111,8 +111,7 @@ extension ExportPDFPagePlanner {
         func plan(
             height: CGFloat, paintedBottom: CGFloat?, bottomInset: CGFloat
         ) throws(ExportPDFCaptureError) -> Plan {
-            let paintedEnd = paintedBottom
-                .map { min(height, max($0.isFinite ? $0 : 0, spans.last?.maxY ?? 0)) }
+            let paintedEnd = paintedBottom.map { min(height, max($0.isFinite ? $0 : 0, spans.last?.maxY ?? 0)) }
                 .flatMap { $0 > epsilon ? $0 : nil }
             let end = paintedEnd ?? height
             let pageEnd = paintedEnd == nil ? end : min(end, spans.last?.maxY ?? end)

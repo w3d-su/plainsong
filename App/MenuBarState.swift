@@ -21,12 +21,12 @@ struct MenuBarSnapshot: Equatable {
 
     @MainActor
     init(appState: AppState) {
-        self.init(appState: appState, recentItemURLs: appState.recentItemURLs)
+        self.init(appState: appState, recentItemURLs: appState.registry.recentItemURLs)
     }
 
     @MainActor
     init(appState: AppState?, recentItemURLs: [URL]) {
-        self.recentItemURLs = appState?.recentItemURLs ?? recentItemURLs
+        self.recentItemURLs = appState?.registry.recentItemURLs ?? recentItemURLs
         guard let appState else {
             hasOpenDocument = false
             canReplace = false
@@ -71,7 +71,7 @@ final class MenuBarState: ObservableObject {
         let registryFacade = Self.registryFacade(for: target)
         snapshot = MenuBarSnapshot(
             appState: target,
-            recentItemURLs: registryFacade?.recentItemURLs ?? []
+            recentItemURLs: registryFacade?.registry.recentItemURLs ?? []
         )
         saveMenu = SaveMenuState(appState: target)
         bind(target: target, registryFacade: registryFacade)
@@ -128,7 +128,7 @@ final class MenuBarState: ObservableObject {
         saveMenu.update(from: target)
         let next = MenuBarSnapshot(
             appState: target,
-            recentItemURLs: registryFacade?.recentItemURLs ?? []
+            recentItemURLs: registryFacade?.registry.recentItemURLs ?? []
         )
         if next != snapshot {
             snapshot = next

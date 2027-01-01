@@ -50,6 +50,47 @@ final class IOSDocumentSwitchPresentationTests: XCTestCase {
         }
     }
 
+    /// An empty storage has no character to inherit from, so text without explicit attributes
+    /// is drawn in the 12 pt default font in black, which is invisible in dark mode.
+    func testOpenedPlainDocumentsHaveTheBaseFontAndColor() {
+        let harness = IOSEditorHarness(text: "plain paragraph")
+        assertBaseStyle(harness, text: "plain paragraph")
+        harness.controller.attach(IOSSourceEditorDocumentBinding(
+            bindingID: UUID(),
+            identity: IOSDocumentIdentity(rawValue: UUID()),
+            session: DocumentSession(text: "second paragraph", isDirty: false),
+            accessGeneration: 1,
+            canWrite: true
+        ))
+        assertBaseStyle(harness, text: "second paragraph")
+    }
+
+    func testFirstPairTypedInAnEmptyDocumentHasTheBaseFontAndColor() {
+        for text in ["", "old"] {
+            let harness = IOSEditorHarness(text: text)
+            harness.textView.selectedRange = NSRange(location: 0, length: iosUTF16(text))
+            harness.textView.deleteBackward()
+            harness.textView.insertText("(")
+            assertBaseStyle(harness, text: "()")
+            harness.controller.undo()
+            harness.controller.redo()
+            assertBaseStyle(harness, text: "()")
+            harness.textView.insertText("x")
+            assertBaseStyle(harness, text: "(x)")
+        }
+    }
+
+    private func assertBaseStyle(_ harness: IOSEditorHarness, text: String, line: UInt = #line) {
+        let theme = harness.controller.theme
+        let storage = harness.textView.textStorage
+        XCTAssertEqual(storage.string, text, line: line)
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attributes, _, _ in
+            XCTAssertEqual(attributes[.font] as? UIFont, theme.baseFont, line: line)
+            XCTAssertEqual(attributes[.foregroundColor] as? UIColor, theme.baseColor, line: line)
+        }
+        XCTAssertEqual(harness.textView.typingAttributes[.font] as? UIFont, theme.baseFont, line: line)
+    }
+
     /// Before the first layout TextKit has no viewport. The fallback must not ask the
     /// tokenizer for, and then repaint, a whole 1 MB document.
     func testViewportBeforeLayoutIsBounded() {

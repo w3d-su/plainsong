@@ -84,6 +84,30 @@ final class ExportHTMLFeedbackAppTests: XCTestCase {
         XCTAssertTrue(notice.accessibilityLabel.contains("hard-link name"))
     }
 
+    func testUnconfirmedExportNamesTheExportedFormat() throws {
+        let write = ExportArtifactIndeterminateWrite(
+            reason: .cleanupFailed, selectedURL: URL(fileURLWithPath: "/Smoke/output"),
+            destinationState: .unknown, residue: .none, stagingURL: nil,
+            itemReplacementDirectoryURL: nil, unprovenDirectoryURLs: [],
+            residueIsInPurgeableTemporaryFolder: false
+        )
+        for (product, noun) in [(ExportCommandProduct.html, "HTML"), (.pdf, "PDF")] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.notice(
+                for: .written(.indeterminate(write)), operationID: 1, product: product
+            ))
+            XCTAssertEqual(notice.title, "\(noun) Export Could Not Be Confirmed")
+        }
+    }
+
+    func testInvalidNameNoticeUsesTheRightArticle() throws {
+        for (product, noun) in [(ExportCommandProduct.html, "an HTML file"), (.pdf, "a PDF file")] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.notice(
+                for: .written(.notCommitted(.unsupportedExtension)), operationID: 1, product: product
+            ))
+            XCTAssertTrue(notice.message.contains("can’t be used for \(noun)."), notice.message)
+        }
+    }
+
     func testCancelSupersessionAndCancelledWriterAreSilent() {
         for result in [ExportHTMLOperationResult.stopped(.cancelled), .stopped(.superseded),
                        .written(.notCommitted(.cancelled)), .stopped(.destinationRefused(.cancelled))]

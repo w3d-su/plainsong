@@ -27,6 +27,17 @@ struct CompletionRanking {
         return [typed] + alternatives.prefix(Self.limit - 1)
     }
 
+    /// Snippets are never filtered: a typed marker and recent use only move them up.
+    func keepingAll(_ items: [Completion], preferringPrefix query: String) -> [Completion] {
+        func score(_ item: Completion) -> Int {
+            let prefixed = !query.isEmpty && item.insertText.hasPrefix(query)
+            return (prefixed ? 1000 : 0) + (boosts[item.id] ?? 0)
+        }
+        let scored: [(order: Int, score: Int)] = items.enumerated().map { ($0.offset, score($0.element)) }
+        let ordered = scored.sorted { $0.score == $1.score ? $0.order < $1.order : $0.score > $1.score }
+        return ordered.map { items[$0.order] }
+    }
+
     mutating func add(_ values: [String], kind: Completion.Kind, dotSlash: Bool = false) {
         for (index, value) in values.enumerated() {
             if index.isMultiple(of: 64), Task.isCancelled { return }

@@ -1,26 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { ExportResourceOutcome } from "../src/bridge";
 import {
-  EXPORT_IMAGE_SIZE_LIMIT_REASON,
+  buildStaticExportHTML,
   collectFontResources,
   embedFontSources,
-  utf8ByteLength,
-} from "../src/export-html-assets";
-import {
   EXPORT_CSP,
-  MAXIMUM_EXPORT_HTML_UTF8_BYTES,
-  buildStaticExportHTML,
   handleExportHTML,
+  MAXIMUM_EXPORT_HTML_UTF8_BYTES,
   resetExportHTMLSession,
-  sanitizeStaticClone,
+  resolveResourceOutcomes,
 } from "../src/export-html";
 import {
   applySerializedImageBudget,
   collectImageResources,
   decodeImageCandidates,
   detachExportImages,
-} from "../src/export-html-images";
-import { resolveResourceOutcomes } from "../src/export-html-outcomes";
+  utf8ByteLength,
+} from "../src/export-images";
+import { EXPORT_IMAGE_SIZE_LIMIT_REASON, sanitizeStaticClone } from "../src/export-sanitize";
 
 function detachedSlots(root: HTMLElement, outcomes: ExportResourceOutcome[]) {
   const images = Array.from(root.querySelectorAll("img"));
@@ -77,13 +74,22 @@ describe("export URL sinks", () => {
       "fonts/KaTeX_Main-Regular.woff",
       "https://evil.example/font.woff2",
     ]);
-    const known = descriptors.filter((resource) => resource.src.endsWith(".woff2") && resource.src.startsWith("fonts/"));
-    const embedded = embedFontSources(css, descriptors, resolveResourceOutcomes(descriptors, known.map((resource) => ({
-      resourceID: resource.resourceID,
-      kind: "font" as const,
-      action: "embed" as const,
-      dataURI: "data:font/woff2;base64,AA==",
-    }))));
+    const known = descriptors.filter(
+      (resource) => resource.src.endsWith(".woff2") && resource.src.startsWith("fonts/"),
+    );
+    const embedded = embedFontSources(
+      css,
+      descriptors,
+      resolveResourceOutcomes(
+        descriptors,
+        known.map((resource) => ({
+          resourceID: resource.resourceID,
+          kind: "font" as const,
+          action: "embed" as const,
+          dataURI: "data:font/woff2;base64,AA==",
+        })),
+      ),
+    );
     const root = document.createElement("main");
     const style = document.createElement("style");
     style.textContent = embedded.css;
@@ -150,21 +156,21 @@ describe("export serialized image budget", () => {
     expect(budget).toEqual({ status: "ok", byteLength: limit });
     expect(utf8ByteLength(root.innerHTML)).toBe(budget.byteLength);
     expect(root.querySelector("img")?.getAttribute("src")).toBe(small);
-    expect(root.querySelector(".export-image-placeholder")?.textContent).toBe(
-      EXPORT_IMAGE_SIZE_LIMIT_REASON,
-    );
+    expect(root.querySelector(".export-image-placeholder")?.textContent).toBe(EXPORT_IMAGE_SIZE_LIMIT_REASON);
     expect(root.innerHTML).not.toContain(large);
   });
 
   it("fails closed when the document without images does not fit", async () => {
     const root = document.createElement("main");
     root.innerHTML = `<p>body</p><img alt="" src="asset://a.png">`;
-    const slots = detachedSlots(root, [{
-      resourceID: "image-0",
-      kind: "image",
-      action: "embed",
-      dataURI: "data:image/png;base64,AAAA",
-    }]);
+    const slots = detachedSlots(root, [
+      {
+        resourceID: "image-0",
+        kind: "image",
+        action: "embed",
+        dataURI: "data:image/png;base64,AAAA",
+      },
+    ]);
     await decodeImageCandidates(slots, async () => true);
     const budget = applySerializedImageBudget({
       clone: root,
@@ -184,7 +190,9 @@ describe("export readiness barrier", () => {
     root.innerHTML = `<img alt="pixel" src="asset://pixel.png">`;
     const results: string[] = [];
     let resolveDecode!: (decoded: boolean) => void;
-    const decoding = new Promise<boolean>((resolve) => { resolveDecode = resolve; });
+    const decoding = new Promise<boolean>((resolve) => {
+      resolveDecode = resolve;
+    });
     const host = {
       previewRoot: root,
       latestRenderID: 3,
@@ -206,12 +214,14 @@ describe("export readiness barrier", () => {
         renderID: 3,
         phase: "finalization",
         documentTitle: null,
-        resourceOutcomes: [{
-          resourceID: "image-0",
-          kind: "image",
-          action: "embed",
-          dataURI: "data:image/png;base64,AAAA",
-        }],
+        resourceOutcomes: [
+          {
+            resourceID: "image-0",
+            kind: "image",
+            action: "embed",
+            dataURI: "data:image/png;base64,AAAA",
+          },
+        ],
       },
       host,
     );

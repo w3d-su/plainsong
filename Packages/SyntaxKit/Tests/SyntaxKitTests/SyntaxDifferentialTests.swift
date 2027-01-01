@@ -7,8 +7,12 @@ final class SyntaxDifferentialTests: XCTestCase {
     func testMovedParserMatchesPreMoveBaseline() throws {
         let actual = try SyntaxBaselineRenderer().data()
         let url = SyntaxBaselineRenderer.repoRoot.appending(path: "docs/ios/evidence/lane-02/pre-move-baseline.json")
-        let expected = try Data(contentsOf: url)
-        XCTAssertEqual(actual, expected)
+        let moved = try String(contentsOf: url, encoding: .utf8)
+        // One deliberate change since: a fold plan starts with the paragraph the viewport cuts into.
+        let old = "\"visibleLength\" : 4,\n        \"visibleLocation\" : 18"
+        let new = "\"visibleLength\" : 22,\n        \"visibleLocation\" : 0"
+        XCTAssertEqual(moved.components(separatedBy: old).count, 2)
+        XCTAssertEqual(actual, Data(moved.replacingOccurrences(of: old, with: new).utf8))
     }
 
     func testPreparedCoverageKeepsUTF16OffsetsWithoutExpandingIntoTheTail() throws {
@@ -35,7 +39,7 @@ final class SyntaxDifferentialTests: XCTestCase {
 }
 
 /// Shared snapshot shape for the pre-move Mac parser and the extracted SyntaxKit parser.
-/// Both sides must build these cases in the same order and encode with sorted keys.
+/// The cases keep the order of the captured file and encode with sorted keys.
 struct SyntaxBaselineRenderer {
     static var repoRoot: URL {
         URL(fileURLWithPath: #filePath)

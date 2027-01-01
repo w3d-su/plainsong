@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyMermaidBlockOutcome, markMermaidWrapperPending, MERMAID_SECURE_KEYS } from "../src/mermaid-renderer";
+import { MERMAID_SECURE_KEYS } from "../src/mermaid";
+import { applyMermaidBlockOutcome, markMermaidWrapperPending } from "../src/mermaid-dom";
 import { sanitizedMermaidCSS, sanitizedMermaidNodes } from "../src/mermaid-sanitize";
 
 function sanitized(svg: string): HTMLElement {
@@ -52,7 +53,10 @@ describe("Mermaid output sanitizing", () => {
     expect(path.hasAttribute("fill")).toBe(false);
     expect(host.querySelector("rect")!.hasAttribute("style")).toBe(false);
     expect([...host.querySelectorAll("use")].map((use) => use.getAttribute("href"))).toEqual(["#p", null]);
-    expect([...host.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([null, "https://example.com/"]);
+    expect([...host.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
+      null,
+      "https://example.com/",
+    ]);
   });
 
   it("removes resource loads from the diagram stylesheet", () => {
@@ -61,12 +65,12 @@ describe("Mermaid output sanitizing", () => {
         '.evil{background-image:url("https://evil.example/a.png")}' +
         ".e2{background:\\75rl(https://evil.example/b.png)}" +
         '.e3{background:image-set("https://evil.example/c.png" 1x)}' +
-        '@font-face{font-family:x;src:url(https://evil.example/f.woff2)}',
+        "@font-face{font-family:x;src:url(https://evil.example/f.woff2)}",
     );
     expect(css).not.toMatch(/url\((?!#)|image-set|@import|@font-face/i);
     expect(css).toContain("#m .node{fill:url(#grad);stroke:#333}");
 
-    const host = sanitized('<svg><style>.x{background:url(https://evil.example/a.png)}</style></svg>');
+    const host = sanitized("<svg><style>.x{background:url(https://evil.example/a.png)}</style></svg>");
     expect(host.querySelector("style")!.textContent).toBe(".x{background:none}");
   });
 

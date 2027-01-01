@@ -8,23 +8,14 @@ enum EditorImageAssetDiscardEvent: Equatable {
     case didValidateRecovery(recoveryLeafName: String)
 }
 
-typealias EditorImageAssetDiscardEventHandler = @Sendable (
-    EditorImageAssetDiscardEvent
-) throws -> Void
-
+typealias EditorImageAssetDiscardEventHandler = @Sendable (EditorImageAssetDiscardEvent) throws -> Void
 typealias EditorImageAssetDirectorySynchronizer = (Int32) throws -> Void
-typealias EditorImageAssetNamespaceInspector = (
-    Int32,
-    String
-) -> EditorImageAssetNamespaceEntryInspection
-typealias EditorImageAssetDescriptorLinkInspector = (
-    Int32
-) -> EditorImageAssetDescriptorLinkInspection
+typealias EditorImageAssetNamespaceInspector = (Int32, String) -> EditorImageAssetNamespaceEntryInspection
+typealias EditorImageAssetDescriptorLinkInspector = (Int32) -> EditorImageAssetDescriptorLinkInspection
 
 struct EditorImageAssetDiscardOutcome {
     var didChangeWorkspace = false
     var issues: [String] = []
-
     var userFacingIssue: EditorImageAssetDiscardIssue? {
         issues.isEmpty ? nil : EditorImageAssetDiscardIssue(details: issues)
     }
@@ -32,288 +23,294 @@ struct EditorImageAssetDiscardOutcome {
 
 struct EditorImageAssetDiscardIssue: LocalizedError {
     let details: [String]
-
     var errorDescription: String? {
-        "Plainsong preserved image data because it changed or could not be safely removed: " +
-            details.joined(separator: "; ")
+        "Plainsong preserved image data because it changed or could not be safely removed: "
+            + details.joined(separator: "; ")
+    }
+}
+
+/// What cleanup of one asset left behind. No artifact means nothing of it remains.
+struct EditorImageAssetDiscardDisposition {
+    var artifacts: [EditorImageAssetPreservedArtifact] = []
+    var didChangeWorkspace = false
+}
+
+struct EditorImageAssetPreservedArtifact {
+    let location: EditorImageAssetPreservedLocation
+    let reason: String
+    let isRecovery: Bool
+
+    func description(of subject: String) -> String {
+        "\(subject) preserved at \(isRecovery ? "recovery location " : "")\(location.userFacingDescription) (\(reason))"
+    }
+}
+
+struct EditorImageAssetPreservedLocation {
+    let currentPath: String?
+    let identity: WorkspaceFileSystemIdentity?
+    let leafNameHint: String
+
+    var userFacingDescription: String {
+        if let currentPath { return currentPath }
+        let identity = identity.map { "device \($0.device), inode \($0.inode)" } ?? "unknown identity"
+        return "an unavailable visible path (\(identity); leaf hint \(leafNameHint))"
     }
 }
 
 func discardEditorImageAssets(
-    _ assets: [CreatedEditorImageAsset],
-    rootURL: URL,
-    eventHandler: EditorImageAssetDiscardEventHandler? = nil
+    _ assets: [CreatedEditorImageAsset], rootURL: URL, eventHandler: EditorImageAssetDiscardEventHandler? = nil
 ) -> EditorImageAssetDiscardOutcome {
     discardEditorImageAssets(
-        assets,
-        rootURL: rootURL,
-        directorySynchronizer: synchronizeEditorImageAssetDirectory,
-        namespaceInspector: inspectEditorImageAssetNamespaceEntry,
-        descriptorLinkInspector: inspectEditorImageAssetDescriptorLinks,
+        assets, rootURL: rootURL, directorySynchronizer: synchronizeEditorImageAssetDirectory,
         eventHandler: eventHandler
     )
 }
 
 func discardEditorImageAssets(
-    _ assets: [CreatedEditorImageAsset],
-    rootURL: URL,
-    directorySynchronizer: EditorImageAssetDirectorySynchronizer,
-    namespaceInspector: EditorImageAssetNamespaceInspector =
-        inspectEditorImageAssetNamespaceEntry,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector =
-        inspectEditorImageAssetDescriptorLinks,
+    _ assets: [CreatedEditorImageAsset], rootURL: URL, directorySynchronizer: EditorImageAssetDirectorySynchronizer,
+    namespaceInspector: EditorImageAssetNamespaceInspector = inspectEditorImageAssetNamespaceEntry,
+    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector = inspectEditorImageAssetDescriptorLinks,
     eventHandler: EditorImageAssetDiscardEventHandler? = nil
 ) -> EditorImageAssetDiscardOutcome {
-    SecurityScopedAccess.withAccess(to: rootURL) {
-        var outcome = EditorImageAssetDiscardOutcome()
-        for asset in assets {
-            guard asset.claimDiscard() else { continue }
-            switch discardCreatedEditorImageAsset(
-                asset,
-                directorySynchronizer: directorySynchronizer,
-                namespaceInspector: namespaceInspector,
-                descriptorLinkInspector: descriptorLinkInspector,
-                eventHandler: eventHandler
-            ) {
-            case .missing:
-                continue
-            case .workspaceChanged:
-                outcome.didChangeWorkspace = true
-            case let .preservedOriginal(location, reason):
-                outcome.issues.append(
-                    "asset preserved at \(location.userFacingDescription) (\(reason))"
-                )
-            case let .preservedRecovery(location, reason):
-                outcome.didChangeWorkspace = true
-                outcome.issues.append(
-                    "asset preserved at recovery location \(location.userFacingDescription) " +
-                        "(\(reason))"
-                )
-            case let .preservedArtifacts(artifacts, didChangeWorkspace):
-                outcome.didChangeWorkspace = outcome.didChangeWorkspace || didChangeWorkspace
-                for artifact in artifacts {
-                    let qualifier = artifact.isRecovery ? " at recovery location" : ""
-                    outcome.issues.append(
-                        "asset preserved\(qualifier) " +
-                            "\(artifact.location.userFacingDescription) " +
-                            "(\(artifact.reason))"
-                    )
+    func run(_ asset: CreatedEditorImageAsset) -> EditorImageAssetDiscardDisposition {
+        withoutActuallyEscaping(directorySynchronizer) { synchronize in
+            withoutActuallyEscaping(namespaceInspector) { inspectNamespace in
+                withoutActuallyEscaping(descriptorLinkInspector) { inspectLinks in
+                    EditorImageAssetDiscard(
+                        asset: asset, synchronizeDirectory: synchronize, inspectNamespace: inspectNamespace,
+                        inspectLinks: inspectLinks, eventHandler: eventHandler
+                    ).run()
                 }
             }
+        }
+    }
+    return SecurityScopedAccess.withAccess(to: rootURL) {
+        var outcome = EditorImageAssetDiscardOutcome()
+        for asset in assets where asset.claimDiscard() {
+            let disposition = run(asset)
+            outcome.didChangeWorkspace = outcome.didChangeWorkspace || disposition.didChangeWorkspace
+            outcome.issues += disposition.artifacts.map { $0.description(of: "asset") }
         }
         return outcome
     }
 }
 
-enum EditorImageAssetPreservationValidation {
-    case exact
-    case changed
-    case indeterminate(String)
-}
+/// Darwin has no atomic compare-identity-and-unlink, so cleanup never deletes by name: a watcher
+/// could replace the entry between the check and the unlink. It renames the entry exclusively to a
+/// visible recovery name, makes that durable, then keeps and reports whatever it acquired. Darwin
+/// cannot prove which entry a rename acquired either, so every rename also reports that unknown.
+/// There is no second rename: moving a file back could move a replacement.
+struct EditorImageAssetDiscard {
+    private let asset: CreatedEditorImageAsset
+    private let recoveryName: String
+    private let synchronizeDirectory: EditorImageAssetDirectorySynchronizer
+    private let inspectNamespace: EditorImageAssetNamespaceInspector
+    private let inspectLinks: EditorImageAssetDescriptorLinkInspector
+    private let eventHandler: EditorImageAssetDiscardEventHandler?
 
-enum EditorImageAssetAcquiredRecoveryInspection {
-    case snapshot(EditorImageAssetNamespaceEntrySnapshot)
-    case disposition(EditorImageAssetDiscardDisposition)
-}
+    init(
+        asset: CreatedEditorImageAsset,
+        synchronizeDirectory: @escaping EditorImageAssetDirectorySynchronizer = synchronizeEditorImageAssetDirectory,
+        inspectNamespace: @escaping EditorImageAssetNamespaceInspector = inspectEditorImageAssetNamespaceEntry,
+        inspectLinks: @escaping EditorImageAssetDescriptorLinkInspector = inspectEditorImageAssetDescriptorLinks,
+        eventHandler: EditorImageAssetDiscardEventHandler? = nil
+    ) {
+        self.asset = asset
+        self.synchronizeDirectory = synchronizeDirectory
+        self.inspectNamespace = inspectNamespace
+        self.inspectLinks = inspectLinks
+        self.eventHandler = eventHandler
+        let pathExtension = (asset.leafName as NSString).pathExtension
+        recoveryName = "Plainsong-preserved-\(UUID().uuidString)" + (pathExtension.isEmpty ? "" : ".\(pathExtension)")
+    }
 
-func inspectAcquiredEditorImageAssetRecovery(
-    _ asset: CreatedEditorImageAsset,
-    preservationName: String,
-    namespaceInspector: EditorImageAssetNamespaceInspector,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector
-) -> EditorImageAssetAcquiredRecoveryInspection {
-    switch namespaceInspector(asset.directory.descriptor, preservationName) {
-    case let .present(snapshot):
-        return .snapshot(snapshot)
+    private var directory: Int32 {
+        asset.directory.descriptor
+    }
 
-    case .missing:
-        if let createdArtifact = preservedLinkedCreatedEditorImageAssetArtifact(
-            asset,
-            reason: "recovery entry disappeared before it could be inspected",
-            isRecovery: true,
-            descriptorLinkInspector: descriptorLinkInspector
-        ) {
-            return .disposition(
-                .preservedArtifacts([createdArtifact], didChangeWorkspace: true)
+    func run() -> EditorImageAssetDiscardDisposition {
+        if let disposition = preflight() { return disposition }
+        do { try eventHandler?(.willRename(originalLeafName: asset.leafName)) } catch {
+            return keptOriginal(error.localizedDescription)
+        }
+        guard secureEditorImageRename(parentDescriptor: directory, from: asset.leafName, to: recoveryName) == 0 else {
+            let failure = errno
+            if failure == ENOENT {
+                return .init(artifacts: linkedAsset(
+                    "published name disappeared before cleanup, but the created asset remains linked elsewhere"
+                ))
+            }
+            return preflight() ?? keptOriginal(editorImageErrorDescription(failure))
+        }
+        return .init(artifacts: renamedArtifacts(), didChangeWorkspace: true)
+    }
+
+    /// `nil` when the published name still holds the created file, so cleanup may rename it.
+    private func preflight() -> EditorImageAssetDiscardDisposition? {
+        switch inspectEditorImageAssetNamespaceEntry(directoryDescriptor: directory, leafName: asset.leafName) {
+        case .missing:
+            return .init(artifacts: linkedAsset(
+                "published name is missing, but the created asset remains linked elsewhere"
+            ))
+        case let .indeterminate(reason):
+            return keptOriginal(reason)
+        case let .present(entry):
+            if entry.fileType == S_IFREG, entry.identity == asset.proof.identity { return nil }
+            return .init(artifacts: [.init(
+                location: editorImageAssetPreservedLocationForNamespaceEntry(
+                    directoryDescriptor: directory, leafName: asset.leafName, fallbackIdentity: entry.identity
+                ),
+                reason: "namespace entry no longer names the created asset", isRecovery: false
+            )] + linkedAsset())
+        }
+    }
+
+    private func renamedArtifacts() -> [EditorImageAssetPreservedArtifact] {
+        let unproven = unknownEntry("the recovery rename cannot atomically prove which entry it acquired")
+        do { try synchronizeDirectory(directory) } catch {
+            return unsynchronizedArtifacts("could not durably record recovery path: \(error.localizedDescription)")
+        }
+        let entry: EditorImageAssetNamespaceEntrySnapshot
+        switch inspectNamespace(directory, recoveryName) {
+        case let .present(snapshot): entry = snapshot
+        case .missing:
+            return [unproven] + linkedAsset(
+                "recovery entry disappeared before it could be inspected", isRecovery: true
             )
+        case let .indeterminate(reason):
+            return [unproven, unknownEntry("recovery entry could not be inspected: \(reason)")] + linkedAsset()
         }
-        return .disposition(.workspaceChanged)
-
-    case let .indeterminate(reason):
-        var artifacts = [EditorImageAssetPreservedArtifact(
-            location: EditorImageAssetPreservedLocation(
-                currentPath: nil,
-                identity: nil,
-                leafNameHint: preservationName
-            ),
-            reason: "recovery entry could not be inspected: \(reason)",
-            isRecovery: true
-        )]
-        if let createdArtifact = preservedLinkedCreatedEditorImageAssetArtifact(
-            asset,
-            reason: "created asset remains linked outside its published name",
-            isRecovery: false,
-            descriptorLinkInspector: descriptorLinkInspector
-        ) {
-            artifacts.append(createdArtifact)
+        let retained = retain(entry)
+        func observed(_ reason: String) -> EditorImageAssetPreservedArtifact {
+            .init(location: location(of: entry, retained: retained), reason: reason, isRecovery: true)
         }
-        return .disposition(
-            .preservedArtifacts(artifacts, didChangeWorkspace: true)
-        )
+        do {
+            try eventHandler?(.didRename(originalLeafName: asset.leafName, recoveryLeafName: recoveryName))
+        } catch { return [unproven, observed("post-rename observed artifact: \(error.localizedDescription)")] }
+        guard entry.fileType == S_IFREG, entry.identity == asset.proof.identity else {
+            return [
+                unknownEntry("the entry acquired by the recovery rename has no atomic provenance proof"),
+                observed("current recovery namespace occupant was observed after the durable rename " +
+                    "and is not proof of the entry acquired by rename"),
+            ] + linkedAsset()
+        }
+        if let problem = recoveryProblem() {
+            return [unproven, .init(
+                location: editorImageAssetPreservedLocation(
+                    descriptor: asset.descriptor, leafNameHint: recoveryName
+                ),
+                reason: "post-rename observed artifact: \(problem)", isRecovery: true
+            )]
+        }
+        do { try eventHandler?(.didValidateRecovery(recoveryLeafName: recoveryName)) } catch {
+            return [unproven, observed("post-rename observed artifact: \(error.localizedDescription)")]
+        }
+        return [unproven, observed("post-rename observed artifact: " + (
+            recoveryProblem() == nil
+                ? "exact created bytes retained because identity-conditional unlink is unavailable"
+                : "recovery entry changed after validation; no file was removed"
+        ))]
     }
-}
 
-func preservedUnsynchronizedEditorImageAssetDisposition(
-    _ asset: CreatedEditorImageAsset,
-    preservationName: String,
-    reason: String,
-    namespaceInspector: EditorImageAssetNamespaceInspector,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector
-) -> EditorImageAssetDiscardDisposition {
-    var artifacts = [EditorImageAssetPreservedArtifact(
-        location: EditorImageAssetPreservedLocation(
-            currentPath: nil,
-            identity: nil,
-            leafNameHint: preservationName
-        ),
-        reason: reason + "; the entry acquired by the recovery rename could not be rebound",
-        isRecovery: true
-    )]
-    let currentNamespaceLocation: EditorImageAssetPreservedLocation?
-    switch namespaceInspector(asset.directory.descriptor, preservationName) {
-    case let .present(snapshot):
-        let location = editorImageAssetPreservedLocationForNamespaceEntry(
-            directoryDescriptor: asset.directory.descriptor,
-            leafName: preservationName,
-            fallbackIdentity: snapshot.identity
-        )
-        currentNamespaceLocation = location
-        artifacts.append(EditorImageAssetPreservedArtifact(
-            location: location,
-            reason: "current recovery namespace occupant was observed after the durability " +
-                "failure and is not proof of the entry acquired by rename",
-            isRecovery: true
-        ))
-
-    case .missing:
-        currentNamespaceLocation = nil
-
-    case let .indeterminate(inspectionReason):
-        let location = EditorImageAssetPreservedLocation(
-            currentPath: nil,
-            identity: nil,
-            leafNameHint: preservationName
-        )
-        currentNamespaceLocation = location
-        artifacts.append(EditorImageAssetPreservedArtifact(
-            location: location,
-            reason: "current recovery namespace occupant could not be inspected after the " +
-                "durability failure: \(inspectionReason)",
-            isRecovery: true
-        ))
-    }
-    if let createdArtifact = preservedLinkedCreatedEditorImageAssetArtifact(
-        asset,
-        reason: "created asset remains linked outside its published name",
-        isRecovery: false,
-        descriptorLinkInspector: descriptorLinkInspector
-    ), currentNamespaceLocation == nil
-        || createdArtifact.location.identity != currentNamespaceLocation?.identity
-        || createdArtifact.location.currentPath != currentNamespaceLocation?.currentPath
-    {
-        artifacts.append(createdArtifact)
-    }
-    return .preservedArtifacts(artifacts, didChangeWorkspace: true)
-}
-
-func addingUnknownAcquiredEditorImageAssetRecovery(
-    to disposition: EditorImageAssetDiscardDisposition,
-    preservationName: String
-) -> EditorImageAssetDiscardDisposition {
-    let unknownArtifact = EditorImageAssetPreservedArtifact(
-        location: EditorImageAssetPreservedLocation(
-            currentPath: nil,
-            identity: nil,
-            leafNameHint: preservationName
-        ),
-        reason: "the recovery rename cannot atomically prove which entry it acquired",
-        isRecovery: true
-    )
-
-    switch disposition {
-    case .missing, .workspaceChanged:
-        return .preservedArtifacts([unknownArtifact], didChangeWorkspace: true)
-
-    case let .preservedOriginal(location, reason):
-        return .preservedArtifacts([
-            unknownArtifact,
-            EditorImageAssetPreservedArtifact(
+    private func unsynchronizedArtifacts(_ reason: String) -> [EditorImageAssetPreservedArtifact] {
+        var artifacts = [
+            unknownEntry(reason + "; the entry acquired by the recovery rename could not be rebound"),
+        ]
+        var occupant: EditorImageAssetPreservedLocation?
+        switch inspectNamespace(directory, recoveryName) {
+        case .missing: break
+        case let .present(entry):
+            let location = editorImageAssetPreservedLocationForNamespaceEntry(
+                directoryDescriptor: directory, leafName: recoveryName, fallbackIdentity: entry.identity
+            )
+            occupant = location
+            artifacts.append(.init(
                 location: location,
-                reason: reason,
-                isRecovery: false
-            ),
-        ], didChangeWorkspace: true)
-
-    case let .preservedRecovery(location, reason):
-        return .preservedArtifacts([
-            unknownArtifact,
-            EditorImageAssetPreservedArtifact(
-                location: location,
-                reason: "post-rename observed artifact: \(reason)",
+                reason: "current recovery namespace occupant was observed after the durability failure " +
+                    "and is not proof of the entry acquired by rename",
                 isRecovery: true
-            ),
-        ], didChangeWorkspace: true)
-
-    case let .preservedArtifacts(artifacts, _):
-        let alreadyIncludesUnknownAcquired = artifacts.contains { artifact in
-            artifact.location.currentPath == nil
-                && artifact.location.identity == nil
-                && artifact.location.leafNameHint == preservationName
-                && artifact.reason.contains("entry acquired by the recovery rename")
+            ))
+        case let .indeterminate(inspection):
+            let unknown = unknownEntry("current recovery namespace occupant could not be inspected after the " +
+                "durability failure: \(inspection)")
+            occupant = unknown.location
+            artifacts.append(unknown)
         }
-        return .preservedArtifacts(
-            alreadyIncludesUnknownAcquired ? artifacts : [unknownArtifact] + artifacts,
-            didChangeWorkspace: true
+        return artifacts + linkedAsset().filter { created in
+            guard let occupant else { return true }
+            return created.location.identity != occupant.identity
+                || created.location.currentPath != occupant.currentPath
+        }
+    }
+
+    /// `nil` while the recovery name holds the exact created bytes.
+    private func recoveryProblem() -> String? {
+        do {
+            let current = try editorImageAssetContentProof(descriptor: asset.descriptor)
+            try validateEditorImageNamespaceEntry(
+                directoryDescriptor: directory, leafName: recoveryName, expectedIdentity: asset.proof.identity
+            )
+            return current == asset.proof
+                ? nil : "acquired namespace entry did not contain the exact created bytes"
+        } catch { return error.localizedDescription }
+    }
+
+    private func keptOriginal(_ reason: String) -> EditorImageAssetDiscardDisposition {
+        .init(artifacts: [.init(
+            location: editorImageAssetPreservedLocation(descriptor: asset.descriptor, leafNameHint: asset.leafName),
+            reason: reason, isRecovery: false
+        )])
+    }
+
+    /// The created file, unless its descriptor proves that no name links to it any more.
+    private func linkedAsset(
+        _ reason: String = "created asset remains linked outside its published name", isRecovery: Bool = false
+    ) -> [EditorImageAssetPreservedArtifact] {
+        switch inspectLinks(asset.descriptor) {
+        case .unlinked: []
+        case .linked: [.init(
+                location: editorImageAssetPreservedLocation(
+                    descriptor: asset.descriptor, leafNameHint: asset.leafName
+                ),
+                reason: reason, isRecovery: isRecovery
+            )]
+        case let .indeterminate(inspection): [.init(
+                location: .init(currentPath: nil, identity: asset.proof.identity, leafNameHint: asset.leafName),
+                reason: "cleanup could not prove the created asset was unlinked: \(inspection)",
+                isRecovery: isRecovery
+            )]
+        }
+    }
+
+    private func unknownEntry(_ reason: String) -> EditorImageAssetPreservedArtifact {
+        .init(
+            location: .init(currentPath: nil, identity: nil, leafNameHint: recoveryName),
+            reason: reason, isRecovery: true
         )
     }
-}
 
-func validatePreservedEditorImageAsset(
-    descriptor: Int32,
-    expectedProof: EditorImageAssetContentProof,
-    directoryDescriptor: Int32,
-    preservationName: String
-) -> EditorImageAssetPreservationValidation {
-    do {
-        let before = try editorImageAssetStableMetadata(descriptor: descriptor)
-        guard before.identity == expectedProof.identity,
-              before.byteCount == expectedProof.byteCount
-        else {
-            return .changed
+    private func retain(_ entry: EditorImageAssetNamespaceEntrySnapshot) -> EditorImageDescriptor? {
+        let raw = openEditorImageAssetLeaf(directoryDescriptor: directory, leafName: recoveryName)
+        guard raw >= 0 else { return nil }
+        let descriptor = EditorImageDescriptor(raw)
+        var status = stat()
+        guard Darwin.fstat(raw, &status) == 0, EditorImageAssetNamespaceEntrySnapshot(status) == entry else {
+            return nil
         }
-        let digest = try editorImageSHA256Digest(descriptor: descriptor)
-        let after = try editorImageAssetStableMetadata(descriptor: descriptor)
-        guard before == after else { return .indeterminate("asset changed while validating") }
-        try validateEditorImageNamespaceEntry(
-            directoryDescriptor: directoryDescriptor,
-            leafName: preservationName,
-            expectedIdentity: after.identity
-        )
-        return digest == expectedProof.sha256Digest ? .exact : .changed
-    } catch {
-        return .indeterminate(error.localizedDescription)
+        return descriptor
     }
-}
 
-func editorImageAssetDiscardDidChangeWorkspace(
-    _ disposition: EditorImageAssetDiscardDisposition
-) -> Bool {
-    switch disposition {
-    case .missing, .preservedOriginal:
-        false
-    case .workspaceChanged, .preservedRecovery:
-        true
-    case let .preservedArtifacts(_, didChangeWorkspace):
-        didChangeWorkspace
+    private func location(
+        of entry: EditorImageAssetNamespaceEntrySnapshot, retained: EditorImageDescriptor?
+    ) -> EditorImageAssetPreservedLocation {
+        if let retained {
+            let location = editorImageAssetPreservedLocation(
+                descriptor: retained.rawValue, leafNameHint: recoveryName
+            )
+            if location.identity == entry.identity, location.currentPath != nil { return location }
+        }
+        return editorImageAssetPreservedLocationForNamespaceEntry(
+            directoryDescriptor: directory, leafName: recoveryName, fallbackIdentity: entry.identity
+        )
     }
 }

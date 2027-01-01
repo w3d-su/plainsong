@@ -12,7 +12,10 @@ used `0666 & ~umask` and `0644`.
 
 - Before the swap, a replacing write copies the original's extended attributes, extended
   ACL (`acl_get_fd_np`/`acl_set_fd_np`) and creation date (`fgetattrlist`/`fsetattrlist`)
-  onto the prepared file, right after the `fchmod` and before the second `fsync` and exact
+  onto the prepared file. The attributes go first, because a file without owner write
+  permission takes none after the `fchmod`; the ACL, the `hidden` flag and the creation date
+  follow it. An original without an ACL gets an empty one, or the save would publish what the
+  prepared file inherited from its folder. All of it happens before the `fsync` and exact
   verification, so the prepared metadata the transaction later compares already includes
   them. The copy is best effort: the bytes are what Save promises, and the shipped sandbox
   or the volume may refuse an attribute. `com.apple.macl`, `com.apple.provenance`,
@@ -36,6 +39,8 @@ used `0666 & ~umask` and `0644`.
 `URLResourceValues.tagNames`), a custom and an empty attribute, the creation date and an
 `everyone allow` ACL survive a save that is proven to publish a new inode; a save to a
 missing destination publishes `0666 & ~umask`; the system-owned attribute names are skipped.
+A `0444` file keeps its attributes and mode, a file without an ACL does not gain the one its
+folder would pass on, and a `hidden` file stays hidden.
 `testCreatedFileModeFollowsTheUmask` covers New File. `ExactContentTests` still sees the
 replacement staging file at `0600`. `Scripts/check-single-file-save-sandbox.sh` now also sets
 an extended attribute on the probe document and requires it after two sandboxed saves

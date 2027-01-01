@@ -26,10 +26,8 @@ final class EditorReplaceAuthorityState {
     /// Test seam: runs inside EditorKit's commit-time authorization call, before App
     /// evaluates it, so a test can make a fence appear between validation and commit.
     var willCheckCommitForTesting: (() -> Void)?
-    /// Runs after every advance, with the advancing call site attributed. Prefer
-    /// `observeAdvances` when more than one `EditorFindHost` shares this authority: each
-    /// observer runs once per advance, and the generation still moves by one.
     var onAdvance: ((_ fileID: StaticString, _ line: UInt) -> Void)?
+
     private struct AdvanceObserver {
         weak var owner: AnyObject?
         let body: (StaticString, UInt) -> Void
@@ -51,10 +49,7 @@ final class EditorReplaceAuthorityState {
 
     private var capturedPlan: CapturedPlan?
 
-    func observeAdvances(
-        from owner: AnyObject,
-        body: @escaping (StaticString, UInt) -> Void
-    ) {
+    func observeAdvances(from owner: AnyObject, body: @escaping (StaticString, UInt) -> Void) {
         // A closed window's host never unregisters; drop it here.
         advanceObservers = advanceObservers.filter { $0.value.owner != nil }
         advanceObservers[ObjectIdentifier(owner)] = AdvanceObserver(owner: owner, body: body)
@@ -63,8 +58,7 @@ final class EditorReplaceAuthorityState {
     func advance(fileID: StaticString = #fileID, line: UInt = #line) {
         precondition(generation < .max, "Replace authority generation exhausted")
         generation += 1
-        let observers = advanceObservers.values.filter { $0.owner != nil }
-        for observer in observers {
+        for observer in advanceObservers.values where observer.owner != nil {
             observer.body(fileID, line)
         }
         onAdvance?(fileID, line)
@@ -82,9 +76,7 @@ final class EditorReplaceAuthorityState {
     /// For an event about one window or document. All windows share the generation, so when
     /// the current plan is not concerned, an advance could only drop another window's press.
     func advance(
-        fileID: StaticString,
-        line: UInt,
-        concerning concerns: (EditorFindHost, DocumentSession) -> Bool
+        fileID: StaticString, line: UInt, concerning concerns: (EditorFindHost, DocumentSession) -> Bool
     ) {
         if let capturedPlan, capturedPlan.generation == generation,
            let host = capturedPlan.host, let session = capturedPlan.session, !concerns(host, session)
@@ -98,9 +90,7 @@ final class EditorReplaceAuthorityState {
     /// a plan can only be superseded by changes after its capture.
     func observeKeyWindowChangesIfNeeded() {
         guard keyWindowObservation == nil else { return }
-        keyWindowObservation = EditorReplaceKeyWindowObservation { [weak self] in
-            self?.advance()
-        }
+        keyWindowObservation = EditorReplaceKeyWindowObservation { [weak self] in self?.advance() }
     }
 }
 
@@ -110,13 +100,8 @@ private final class EditorReplaceKeyWindowObservation: @unchecked Sendable {
 
     @MainActor
     init(onChange: @escaping @MainActor @Sendable () -> Void) {
-        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
-        observers = names.map { name in
-            NotificationCenter.default.addObserver(
-                forName: name,
-                object: nil,
-                queue: nil
-            ) { _ in
+        observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
                 if Thread.isMainThread {
                     MainActor.assumeIsolated { onChange() }
                 } else {
@@ -126,11 +111,9 @@ private final class EditorReplaceKeyWindowObservation: @unchecked Sendable {
         }
     }
 
-    deinit {
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-    }
+    deinit { for observer in observers {
+        NotificationCenter.default.removeObserver(observer)
+    } }
 }
 
 @MainActor
@@ -140,13 +123,9 @@ extension AppState {
     }
 
     /// Called from `didSet` on this window's document, prompts and editor focus request. The
-    /// registry's fence maps and editor installations have their own hook
+    /// registry's fences and editor installations have their own hook
     /// (`installSharedRegistryHook`). Any of them set **or cleared** advances the generation,
     /// unless a plan is current and neither its window nor its document is concerned.
-    /// Not hooked: `sessionStateURL`'s inputs (`anchoredSessionFileBindings`,
-    /// `unanchoredManagedSessionOwnershipProofs`, `indeterminateSessionWriteContexts`) and
-    /// `externalResolutionIntentCaptures`. They are covered by the rekey notification, the
-    /// write-fence `didSet`, and the live evaluation at commit.
     func noteEditorReplaceAuthorityInputDidChange(fileID: StaticString = #fileID, line: UInt = #line) {
         advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
         scheduleStaleEditorReplaceBlockedStatusCheck()
@@ -155,9 +134,7 @@ extension AppState {
     /// Rebind, reload, rekey, focus, and bar transitions call this directly. They supersede
     /// this window's plan, and any window's plan for `session` (by default the one shown here).
     func advanceEditorReplaceAuthorityGeneration(
-        for session: DocumentSession? = nil,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
+        for session: DocumentSession? = nil, fileID: StaticString = #fileID, line: UInt = #line
     ) {
         let session = session ?? shownSession
         editorFindHost.replaceAuthority.advance(fileID: fileID, line: line) { host, planned in
@@ -172,9 +149,7 @@ extension AppState {
     /// could only drop a newer press.
     @discardableResult
     func supersedeEditorReplacePlanIfEditorChanged(
-        _ plan: EditorReplacePlan,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
+        _ plan: EditorReplacePlan, fileID: StaticString = #fileID, line: UInt = #line
     ) -> Bool {
         guard EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() != .success(plan.editorStamp)
         else { return false }
@@ -184,9 +159,7 @@ extension AppState {
         return true
     }
 
-    func currentEditorReplaceAuthorityStamp(
-        for session: DocumentSession
-    ) -> EditorReplaceAuthorityStamp {
+    func currentEditorReplaceAuthorityStamp(for session: DocumentSession) -> EditorReplaceAuthorityStamp {
         EditorReplaceAuthorityStamp(
             generation: editorReplaceAuthorityGeneration,
             session: ObjectIdentifier(session),
@@ -200,27 +173,17 @@ extension AppState {
     /// the query generation and source revision already fence those. A query or option change
     /// still stops a *preparing* Replace All at once instead of letting it drain to a refusal.
     func noteEditorReplaceFindChromeTransition(
-        from old: EditorFindUIState,
-        to new: EditorFindUIState,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
+        from old: EditorFindUIState, to new: EditorFindUIState,
+        fileID: StaticString = #fileID, line: UInt = #line
     ) {
         if old.queryText != new.queryText || old.matchCase != new.matchCase || old.wholeWord != new.wholeWord {
             editorFindHost.replaceBatch.supersedeIfPreparing()
         }
-        if old.isReplaceRowActive, !new.isReplaceRowActive {
-            // Close, collapse, and no-document all end the row's visible state; results and
-            // refusals from before do not describe the next time it is shown.
-            clearEditorReplaceStatus(fileID: fileID, line: line)
-        }
-        guard old.isBarVisible != new.isBarVisible
-            || old.isReplaceExpanded != new.isReplaceExpanded
-            || old.focusRequestID != new.focusRequestID
-            || old.focusAppliedID != new.focusAppliedID
+        if old.isReplaceRowActive, !new.isReplaceRowActive { clearEditorReplaceStatus(fileID: fileID, line: line) }
+        guard old.isBarVisible != new.isBarVisible || old.isReplaceExpanded != new.isReplaceExpanded
+            || old.focusRequestID != new.focusRequestID || old.focusAppliedID != new.focusAppliedID
             || old.focusSupersededID != new.focusSupersededID
-        else {
-            return
-        }
+        else { return }
         advanceEditorReplaceAuthorityGeneration(fileID: fileID, line: line)
     }
 
@@ -232,13 +195,10 @@ extension AppState {
     /// revision. Nothing is queued; the user makes a fresh explicit Replace against the
     /// recomputed session.
     func editorReplaceExternalResolutionDidComplete(
-        for session: DocumentSession,
-        fileID: StaticString = #fileID,
-        line: UInt = #line
+        for session: DocumentSession, fileID: StaticString = #fileID, line: UInt = #line
     ) {
         advanceEditorReplaceAuthorityGeneration(for: session, fileID: fileID, line: line)
         guard session === shownSession else { return }
-        // A "choose Reload or Keep Mine" refusal no longer describes the document.
         clearEditorReplaceStatus(fileID: fileID, line: line)
         refreshEditorFindCounterFromAppSource()
     }
@@ -253,11 +213,151 @@ extension AppState {
               controller.documentBinding.identity == activeEditorDocumentIdentity,
               controller.documentBinding.revision != revision
               || !ExactSourceText.matches(controller.documentBinding.text, shownSession.text)
-        else {
-            return false
-        }
+        else { return false }
         ensureEditorFindSessionObserverInstalled()
         controller.documentTextDidChange(text: shownSession.text, revision: revision)
         return true
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity
+    func editorReplaceAuthorizationDecision(for session: DocumentSession) -> EditorReplaceAuthorizationDecision {
+        guard session === shownSession else { return .refused(.notCurrentSession) }
+        let id = ObjectIdentifier(session)
+        let stateURL = sessionStateURL(for: session)
+        if registry.table[session: id].indeterminateWrite != nil { return .refused(.indeterminateWriteQuarantine) }
+        if registry.table[session: id].hasIndeterminateMutation { return .refused(.indeterminateWorkspaceMutation) }
+        if registry.table[session: id].hasMutationWriteFence { return .refused(.workspaceMutationWriteFence) }
+        if let stateURL, registry.table[url: stateURL].isDetached
+            || windowState.missingFilePrompt.map({ exactFileURLSpellingMatches($0.fileURL, stateURL) }) == true
+        { return .refused(.detachedRecoveryAuthority) }
+        if registry.table[session: id]
+            .pendingExternalReloadApplication != nil { return .refused(.liveEditorConvergencePending) }
+        if registry.table[session: id].externalReloadTask != nil { return .refused(.externalResolutionInFlight) }
+        if let stateURL,
+           registry.table[url: stateURL]
+               .deferredExternalResolution != nil { return .refused(.externalResolutionSuspended) }
+        if hasPendingEditorSource(for: session) { return .refused(.pendingEditorSource) }
+        if let stateURL,
+           registry.table[url: stateURL].pendingExternalText != nil || registry.table[url: stateURL]
+               .pendingExternalFileVersion != nil
+               || windowState.externalChangePrompt.map({ exactFileURLSpellingMatches($0.fileURL, stateURL) }) == true
+        { return .refused(.externalChangeAwaitingChoice) }
+        if registry.table[session: id]
+            .externalDiskInspectionTask != nil { return .refused(.externalObservationPending) }
+        return .allowed
+    }
+
+    func editorReplaceAuthorizationDecision(
+        for stamp: EditorReplaceAuthorityStamp, session: DocumentSession?
+    ) -> EditorReplaceAuthorizationDecision {
+        guard let session, session === shownSession else { return .refused(.notCurrentSession) }
+        guard stamp == currentEditorReplaceAuthorityStamp(for: session) else { return .refused(.authoritySuperseded) }
+        return editorReplaceAuthorizationDecision(for: session)
+    }
+
+    /// The closure EditorKit calls at commit, immediately before writer preflight and in
+    /// the same synchronous turn as the native insert. It is bound to the exact session
+    /// and stamp the plan captured, and answers from live App state, never a cached bit.
+    func makeEditorReplaceCommitAuthorization(
+        stamp: EditorReplaceAuthorityStamp, session: DocumentSession, record: EditorReplaceAuthorizationRecord
+    ) -> EditorReplaceAuthorization {
+        EditorReplaceAuthorization { [weak self, weak session] in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    record.note(.commit, .refused(.notCurrentSession))
+                    return false
+                }
+                self.editorFindHost.replaceAuthority.willCheckCommitForTesting?()
+                let decision = self.editorReplaceAuthorizationDecision(for: stamp, session: session)
+                record.note(.commit, decision)
+                return decision == .allowed
+            }
+        }
+    }
+
+    /// One explicit Replace of the current match: plan, then deliver in the same turn.
+    ///
+    /// The bar's Replace button, Return in the replacement field, and Edit ▸ Replace all
+    /// call this. Composition in any of the three marked-text owners refuses first.
+    @discardableResult
+    func performEditorReplace(
+        replacement: String, invocation: EditorReplaceInvocation = .menu
+    ) -> EditorReplaceCommandResult {
+        switch makeEditorReplacePlan(replacement: replacement) {
+        case let .failure(.ineligible(reason)): .ineligible(reason)
+        case let .failure(.noKeyWindowEditor(reason)): .notDelivered(reason)
+        case let .success(plan):
+            editorReplaceHasMarkedText(for: plan) ? .markedText : deliverEditorReplacePlan(plan, invocation: invocation)
+        }
+    }
+
+    /// §5.5: the installed editor, the owned query field, or the owned replacement field.
+    /// Read live at the command boundary only; nothing observes composition per keystroke.
+    func editorReplaceHasMarkedText(for plan: EditorReplacePlan) -> Bool {
+        EditorReplaceCommandDispatcher.batchEditorHasMarkedText(matching: plan.editorStamp)
+            || editorFindHost.replaceMarkedTextOwners.hasMarkedText(in: plan.editorStamp.window)
+    }
+
+    /// Captures the App authority stamp, the key-window editor stamp, and the exact Find
+    /// request. Performs no authorization, navigation, or mutation.
+    func makeEditorReplacePlan(replacement: String) -> Result<EditorReplacePlan, EditorReplacePlanFailure> {
+        guard editorFindHost.ui.isBarVisible else { return .failure(.ineligible(.findBarHidden)) }
+        guard editorFindHost.ui.isReplaceExpanded else { return .failure(.ineligible(.replaceRowCollapsed)) }
+        let controller = editorFindHost.controller
+        guard let findSession = controller.session else { return .failure(.ineligible(.noFindSession)) }
+        editorFindHost.replaceAuthority.observeKeyWindowChangesIfNeeded()
+        switch EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() {
+        case let .failure(reason): return .failure(.noKeyWindowEditor(reason))
+        case let .success(editorStamp):
+            let session = shownSession
+            editorFindHost.replaceAuthority.willCapturePlan(in: editorFindHost, for: session)
+            return .success(EditorReplacePlan(
+                stamp: currentEditorReplaceAuthorityStamp(for: session), editorStamp: editorStamp,
+                request: EditorReplaceRequest(
+                    documentIdentity: controller.documentBinding.identity,
+                    sourceRevision: controller.documentBinding.revision,
+                    queryGeneration: controller.queryGeneration, session: findSession, replacement: replacement
+                ),
+                session: session
+            ))
+        }
+    }
+
+    /// Validates the plan's authority, then routes it to the key window's installed editor:
+    /// the responder chain first, and App's find-chrome fallback exactly where Find uses it.
+    func deliverEditorReplacePlan(
+        _ plan: EditorReplacePlan, invocation: EditorReplaceInvocation = .menu
+    ) -> EditorReplaceCommandResult {
+        let record = EditorReplaceAuthorizationRecord()
+        editorFindHost.replaceAuthority.lastAuthorizationRecord = record
+        let validation = editorReplaceAuthorizationDecision(for: plan.stamp, session: plan.session)
+        record.note(.validation, validation)
+        guard case .allowed = validation, let session = plan.session else {
+            return .refused(record.refusal ?? .notCurrentSession)
+        }
+        let command = EditorReplaceCommand(
+            request: plan.request,
+            authorization: makeEditorReplaceCommitAuthorization(stamp: plan.stamp, session: session, record: record),
+            controller: editorFindHost.controller, editorStamp: plan.editorStamp,
+            installations: liveEditorDocumentBindingInstallations(for: session)
+        )
+        var delivery = EditorReplaceCommandDispatcher.send(command)
+        if delivery == .notDelivered(.noEditorOnResponderChain),
+           invocation == .barControl || isEditorFindCommandContextActive()
+        {
+            delivery = EditorReplaceCommandDispatcher.sendToKeyWindowEditor(command)
+        }
+        switch delivery {
+        case let .notDelivered(reason): return .notDelivered(reason)
+        case .delivered(.refused(.unauthorized)): return .refused(record.refusal ?? .authoritySuperseded)
+        case .delivered(.refused(.markedText)): return .markedText
+        case let .delivered(outcome):
+            switch outcome {
+            case .refused(.writerPreflightFailed), .refused(.writeNotApplied), .unverifiedWrite:
+                refreshEditorFindCounterFromAppSource()
+            default: break
+            }
+            return .delivered(outcome)
+        }
     }
 }

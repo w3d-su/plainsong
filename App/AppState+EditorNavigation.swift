@@ -1,40 +1,25 @@
 import EditorKit
 import Foundation
-
-/// App-owned ordering, ownership and DEBUG diagnostics for the shared navigation channel.
-@MainActor
-final class EditorNavigationChannelState {
-    var generation: UInt64 = 0
-    var lastWorkspaceSearchNavigationID: UInt64?
-    #if DEBUG
-        var writeHistory: [String] = []
-    #endif
-}
+import MarkdownCore
 
 @MainActor
 extension AppState {
     var editorNavigationGeneration: UInt64 {
-        get { editorNavigationChannel.generation }
-        set { editorNavigationChannel.generation = newValue }
+        get { windowState.editorNavigationChannel.generation }
+        set { windowState.editorNavigationChannel.generation = newValue }
     }
 
     /// Search query/reload invalidation is scoped to the last workspace-search publication.
     /// Document/text lifecycle and explicit search activation still use the general cancel.
-    func cancelPendingWorkspaceSearchNavigationIfNeeded(
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) {
-        guard case let .navigate(request)? = editorNavigationCommand,
-              request.id == editorNavigationChannel.lastWorkspaceSearchNavigationID
+    func cancelPendingWorkspaceSearchNavigationIfNeeded(file: StaticString = #fileID, line: UInt = #line) {
+        guard case let .navigate(req)? = windowState.editorNavigationCommand,
+              req.id == windowState.editorNavigationChannel.lastWorkspaceSearchNavigationID
         else { return }
         cancelPendingEditorNavigationIfNeeded(file: file, line: line)
     }
 
     /// Supersede any find (or other) navigation already on the shared channel with a newer cancel.
-    func cancelPublishedFindNavigationOnSharedChannel(
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) {
+    func cancelPublishedFindNavigationOnSharedChannel(file: StaticString = #fileID, line: UInt = #line) {
         let id = advanceEditorNavigationGeneration()
         editorFindHost.lastPublishedFindNavigationID = id
         publishEditorNavigationCommand(.cancel(id: id), file: file, line: line)
@@ -48,12 +33,9 @@ extension AppState {
     /// With the bar open it always publishes. Skipping only the cancel would slow typing down: Find's wait
     /// before it counts again would start earlier, and the counter would come back just before the next key
     /// (`docs/editor-find-gates.md` F4).
-    func cancelPendingFindNavigationIfNeeded(
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) {
+    func cancelPendingFindNavigationIfNeeded(file: StaticString = #fileID, line: UInt = #line) {
         if !editorFindHost.ui.isBarVisible {
-            guard case .navigate? = editorNavigationCommand else {
+            guard case .navigate? = windowState.editorNavigationCommand else {
                 editorFindHost.lastPublishedFindNavigationID = advanceEditorNavigationGeneration()
                 return
             }
@@ -69,13 +51,48 @@ extension AppState {
         line: UInt = #line
     ) {
         #if DEBUG
-            editorNavigationChannel.writeHistory.append(
-                "\(file):\(line) previous=\(String(describing: editorNavigationCommand)) next=\(String(describing: command))"
+            let prev = String(describing: windowState.editorNavigationCommand)
+            windowState.editorNavigationChannel.writeHistory.append(
+                "\(file):\(line) previous=\(prev) next=\(String(describing: command))"
             )
-            if editorNavigationChannel.writeHistory.count > 24 {
-                editorNavigationChannel.writeHistory.removeFirst(editorNavigationChannel.writeHistory.count - 24)
+            if windowState.editorNavigationChannel.writeHistory.count > 24 {
+                windowState.editorNavigationChannel.writeHistory
+                    .removeFirst(windowState.editorNavigationChannel.writeHistory.count - 24)
             }
         #endif
-        editorNavigationCommand = command
+        windowState.editorNavigationCommand = command
+    }
+
+    func cancelPendingEditorNavigationIfNeeded(force: Bool = false, file: StaticString = #fileID, line: UInt = #line) {
+        if !force { guard case .navigate? = windowState.editorNavigationCommand else { return } }
+        publishEditorNavigationCommand(.cancel(id: advanceEditorNavigationGeneration()), file: file, line: line)
+    }
+
+    func cancelPendingEditorNavigationIfNeeded(
+        targeting session: DocumentSession,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) {
+        guard case let .navigate(req)? = windowState.editorNavigationCommand,
+              let id = editorDocumentIdentity(for: session), req.documentIdentity == id
+        else { return }
+        publishEditorNavigationCommand(.cancel(id: advanceEditorNavigationGeneration()), file: file, line: line)
+    }
+
+    func issueWorkspaceSearchEditorNavigation(
+        documentIdentity: EditorDocumentIdentity, selection: NSRange, shouldFocusEditor: Bool = true
+    ) {
+        let id = advanceEditorNavigationGeneration()
+        windowState.editorNavigationChannel.lastWorkspaceSearchNavigationID = id
+        publishEditorNavigationCommand(.navigate(EditorNavigationRequest(
+            id: id, documentIdentity: documentIdentity, selection: selection, shouldFocusEditor: shouldFocusEditor
+        )))
+    }
+
+    @discardableResult
+    func advanceEditorNavigationGeneration() -> UInt64 {
+        precondition(editorNavigationGeneration < .max, "Editor navigation generation exhausted")
+        editorNavigationGeneration += 1
+        return editorNavigationGeneration
     }
 }

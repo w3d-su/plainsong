@@ -59,12 +59,8 @@ extension AppState {
     /// commands and the bar's own buttons going dead under Full Keyboard Access.
     func isEditorFindCommandContextActive() -> Bool {
         guard hasOpenDocument else { return false }
-        if let override = editorFindHost.commandContextOverride {
-            return override
-        }
-        if editorFindHost.ui.isBarVisible, hasKeyWindowFindChromeFocus() {
-            return true
-        }
+        if let override = editorFindHost.commandContextOverride { return override }
+        if editorFindHost.ui.isBarVisible, hasKeyWindowFindChromeFocus() { return true }
         return EditorFindResponderSupport.keyWindowHasEditorOrFindField(override: editorFindHost.keyWindowOverride)
     }
 
@@ -73,9 +69,7 @@ extension AppState {
     /// No-op when focus is not the editor or find field (sidebar / preview), even if the
     /// bar is already visible — bar visibility alone does not grant command eligibility.
     func showOrRefocusEditorFind() {
-        guard hasOpenDocument else { return }
-        guard isEditorFindCommandContextActive() else { return }
-
+        guard hasOpenDocument, isEditorFindCommandContextActive() else { return }
         ensureEditorFindSessionObserverInstalled()
         refreshEditorFindCaretFromResponderIfPossible()
         let wasVisible = editorFindHost.ui.isBarVisible
@@ -98,7 +92,7 @@ extension AppState {
     func closeEditorFindBar() {
         guard editorFindHost.ui.isBarVisible else { return }
         var ui = editorFindHost.ui
-        ui.closeBar() // also supersedes pending focus
+        ui.closeBar()
         setEditorFindUI(ui)
         clearEditorFindChromeFocus()
         cancelPublishedFindNavigationOnSharedChannel()
@@ -125,11 +119,7 @@ extension AppState {
     /// re-checked here, because a field editor that declines `cancelOperation:` lets the event
     /// bubble up to this handler.
     func closeEditorFindBarFromExitCommand() {
-        guard editorFindHost.ui.isBarVisible,
-              !keyWindowFindFieldIsComposing()
-        else {
-            return
-        }
+        guard editorFindHost.ui.isBarVisible, !keyWindowFindFieldIsComposing() else { return }
         closeEditorFindBar()
     }
 
@@ -144,8 +134,8 @@ extension AppState {
     }
 
     /// Consumes a focus request after the **key** window's owned query field is the real
-    /// first responder. Shared across the `WindowGroup` so a background window or a
-    /// remounted bar cannot replay a spent token. Idempotent for older/applied tokens.
+    /// first responder. App-owned, so a remounted bar cannot replay a spent token.
+    /// Idempotent for older/applied tokens.
     func markEditorFindFocusApplied(_ requestID: UInt64) {
         guard requestID == editorFindHost.ui.focusRequestID,
               EditorFindFocusArbitration.shouldApplyFocus(
@@ -277,17 +267,17 @@ extension AppState {
     }
 
     func setEditorFindMatchCase(_ matchCase: Bool) {
-        guard editorFindHost.ui.matchCase != matchCase else { return }
-        var ui = editorFindHost.ui
-        ui.matchCase = matchCase
-        setEditorFindUI(ui)
-        handleEditorFindOptionsChange()
+        updateEditorFindOption(\.matchCase, to: matchCase)
     }
 
     func setEditorFindWholeWord(_ wholeWord: Bool) {
-        guard editorFindHost.ui.wholeWord != wholeWord else { return }
+        updateEditorFindOption(\.wholeWord, to: wholeWord)
+    }
+
+    private func updateEditorFindOption(_ keyPath: WritableKeyPath<EditorFindUIState, Bool>, to value: Bool) {
+        guard editorFindHost.ui[keyPath: keyPath] != value else { return }
         var ui = editorFindHost.ui
-        ui.wholeWord = wholeWord
+        ui[keyPath: keyPath] = value
         setEditorFindUI(ui)
         handleEditorFindOptionsChange()
     }
@@ -307,7 +297,7 @@ extension AppState {
         if editorFindHost.controller.documentBinding.identity != binding.identity {
             editorFindHost.controller.rebindDocument(binding)
         } else if editorFindHost.controller.documentBinding.revision != binding.revision
-            || editorFindHost.controller.documentBinding.text != binding.text
+            || !ExactSourceText.matches(editorFindHost.controller.documentBinding.text, binding.text)
         {
             editorFindHost.controller.documentTextDidChange(
                 text: binding.text,

@@ -41,6 +41,7 @@ final class FakeSceneFacade: IOSAppSceneControlling {
     var saveCalls = 0
     var resolvedExternal: [IOSExternalResolution] = []
     var flushCount = 0
+    var onFlush: () async -> Void = {}
 
     private var handlers: [@MainActor (IOSAppSceneSnapshot) -> Void] = []
 
@@ -103,6 +104,7 @@ final class FakeSceneFacade: IOSAppSceneControlling {
 
     func flushForBackground() async -> [IOSDocumentFlushOutcome] {
         flushCount += 1
+        await onFlush()
         return []
     }
 }

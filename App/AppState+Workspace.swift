@@ -6,7 +6,7 @@ import WorkspaceKit
 @MainActor
 extension AppState {
     func toggleShowAllFiles() {
-        showAllFiles.toggle()
+        windowState.showAllFiles.toggle()
         refreshWorkspaceAfterFileSystemChange()
     }
 
@@ -14,14 +14,15 @@ extension AppState {
         fileID: StaticString = #fileID,
         line: UInt = #line
     ) {
-        guard workspaceMutationNamespaceDepth == 0 else {
-            workspaceMutationRefreshPending = true
-            workspaceMutationExternalRefreshPending = true
-            if workspaceMutationRefreshRootAuthority == nil {
-                workspaceMutationRefreshRootAuthority = workspaceSearchRootAuthority
+        guard registry.workspaceMutationNamespaceDepth == 0 else {
+            workspaceRootContext.workspaceMutationRefreshPending = true
+            workspaceRootContext.workspaceMutationExternalRefreshPending = true
+            if workspaceRootContext.workspaceMutationRefreshRootAuthority == nil {
+                workspaceRootContext.workspaceMutationRefreshRootAuthority =
+                    workspaceRootContext.workspaceSearchRootAuthority
             }
-            if let rootAuthority = workspaceMutationRefreshRootAuthority
-                ?? workspaceSearchRootAuthority
+            if let rootAuthority = workspaceRootContext.workspaceMutationRefreshRootAuthority
+                ?? workspaceRootContext.workspaceSearchRootAuthority
             {
                 supersedeManagedWorkspaceSessionsExternalWork(
                     rootAuthority: rootAuthority
@@ -53,10 +54,10 @@ extension AppState {
         fileID: StaticString = #fileID,
         line: UInt = #line
     ) {
-        guard workspaceMutationNamespaceDepth == 0 else {
-            workspaceMutationRefreshPending = true
-            workspaceMutationExternalRefreshPending =
-                workspaceMutationExternalRefreshPending || inspectManagedSessions
+        guard registry.workspaceMutationNamespaceDepth == 0 else {
+            workspaceRootContext.workspaceMutationRefreshPending = true
+            workspaceRootContext.workspaceMutationExternalRefreshPending =
+                workspaceRootContext.workspaceMutationExternalRefreshPending || inspectManagedSessions
             return
         }
         guard let workspaceRootURL else {
@@ -67,7 +68,7 @@ extension AppState {
         }
 
         if inspectManagedSessions {
-            if workspaceSearchRootAuthority == retainedRootAuthority {
+            if workspaceRootContext.workspaceSearchRootAuthority == retainedRootAuthority {
                 handleManagedWorkspaceSessionsExternalChange(
                     rootAuthority: retainedRootAuthority,
                     fileID: fileID,
@@ -88,8 +89,8 @@ extension AppState {
         fileID: StaticString = #fileID,
         line: UInt = #line
     ) {
-        guard let rootAuthority = workspaceSearchRootAuthority,
-              workspaceInstalledCaptureGeneration == workspaceGeneration
+        guard let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
         else {
             handleCurrentDocumentExternalChange(fileID: fileID, line: line)
             return
@@ -117,12 +118,12 @@ extension AppState {
     ) {
         for session in managedWorkspaceSessions(rootAuthority: rootAuthority) {
             let sessionIdentity = ObjectIdentifier(session)
-            guard !indeterminateWorkspaceMutationSessions.contains(sessionIdentity) else {
+            guard !registry.table[session: sessionIdentity].hasIndeterminateMutation else {
                 continue
             }
-            workspaceMutationWriteFences.insert(sessionIdentity)
+            registry.setMutationWriteFence(true, for: sessionIdentity)
             _ = advanceExternalDiskEventGeneration(for: session)
-            externalDiskInspectionTasks.removeValue(forKey: sessionIdentity)?.task.cancel()
+            registry.cancelExternalDiskInspectionTask(for: sessionIdentity)
             supersedeExternalResolutionRead(for: session)
         }
     }
@@ -134,9 +135,7 @@ extension AppState {
             if retainedManagedSessionLocation(for: session)?.rootAuthority == rootAuthority {
                 return true
             }
-            if case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[
-                ObjectIdentifier(session)
-            ] {
+            if case let .proven(proof)? = registry.table[session: ObjectIdentifier(session)].unanchoredOwnershipProof {
                 return proof.installedWorkspaceLocation?.rootAuthority == rootAuthority
             }
             return false
@@ -173,13 +172,13 @@ extension AppState {
         guard let tree = workspaceTree,
               let node = tree.node(id: nodeID),
               let expectation = node.mutationExpectation,
-              let rootAuthority = workspaceSearchRootAuthority,
+              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
               let sourceParentExpectation = workspaceMutationParentExpectation(
                   for: node.relativePath,
                   tree: tree,
                   rootAuthority: rootAuthority
               ),
-              workspaceInstalledCaptureGeneration == workspaceGeneration
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
         else {
             return
         }
@@ -201,7 +200,7 @@ extension AppState {
               let destinationNode = tree.node(id: directoryID),
               destinationNode.isDirectory,
               let expectation = sourceNode.mutationExpectation,
-              let rootAuthority = workspaceSearchRootAuthority,
+              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
               let sourceParentExpectation = workspaceMutationParentExpectation(
                   for: sourceNode.relativePath,
                   tree: tree,
@@ -210,7 +209,7 @@ extension AppState {
               let destinationParentExpectation = destinationNode.relativePath.isEmpty
               ? rootAuthority.directoryMutationExpectation
               : destinationNode.mutationExpectation,
-              workspaceInstalledCaptureGeneration == workspaceGeneration
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration
         else {
             return
         }
@@ -231,13 +230,13 @@ extension AppState {
         guard let tree = workspaceTree,
               let node = tree.node(id: nodeID),
               let expectation = node.mutationExpectation,
-              let rootAuthority = workspaceSearchRootAuthority,
+              let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
               let sourceParentExpectation = workspaceMutationParentExpectation(
                   for: node.relativePath,
                   tree: tree,
                   rootAuthority: rootAuthority
               ),
-              workspaceInstalledCaptureGeneration == workspaceGeneration,
+              workspaceRootContext.workspaceInstalledCaptureGeneration == workspaceRootContext.workspaceGeneration,
               let source = try? rootAuthority.location(relativePath: node.relativePath)
         else {
             return
@@ -293,8 +292,9 @@ extension AppState {
             try refuseWindowFileOpenIfNeeded()
             try validateWorkspaceMutationRecoveryStoresLoaded(at: url)
             if workspaceRootURL != nil {
-                guard let rootAuthority = workspaceSearchRootAuthority,
-                      workspaceInstalledCaptureGeneration == workspaceGeneration
+                guard let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+                      workspaceRootContext.workspaceInstalledCaptureGeneration
+                      == workspaceRootContext.workspaceGeneration
                 else {
                     throw WorkspaceAnchoredFileSystemError.namespaceChanged
                 }

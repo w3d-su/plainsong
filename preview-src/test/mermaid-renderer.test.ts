@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  MERMAID_RENDER_CACHE_CAPACITY,
-  MermaidRenderCoordinator,
-} from "../src/mermaid-renderer";
+import { MERMAID_RENDER_CACHE_CAPACITY, MermaidRenderCoordinator } from "../src/mermaid";
 
 function legacyDjb2Hash(value: string): string {
   let hash = 5381;
@@ -36,32 +33,20 @@ describe("Mermaid render coordination", () => {
 
     expect(coordinator.cacheSize).toBe(2);
     await coordinator.render(coordinator.descriptor("B", 0));
-    expect(render.mock.calls.map(([, source]) => source)).toEqual([
-      "A",
-      "B",
-      "C",
-      "B",
-    ]);
+    expect(render.mock.calls.map(([, source]) => source)).toEqual(["A", "B", "C", "B"]);
     expect(coordinator.cacheSize).toBe(2);
     expect(MERMAID_RENDER_CACHE_CAPACITY).toBe(64);
   });
 
   it("does not alias distinct sources that collide under the old djb2 hash", async () => {
     const { coordinator, render } = makeRenderer();
-    const collidingSources = [
-      "flowchart TD\nwVdFPOv99aKB",
-      "flowchart TD\nvFQWu8i_7BNT",
-    ];
+    const collidingSources = ["flowchart TD\nwVdFPOv99aKB", "flowchart TD\nvFQWu8i_7BNT"];
 
-    expect(legacyDjb2Hash(collidingSources[0])).toBe(
-      legacyDjb2Hash(collidingSources[1]),
-    );
-    await coordinator.render(coordinator.descriptor(collidingSources[0], 0));
-    await coordinator.render(coordinator.descriptor(collidingSources[1], 0));
+    expect(legacyDjb2Hash(collidingSources[0]!)).toBe(legacyDjb2Hash(collidingSources[1]!));
+    await coordinator.render(coordinator.descriptor(collidingSources[0]!, 0));
+    await coordinator.render(coordinator.descriptor(collidingSources[1]!, 0));
 
-    expect(render.mock.calls.map(([, source]) => source)).toEqual(
-      collidingSources,
-    );
+    expect(render.mock.calls.map(([, source]) => source)).toEqual(collidingSources);
   });
 
   it("coalesces overlapping renders for the same exact diagram", async () => {

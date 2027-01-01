@@ -58,200 +58,149 @@ extension AppState {
         }
     }
 
+    func installWorkspaceMutationTextRecovery(
+        for session: DocumentSession,
+        originalURL: URL,
+        reason: WorkspaceMutationTextRecoveryRecord.Reason
+    ) {
+        let id = ObjectIdentifier(session)
+        guard registry.table[session: id].textRecoveryContext == nil else { return }
+        let recoveryID = UUID()
+        registry.table[session: id].textRecoveryContext = WorkspaceMutationTextRecoveryContext(
+            recoveryID: recoveryID, originalURL: originalURL, fileKind: session.fileKind,
+            reason: reason, persistedRevision: nil,
+            sessionRevisionBaseline: session.version, logicalRevisionBaseline: session.version
+        )
+        registry.workspaceMutationTextRecoverySessions[recoveryID] = session
+    }
+
     func scheduleWorkspaceMutationTextRecovery(for session: DocumentSession) {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard let context = workspaceMutationTextRecoveryContexts[sessionIdentity] else { return }
-        workspaceMutationTextRecoveryTasks[sessionIdentity]?.cancel()
-        if context.reason == .trash, workspaceMutationNamespaceDepth > 0 {
-            do {
-                try persistWorkspaceMutationTextRecovery(for: session)
-            } catch {
-                present(error, title: "Could Not Preserve Recovery Copy")
-                scheduleWorkspaceMutationTextRecoveryRetry(for: session)
+        let id = ObjectIdentifier(session)
+        guard let context = registry.table[session: id].textRecoveryContext else { return }
+        registry.table[session: id].textRecoveryTask?.cancel()
+        if context.reason == .trash, registry.workspaceMutationNamespaceDepth > 0 {
+            do { try persistWorkspaceMutationTextRecovery(for: session) } catch { present(
+                error,
+                title: "Could Not Preserve Recovery Copy"
+            )
+            scheduleTextRecoveryRetry(for: session)
             }
             return
         }
-        scheduleWorkspaceMutationTextRecoveryRetry(for: session)
-    }
-
-    private func scheduleWorkspaceMutationTextRecoveryRetry(
-        for session: DocumentSession
-    ) {
-        let sessionIdentity = ObjectIdentifier(session)
-        workspaceMutationTextRecoveryTasks[sessionIdentity] = Task { @MainActor [weak self, weak session] in
-            do {
-                try await Task.sleep(nanoseconds: 200_000_000)
-            } catch {
-                return
-            }
-            guard let self, let session, !Task.isCancelled else { return }
-            workspaceMutationTextRecoveryTasks[sessionIdentity] = nil
-            do {
-                try persistWorkspaceMutationTextRecovery(for: session)
-            } catch {
-                present(error, title: "Could Not Preserve Recovery Copy")
-            }
-        }
+        scheduleTextRecoveryRetry(for: session)
     }
 
     func persistWorkspaceMutationTextRecovery(for session: DocumentSession) throws {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard var context = workspaceMutationTextRecoveryContexts[sessionIdentity] else {
-            return
-        }
-        guard !workspaceMutationTextRecoveryLoadFailed else {
-            throw WorkspaceMutationOperationRecoveryError.textRecoveryUnavailable(
-                context.originalURL
-            )
+        let id = ObjectIdentifier(session)
+        guard var context = registry.table[session: id].textRecoveryContext else { return }
+        guard !registry.workspaceMutationTextRecoveryLoadFailed else {
+            throw WorkspaceMutationOperationRecoveryError.textRecoveryUnavailable(context.originalURL)
         }
         let record = WorkspaceMutationTextRecoveryRecord(
-            id: context.recoveryID,
-            originalURL: context.originalURL,
-            fileKind: context.fileKind,
+            id: context.recoveryID, originalURL: context.originalURL, fileKind: context.fileKind,
             source: session.text,
-            revision: workspaceMutationTextRecoveryLogicalRevision(
-                for: session,
-                context: context
-            ),
+            revision: workspaceMutationTextRecoveryLogicalRevision(for: session, context: context),
             reason: context.reason
         )
         do {
-            try workspaceMutationTextRecoveryStore.upsert(record)
+            try registry.workspaceMutationTextRecoveryStore.upsert(record)
         } catch {
             let standaloneError = error
-            do {
-                let backedUpInOperationJournal =
-                    try persistWorkspaceMutationTextRecoveryInOperationBundle(
-                        for: session,
-                        latestRecord: record
-                    )
-                guard backedUpInOperationJournal else {
-                    throw standaloneError
-                }
-            } catch {
-                throw error
-            }
+            let backedUp = try persistWorkspaceMutationTextRecoveryInOperationBundle(for: session, latestRecord: record)
+            guard backedUp else { throw standaloneError }
             throw standaloneError
         }
         context.persistedRevision = record.revision
-        workspaceMutationTextRecoveryContexts[sessionIdentity] = context
+        registry.table[session: id].textRecoveryContext = context
     }
 
-    @discardableResult
-    func clearWorkspaceMutationTextRecovery(for session: DocumentSession) -> Bool {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard var context = workspaceMutationTextRecoveryContexts[sessionIdentity] else {
-            return true
-        }
-        guard !context.requiresExplicitStopTracking else {
-            refreshWorkspaceMutationReconciliationPrompt()
-            return false
-        }
-        do {
-            try workspaceMutationTextRecoveryStore.remove(id: context.recoveryID)
-            workspaceMutationTextRecoveryTasks.removeValue(forKey: sessionIdentity)?.cancel()
-            workspaceMutationTextRecoveryContexts[sessionIdentity] = nil
-            workspaceMutationTextRecoverySessions[context.recoveryID] = nil
-            return true
-        } catch {
-            let removalError = error
-            context.requiresExplicitStopTracking = true
-            workspaceMutationTextRecoveryContexts[sessionIdentity] = context
-            do {
-                // `remove` unlinks before synchronizing the directory. Any thrown error can
-                // therefore mean the record is already absent even when this exact revision
-                // had previously been durable. Recreate the latest record unconditionally.
-                try persistWorkspaceMutationTextRecovery(for: session)
-                workspaceMutationTextRecoveryTasks.removeValue(
-                    forKey: sessionIdentity
-                )?.cancel()
-            } catch {
-                scheduleWorkspaceMutationTextRecovery(for: session)
-            }
-            refreshWorkspaceMutationReconciliationPrompt()
-            present(removalError, title: "Recovery Cleanup Needs Attention")
-            return false
-        }
-    }
-
-    func stopTrackingWorkspaceMutationTextRecovery(for session: DocumentSession) {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard let context = workspaceMutationTextRecoveryContexts[sessionIdentity],
-              context.requiresExplicitStopTracking
-        else {
-            refreshWorkspaceMutationReconciliationPrompt()
-            return
-        }
-
-        do {
-            try persistWorkspaceMutationTextRecovery(for: session)
-            try workspaceMutationTextRecoveryStore.quarantine(id: context.recoveryID)
-        } catch {
-            present(error, title: "Could Not Stop Tracking Editor Recovery")
-            refreshWorkspaceMutationReconciliationPrompt()
-            return
-        }
-
-        workspaceMutationTextRecoveryTasks.removeValue(forKey: sessionIdentity)?.cancel()
-        workspaceMutationTextRecoveryContexts[sessionIdentity] = nil
-        workspaceMutationTextRecoverySessions[context.recoveryID] = nil
-        if workspaceMutationReconciliationPrompt?.recoveryID == context.recoveryID {
-            workspaceMutationReconciliationPrompt = nil
-        }
-        promoteNextWorkspaceMutationRecoverySessionIfNeeded()
-    }
-
-    func persistWorkspaceMutationTextRecovery(
-        for sessions: [DocumentSession]
-    ) throws {
+    func persistWorkspaceMutationTextRecovery(for sessions: [DocumentSession]) throws {
         var seen: Set<ObjectIdentifier> = []
         for session in sessions where seen.insert(ObjectIdentifier(session)).inserted {
             try persistWorkspaceMutationTextRecovery(for: session)
         }
     }
 
-    func relocateWorkspaceMutationTextRecovery(
-        for session: DocumentSession,
-        to newURL: URL
-    ) {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard var context = workspaceMutationTextRecoveryContexts[sessionIdentity] else {
-            return
+    @discardableResult
+    func clearWorkspaceMutationTextRecovery(for session: DocumentSession) -> Bool {
+        let id = ObjectIdentifier(session)
+        guard var context = registry.table[session: id].textRecoveryContext else { return true }
+        guard !context.requiresExplicitStopTracking else {
+            refreshWorkspaceMutationReconciliationPrompt()
+            return false
         }
-        context.originalURL = newURL
-        context.fileKind = FileKind(url: newURL) ?? session.fileKind
-        context.persistedRevision = nil
-        workspaceMutationTextRecoveryContexts[sessionIdentity] = context
         do {
-            try persistWorkspaceMutationTextRecovery(for: session)
+            try registry.workspaceMutationTextRecoveryStore.remove(id: context.recoveryID)
+            registry.cancelTextRecoveryTask(for: id)
+            registry.table[session: id].textRecoveryContext = nil
+            registry.workspaceMutationTextRecoverySessions[context.recoveryID] = nil
+            return true
         } catch {
-            present(error, title: "Could Not Preserve Recovery Copy")
+            context.requiresExplicitStopTracking = true
+            registry.table[session: id].textRecoveryContext = context
+            do {
+                try persistWorkspaceMutationTextRecovery(for: session)
+                registry.cancelTextRecoveryTask(for: id)
+            } catch {
+                scheduleWorkspaceMutationTextRecovery(for: session)
+            }
+            refreshWorkspaceMutationReconciliationPrompt()
+            present(error, title: "Recovery Cleanup Needs Attention")
+            return false
         }
     }
 
-    func finishWorkspaceMutationTextRecoveryAfterNotTrashed(
-        _ records: [WorkspaceTrashSessionRecord]
-    ) {
+    func stopTrackingWorkspaceMutationTextRecovery(for session: DocumentSession) {
+        let id = ObjectIdentifier(session)
+        guard let context = registry.table[session: id].textRecoveryContext, context.requiresExplicitStopTracking else {
+            refreshWorkspaceMutationReconciliationPrompt()
+            return
+        }
+        do {
+            try persistWorkspaceMutationTextRecovery(for: session)
+            try registry.workspaceMutationTextRecoveryStore.quarantine(id: context.recoveryID)
+        } catch {
+            present(error, title: "Could Not Stop Tracking Editor Recovery")
+            refreshWorkspaceMutationReconciliationPrompt()
+            return
+        }
+        registry.cancelTextRecoveryTask(for: id)
+        registry.table[session: id].textRecoveryContext = nil
+        registry.workspaceMutationTextRecoverySessions[context.recoveryID] = nil
+        if registry.workspaceMutationReconciliationPrompt?.recoveryID == context.recoveryID {
+            registry.workspaceMutationReconciliationPrompt = nil
+        }
+        promoteNextWorkspaceMutationRecoverySessionIfNeeded()
+    }
+
+    func relocateWorkspaceMutationTextRecovery(for session: DocumentSession, to newURL: URL) {
+        let id = ObjectIdentifier(session)
+        guard var context = registry.table[session: id].textRecoveryContext else { return }
+        context.originalURL = newURL
+        context.fileKind = FileKind(url: newURL) ?? session.fileKind
+        context.persistedRevision = nil
+        registry.table[session: id].textRecoveryContext = context
+        do { try persistWorkspaceMutationTextRecovery(for: session) } catch { present(
+            error,
+            title: "Could Not Preserve Recovery Copy"
+        ) }
+    }
+
+    func finishWorkspaceMutationTextRecoveryAfterNotTrashed(_ records: [WorkspaceTrashSessionRecord]) {
         for record in records {
             let session = record.session
-            if session.version != record.initialVersion ||
-                session.isDirty ||
-                hasPendingEditorSource(for: session)
-            {
-                do {
-                    try persistWorkspaceMutationTextRecovery(for: session)
-                } catch {
-                    present(error, title: "Could Not Preserve Recovery Copy")
-                }
+            if session.version != record.initialVersion || session.isDirty || hasPendingEditorSource(for: session) {
+                do { try persistWorkspaceMutationTextRecovery(for: session) } catch { present(
+                    error,
+                    title: "Could Not Preserve Recovery Copy"
+                ) }
             } else {
                 _ = clearWorkspaceMutationTextRecovery(for: session)
             }
         }
     }
 
-    func clearResolvedWorkspaceMutationTextRecovery(
-        for sessions: [DocumentSession]
-    ) {
+    func clearResolvedWorkspaceMutationTextRecovery(for sessions: [DocumentSession]) {
         var seen: Set<ObjectIdentifier> = []
         for session in sessions where seen.insert(ObjectIdentifier(session)).inserted {
             if !session.isDirty, !hasPendingEditorSource(for: session) {
@@ -261,94 +210,69 @@ extension AppState {
     }
 
     func restoreWorkspaceMutationTextRecoveryIfNeeded() {
-        let currentIdentity = ObjectIdentifier(shownSession)
-        guard workspaceMutationRecoveryIDBySession[currentIdentity] == nil,
-              workspaceMutationTextRecoveryContexts[currentIdentity] == nil,
-              let record = pendingWorkspaceMutationTextRecoveryRecords.first
-        else {
-            return
-        }
-        pendingWorkspaceMutationTextRecoveryRecords.removeFirst()
+        let currentID = ObjectIdentifier(shownSession)
+        guard registry.table[session: currentID].mutationRecoveryID == nil,
+              registry.table[session: currentID].textRecoveryContext == nil,
+              let record = registry.pendingWorkspaceMutationTextRecoveryRecords.first
+        else { return }
+        registry.pendingWorkspaceMutationTextRecoveryRecords.removeFirst()
         let session = DocumentSession(
             text: record.source,
             url: record.originalURL,
             fileKind: record.fileKind,
             isDirty: true
         )
-        let sessionIdentity = ObjectIdentifier(session)
-        workspaceMutationTextRecoveryContexts[sessionIdentity] =
-            WorkspaceMutationTextRecoveryContext(
-                recoveryID: record.id,
-                originalURL: record.originalURL,
-                fileKind: record.fileKind,
-                reason: record.reason,
-                persistedRevision: record.revision,
-                sessionRevisionBaseline: session.version,
-                logicalRevisionBaseline: record.revision
-            )
-        workspaceMutationTextRecoverySessions[record.id] = session
-        unanchoredManagedSessionOwnershipProofs[sessionIdentity] =
-            .unavailable(fileURL: record.originalURL)
-        detachedSessionURLs.insert(record.originalURL)
-        // Match activateFileSession: the restored document is shown, and therefore
-        // installed, before admission. Accessing it first would count it while the
-        // previous untitled document still occupies the installed exemption.
-        setCurrentDocument(session, synchronizingWorkspaceTree: false)
-        handleSessionEvictions(
-            sessionPolicy.access(
-                record.originalURL,
-                isDirty: true,
-                protectedURLs: protectedSessionURLs(),
-                installedURLs: installedSessionURLs()
-            )
+        let id = ObjectIdentifier(session)
+        registry.table[session: id].textRecoveryContext = WorkspaceMutationTextRecoveryContext(
+            recoveryID: record.id, originalURL: record.originalURL, fileKind: record.fileKind,
+            reason: record.reason, persistedRevision: record.revision,
+            sessionRevisionBaseline: session.version, logicalRevisionBaseline: record.revision
         )
+        registry.workspaceMutationTextRecoverySessions[record.id] = session
+        registry.table[session: id].unanchoredOwnershipProof = .unavailable(fileURL: record.originalURL)
+        registry.setDetached(true, for: record.originalURL)
+        setCurrentDocument(session, synchronizingWorkspaceTree: false)
+        handleSessionEvictions(registry.sessionPolicy.access(
+            record.originalURL, isDirty: true,
+            protectedURLs: protectedSessionURLs(), installedURLs: installedSessionURLs()
+        ))
         restoreRecoveryPrompt(for: session)
     }
 
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     func prepareForTermination() -> Bool {
-        do {
-            try validateWorkspaceMutationRecoveryStoresLoaded()
-        } catch {
-            presentOnHome(error, title: "Could Not Quit")
-            return false
+        do { try validateWorkspaceMutationRecoveryStoresLoaded() } catch { presentOnHome(
+            error,
+            title: "Could Not Quit"
+        )
+        return false
         }
         let sessions = workspaceMutationTerminationSessions()
         if let pending = sessions.first(where: { hasPendingEditorSource(for: $0) }) {
             present(
-                AppStateError.pendingEditorSource(
-                    sessionStateURL(for: pending)
-                        ?? pending.fileURL
-                        ?? URL(fileURLWithPath: "/")
-                ),
-                title: "Could Not Quit",
-                for: pending,
-                activatesWindow: true
+                AppStateError
+                    .pendingEditorSource(sessionStateURL(for: pending) ?? pending.fileURL ?? URL(fileURLWithPath: "/")),
+                title: "Could Not Quit", for: pending, activatesWindow: true
             )
             return false
         }
         guard imageAssetInsertionAllowsTermination() else { return false }
-
         do {
             for session in sessions {
-                let sessionIdentity = ObjectIdentifier(session)
-                guard workspaceMutationTextRecoveryContexts[sessionIdentity] != nil else {
-                    continue
-                }
+                let id = ObjectIdentifier(session)
+                guard registry.table[session: id].textRecoveryContext != nil else { continue }
                 if session.isDirty {
                     try persistWorkspaceMutationTextRecovery(for: session)
-                } else if workspaceMutationNamespaceDepth == 0,
-                          workspaceMutationRecoveryIDBySession[sessionIdentity] == nil,
+                } else if registry.workspaceMutationNamespaceDepth == 0,
+                          registry.table[session: id].mutationRecoveryID == nil,
                           !clearWorkspaceMutationTextRecovery(for: session)
-                {
-                    return false
-                }
+                { return false }
             }
         } catch {
             presentOnHome(error, title: "Could Not Preserve Recovery Copy")
             return false
         }
-
-        guard workspaceMutationNamespaceDepth == 0 else {
+        guard registry.workspaceMutationNamespaceDepth == 0 else {
             presentOnHome(
                 AppStateError.workspaceMutationInProgress(
                     workspaceRootURL
@@ -360,32 +284,33 @@ extension AppState {
             )
             return false
         }
-        guard workspaceMutationRecoveries.isEmpty else {
+        guard registry.workspaceMutationRecoveries.isEmpty else {
             presentOnHome(
                 WorkspaceMutationError.indeterminateSession(
-                    workspaceMutationRecoveries.values.first?.sourceURL
-                        ?? URL(fileURLWithPath: "/")
+                    registry.workspaceMutationRecoveries.values.first?.sourceURL ?? URL(fileURLWithPath: "/")
                 ),
                 title: "Could Not Quit"
             )
             return false
         }
-
-        flushAutosaveIfNeeded()
+        let saveFailures = flushAutosaveIfNeeded()
         for session in sessions {
-            let sessionIdentity = ObjectIdentifier(session)
+            let id = ObjectIdentifier(session)
             if session.isDirty {
-                guard let context = workspaceMutationTextRecoveryContexts[sessionIdentity],
-                      context.persistedRevision ==
-                      workspaceMutationTextRecoveryLogicalRevision(
+                guard let context = registry.table[session: id].textRecoveryContext,
+                      context.persistedRevision == workspaceMutationTextRecoveryLogicalRevision(
                           for: session,
                           context: context
                       )
                 else {
-                    presentUnsavedChangesPreventTermination(for: session)
+                    if let error = saveFailures[id] {
+                        present(error, title: "Could Not Quit", for: session, activatesWindow: true)
+                    } else {
+                        presentUnsavedChangesPreventTermination(for: session)
+                    }
                     return false
                 }
-            } else if workspaceMutationTextRecoveryContexts[sessionIdentity] != nil,
+            } else if registry.table[session: id].textRecoveryContext != nil,
                       !clearWorkspaceMutationTextRecovery(for: session)
             {
                 presentUnsavedChangesPreventTermination(for: session)
@@ -395,63 +320,67 @@ extension AppState {
         return true
     }
 
-    private func presentUnsavedChangesPreventTermination(for session: DocumentSession) {
-        present(
-            AppStateError.unsavedChangesPreventTermination(
-                sessionStateURL(for: session) ?? session.fileURL ?? URL(fileURLWithPath: "/")
-            ),
-            title: "Could Not Quit",
-            for: session,
-            activatesWindow: true
-        )
-    }
-
-    private func imageAssetInsertionAllowsTermination() -> Bool {
-        guard let insertion = registry.activeImageInsertions.values.first else { return true }
-        let busy = KeyWindowRouter.shared.facades(in: registry).first {
-            $0.windowState === insertion.window.window
-        } ?? self
-        busy.present(AppStateError.workspaceMutationInProgress(insertion.rootURL), title: "Could Not Quit")
-        KeyWindowRouter.shared.focus(busy.windowState)
-        return false
-    }
-}
-
-@MainActor
-extension AppState {
-    func installWorkspaceMutationTextRecovery(
-        for session: DocumentSession,
-        originalURL: URL,
-        reason: WorkspaceMutationTextRecoveryRecord.Reason
-    ) {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard workspaceMutationTextRecoveryContexts[sessionIdentity] == nil else { return }
-        let recoveryID = UUID()
-        workspaceMutationTextRecoveryContexts[sessionIdentity] =
-            WorkspaceMutationTextRecoveryContext(
-                recoveryID: recoveryID,
-                originalURL: originalURL,
-                fileKind: session.fileKind,
-                reason: reason,
-                persistedRevision: nil,
-                sessionRevisionBaseline: session.version,
-                logicalRevisionBaseline: session.version
-            )
-        workspaceMutationTextRecoverySessions[recoveryID] = session
-    }
-
     func workspaceMutationTerminationSessions() -> [DocumentSession] {
-        var sessions = workspaceMutationManagedSessions()
-        sessions.append(contentsOf: registry.sessions(from: [.textRecovery, .fileBackedWindowDocuments]))
         var seen: Set<ObjectIdentifier> = []
-        return sessions.filter { seen.insert(ObjectIdentifier($0)).inserted }
+        return (workspaceMutationManagedSessions()
+            + registry.sessions(from: [.textRecovery, .fileBackedWindowDocuments]))
+            .filter { seen.insert(ObjectIdentifier($0)).inserted }
     }
 
     func workspaceMutationTextRecoveryLogicalRevision(
         for session: DocumentSession,
         context: WorkspaceMutationTextRecoveryContext
     ) -> Int {
-        context.logicalRevisionBaseline +
-            max(0, session.version - context.sessionRevisionBaseline)
+        context.logicalRevisionBaseline + max(0, session.version - context.sessionRevisionBaseline)
+    }
+
+    func isActionableWorkspaceMutationTextRecoverySession(_ session: DocumentSession) -> Bool {
+        let id = ObjectIdentifier(session)
+        let record = registry.table[session: id]
+        guard let context = record.textRecoveryContext, let stateURL = sessionStateURL(for: session) else {
+            return false
+        }
+        if context.requiresExplicitStopTracking { return true }
+        if registry.exactURLRecord(matching: stateURL, matcher: exactFileURLSpellingMatches)?.isDetached == true {
+            return true
+        }
+        if case .some(.unavailable) = record.unanchoredOwnershipProof { return true }
+        return false
+    }
+
+    private func scheduleTextRecoveryRetry(for session: DocumentSession) {
+        let id = ObjectIdentifier(session)
+        registry.table[session: id].textRecoveryTask = Task { @MainActor [weak self, weak session] in
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+            guard let self, let session, !Task.isCancelled else { return }
+            registry.table[session: id].textRecoveryTask = nil
+            do { try persistWorkspaceMutationTextRecovery(for: session) } catch { present(
+                error,
+                title: "Could Not Preserve Recovery Copy"
+            ) }
+        }
+    }
+
+    private func presentUnsavedChangesPreventTermination(for session: DocumentSession) {
+        present(
+            AppStateError.unsavedChangesPreventTermination(
+                sessionStateURL(for: session) ?? session.fileURL ?? URL(fileURLWithPath: "/")
+            ),
+            title: "Could Not Quit", for: session, activatesWindow: true
+        )
+    }
+
+    private func imageAssetInsertionAllowsTermination() -> Bool {
+        guard let insertion = registry.activeImageInsertions.values.first else { return true }
+        let error = AppStateError.workspaceMutationInProgress(insertion.rootURL)
+        if let busy = KeyWindowRouter.shared.facades(in: registry).first(where: {
+            $0.windowState === insertion.window.window
+        }) {
+            busy.present(error, title: "Could Not Quit")
+            KeyWindowRouter.shared.focus(busy.windowState)
+            return false
+        }
+        presentOnHome(error, title: "Could Not Quit")
+        return false
     }
 }

@@ -130,6 +130,61 @@ struct HostedReplaceWorkspace {
 
 @MainActor
 extension EditorFindHostedGateTests {
+    func makeHostedEditorWorkspace(source: String,
+                                   filename: String = "post.md",
+                                   query: String? = nil,
+                                   localEdit: String? = nil,
+                                   assets: [String: Data] = [:],
+                                   layoutMode: EditorLayoutMode = .sourceOnly,
+                                   showsLineNumbers: Bool = true,
+                                   windowWidth: CGFloat = 1000) async throws -> HostedReplaceWorkspace
+    {
+        let fixture = try makeWorkspaceFixture(files: [filename: source])
+        for (name, data) in assets {
+            try data.write(to: fixture.root.appendingPathComponent(name))
+        }
+        if !assets.isEmpty {
+            settleFixtureFileSystemEvents(at: fixture.root)
+        }
+        let appState = fixture.appState
+        if layoutMode == .wysiwyg {
+            appState.preferences.setExperimentalWYSIWYGEnabled(true)
+        }
+        appState.setLayoutMode(layoutMode)
+        appState.preferences.setAutosaveIntervalSeconds(30)
+        appState.preferences.setShowsLineNumbers(showsLineNumbers)
+        appState.openExternalFile(fixture.root)
+        try await waitUntil("workspace document opens") {
+            appState.shownSession.fileURL?.lastPathComponent == filename
+        }
+        let group = makeHostedWorkspaceGroup(fixture: fixture)
+        let window = mountDesignatedKeyWorkspace(in: group, appState: appState, width: windowWidth)
+        designateKeyWindow(window, in: group)
+        let hosted = HostedReplaceWorkspace(fixture: fixture, group: group, window: window)
+        try await waitUntil("editor installs and applies its initial styling", timeout: 20) {
+            guard let editor = self.editorTextView(in: window),
+                  let coordinator = editor.textDelegate as? MarkdownTextViewCoordinator
+            else { return false }
+            return coordinator.lastAppliedHighlightRevision != nil
+                && (layoutMode != .wysiwyg || editor.wysiwygZeroWidthContentStorageDelegate != nil)
+        }
+        let editor = try hostedEditor(hosted)
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        editor.undoManager?.removeAllActions()
+        if let query {
+            designateReplaceKeyWindow(in: group)
+            if let localEdit {
+                appState.replaceDocumentText(localEdit)
+            }
+            openFindBar(appState, query: query)
+            // Replace PR H: Replace executes only from a visible bar with an expanded row.
+            appState.setEditorReplaceExpanded(true)
+            try await focusEditorOnCurrentMatch(hosted, window: window)
+            try await waitForHostedReplaceObservationQuiescence(hosted)
+        }
+        return hosted
+    }
+
     /// Setup must finish self-triggered fixture inspections before a test injects its own
     /// refusal state. This waits on external observation only, leaving every product fence intact.
     func waitForHostedReplaceObservationQuiescence(_ hosted: HostedReplaceWorkspace) async throws {

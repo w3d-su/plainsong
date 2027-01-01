@@ -135,4 +135,49 @@ final class FrontmatterWritebackTests: XCTestCase {
             "Missing closing frontmatter delimiter."
         )
     }
+
+    /// The line-based reader does not know every spelling of a key. Such a line still ends the
+    /// value above it.
+    func testAKeyInAnUnknownSpellingEndsTheValueAboveIt() throws {
+        for line in ["? other", "!!str other: 1", "&anchor other: 1"] {
+            let text = "---\ncount: 3\ndraft: false\n\(line)\n---\n"
+            let fields = try XCTUnwrap(Frontmatter.parse(text).block?.fields)
+            XCTAssertEqual(fields.first { $0.key == "draft" }?.rawValue, "false", line)
+            XCTAssertEqual(
+                Frontmatter.updating(text, key: "draft", value: .bool(true)),
+                "---\ncount: 3\ndraft: true\n\(line)\n---\n"
+            )
+        }
+    }
+
+    /// The inspector shows these values and does not edit them.
+    func testAReadOnlyValueIsShownWithoutItsCommentOrAnchor() throws {
+        let block = try XCTUnwrap(Frontmatter.parse("---\ncount: 3 # todo\nbase: &x 1\ncopy: *x\n---\n").block)
+        XCTAssertEqual(block.fields.map(\.value), [.raw("3"), .raw("1"), .raw("1")])
+    }
+
+    func testZeroIndentedSequenceBlockScalarBlankLinesQuotedDraftAndExportTitle() throws {
+        // BUG-04: zero-indented YAML sequence must be replaced completely.
+        let seq = "---\ntags:\n- swift\n- macos\ndraft: false\n---\nBody\n"
+        let seqUpdated = try XCTUnwrap(Frontmatter.updating(seq, key: "tags", value: .stringList(["ios"])))
+        XCTAssertEqual(seqUpdated, "---\ntags:\n  - \"ios\"\ndraft: false\n---\nBody\n")
+
+        // BUG-04: multiline block scalar containing an internal blank line must be replaced completely.
+        let blockScalar = "---\ndescription: |\n  para 1\n\n  para 2\ndraft: false\n---\nBody\n"
+        let scalarUpdated = try XCTUnwrap(Frontmatter.updating(
+            blockScalar,
+            key: "description",
+            value: .string("short")
+        ))
+        XCTAssertEqual(scalarUpdated, "---\ndescription: \"short\"\ndraft: false\n---\nBody\n")
+
+        // BUG-04: quoted draft string stays .string, not coerced to .bool.
+        let quotedDraft = "---\ndraft: \"true\"\n---\nBody\n"
+        XCTAssertEqual(Frontmatter.parse(quotedDraft).block?.fieldValues["draft"], .string("true"))
+
+        // Additive Frontmatter.exportTitle(from:) primitive.
+        XCTAssertEqual(Frontmatter.exportTitle(from: "---\ntitle: Hello World\n---\nBody"), "Hello World")
+        XCTAssertNil(Frontmatter.exportTitle(from: "---\ntitle: \"   \"\n---\nBody"))
+        XCTAssertNil(Frontmatter.exportTitle(from: "# No frontmatter"))
+    }
 }

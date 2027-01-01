@@ -57,6 +57,21 @@ final class WorkspaceScanPruningTests: XCTestCase {
         )
     }
 
+    /// The URL a document was opened with may compose `é` where the disk does not.
+    func testARetainedPathInAnotherUnicodeFormIsStillScannedAndWatched() async throws {
+        let root = try makeWebProject()
+        let folder = root.appendingPathComponent("build/re\u{301}sume\u{301}", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "# Open".write(to: folder.appendingPathComponent("cafe\u{301}.md"), atomically: false, encoding: .utf8)
+        let pruning = WorkspaceScanPruning.ignoredDirectories(retaining: ["build/r\u{E9}sum\u{E9}/caf\u{E9}.md"])
+
+        let capture = try await WorkspaceDirectoryScanner().snapshotCapture(root: root, pruning: pruning)
+
+        XCTAssertTrue(capture.snapshot.entries.contains { $0.relativePath.hasSuffix("/cafe\u{301}.md") })
+        let path = root.standardizedFileURL.path(percentEncoded: false) + "/build/re\u{301}sume\u{301}/cafe\u{301}.md"
+        XCTAssertTrue(WorkspaceEventPathFilter(rootURL: root, pruning: pruning).isRelevant([.init(path: path)]))
+    }
+
     func testOnlyDirectoriesArePrunedAndNamesMatchCaseInsensitively() {
         let pruning = WorkspaceScanPruning.ignoredDirectories(retaining: [])
 

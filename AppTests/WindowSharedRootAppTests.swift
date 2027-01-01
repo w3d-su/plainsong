@@ -113,8 +113,8 @@ final class WindowSharedRootAppTests: SharedRootAppTestCase {
         primary.setWorkspaceSearchQuery(TextSearchQuery(pattern: "alpha"))
         second.setWorkspaceSearchQuery(TextSearchQuery(pattern: "beta"))
         try await waitUntil("both window searches finish") {
-            self.primary.workspaceSearchState.phase == .completed && self.second.workspaceSearchState
-                .phase == .completed
+            self.primary.workspaceSearchState.phase == .completed
+                && self.second.workspaceSearchState.phase == .completed
         }
         let queryGeneration = second.workspaceSearchQueryGeneration
         let rootGeneration = second.workspaceGeneration

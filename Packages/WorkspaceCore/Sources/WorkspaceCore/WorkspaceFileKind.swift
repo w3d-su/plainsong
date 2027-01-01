@@ -16,12 +16,7 @@ public enum WorkspaceFileKind: Sendable, Equatable {
         if isDirectory {
             self = .directory
         } else if let fileKind = FileKind(url: url) {
-            switch fileKind {
-            case .markdown:
-                self = .markdown
-            case .mdx:
-                self = .mdx
-            }
+            self = fileKind == .mdx ? .mdx : .markdown
         } else if Self.imageExtensions.contains(url.pathExtension.lowercased()) {
             self = .image
         } else {
@@ -30,35 +25,14 @@ public enum WorkspaceFileKind: Sendable, Equatable {
     }
 
     public var isEditableMarkdown: Bool {
-        switch self {
-        case .markdown, .mdx:
-            true
-        case .directory, .image, .other:
-            false
-        }
+        self == .markdown || self == .mdx
     }
 
     public var isVisibleByDefault: Bool {
-        switch self {
-        case .directory, .markdown, .mdx, .image:
-            true
-        case .other:
-            false
-        }
+        self != .other
     }
 
     private static let imageExtensions: Set<String> = [
-        "apng",
-        "avif",
-        "gif",
-        "heic",
-        "heif",
-        "jpeg",
-        "jpg",
-        "png",
-        "svg",
-        "tif",
-        "tiff",
-        "webp",
+        "apng", "avif", "gif", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
     ]
 }

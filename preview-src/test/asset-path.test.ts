@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetURLPath, workspaceRelativeAssetPath } from "../src/asset-path";
+import { assetURLPath, workspaceRelativeAssetPath } from "../src/images";
 
 describe("workspace asset paths", () => {
   it("joins image sources against the workspace-relative base directory", () => {
@@ -44,9 +44,7 @@ describe("workspace asset paths", () => {
   });
 
   it("preserves existing percent escapes when building asset URLs", () => {
-    expect(assetURLPath("content/images/spaced%20pixel.png")).toBe(
-      "content/images/spaced%20pixel.png",
-    );
+    expect(assetURLPath("content/images/spaced%20pixel.png")).toBe("content/images/spaced%20pixel.png");
   });
 
   // `SmartPaste.imageInsertion` writes these for file names with a percent sign, a line break

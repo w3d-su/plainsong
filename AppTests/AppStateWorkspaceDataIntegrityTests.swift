@@ -1261,6 +1261,10 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: location.fileURL.path))
         XCTAssertNil(fixture.appState.shownSession.fileURL)
+        // Without a record, another window's Save As would refuse because of this blank document.
+        let blank = ObjectIdentifier(fixture.appState.shownSession)
+        guard case .untitled? = fixture.appState.registry.table[session: blank].unanchoredOwnershipProof
+        else { return XCTFail("The blank document has no ownership record") }
         XCTAssertNil(fixture.appState.registry.sessionCache[location.fileURL])
         XCTAssertNil(fixture.appState.anchoredSessionFileBinding(for: session))
         XCTAssertNil(
@@ -1635,6 +1639,62 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
             atPath: fixture.url("escaped-folder").path
         ))
         XCTAssertNotNil(fixture.appState.presentedError)
+    }
+
+    func testCreatingAnItemWithATakenNameLeavesTheFolderUnchanged() throws {
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let fixture = try makeFixture(
+            files: ["post.md": "Original", "Untitled.md": "Mine"], currentPath: "post.md",
+            operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+        let before = try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted()
+
+        fixture.appState.createWorkspaceFile(named: "Untitled.md", inDirectoryID: nil)
+        XCTAssertNotNil(fixture.appState.presentedError)
+        fixture.appState.presentedError = nil
+        fixture.appState.createWorkspaceFolder(named: "Untitled.md", inDirectoryID: nil)
+        XCTAssertNotNil(fixture.appState.presentedError)
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted(), before)
+        XCTAssertEqual(try String(contentsOf: fixture.url("Untitled.md"), encoding: .utf8), "Mine")
+        XCTAssertTrue(fixture.appState.registry.workspaceMutationRecoveries.isEmpty)
+    }
+
+    func testCreatingAnItemInAReadOnlyFolderLeavesNothingBehind() throws {
+        let fixture = try makeFixture(
+            files: ["post.md": "Original", "locked/a.md": "A"], directories: ["locked"], currentPath: "post.md"
+        )
+        defer { cleanUp(fixture) }
+        let folder = fixture.rootURL.appendingPathComponent("locked", isDirectory: true)
+        let plain = try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted()
+        XCTAssertEqual(chmod(folder.path, 0o555), 0)
+        defer { _ = chmod(folder.path, 0o755) }
+
+        fixture.appState.createWorkspaceFile(named: "new.md", inDirectoryID: "directory:locked")
+
+        XCTAssertNotNil(fixture.appState.presentedError)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted(), plain)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["a.md"])
+        XCTAssertTrue(fixture.appState.registry.workspaceMutationRecoveries.isEmpty)
+    }
+
+    func testRenamingToANameOverTheLimitLeavesTheDocumentAlone() throws {
+        let operationStore = RecordingWorkspaceMutationOperationRecoveryStore()
+        let fixture = try makeFixture(
+            files: ["post.md": "Original"], currentPath: "post.md", operationRecoveryStore: operationStore
+        )
+        defer { cleanUp(fixture) }
+
+        XCTAssertThrowsError(try fixture.appState.renameWorkspaceItem(
+            at: fixture.location("post.md"), to: String(repeating: "n", count: 256),
+            expecting: fixture.expectation("post.md"),
+            sourceParentExpectation: fixture.parentExpectation("post.md")
+        )) { XCTAssertEqual($0 as? WorkspaceFileOperationError, .nameTooLong) }
+
+        XCTAssertTrue(operationStore.records.isEmpty)
+        XCTAssertTrue(fixture.appState.registry.workspaceMutationRecoveries.isEmpty)
+        XCTAssertEqual(fixture.appState.shownSession.fileURL?.lastPathComponent, "post.md")
     }
 
     func testDurableWorkspaceFileCreationOpensReturnedExactIdentity() throws {

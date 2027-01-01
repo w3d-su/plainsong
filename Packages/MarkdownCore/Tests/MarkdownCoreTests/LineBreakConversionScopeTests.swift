@@ -139,4 +139,24 @@ final class LineBreakConversionScopeTests: XCTestCase {
             source.count + 19 * 500
         )
     }
+
+    func testBug08MDXBalanceIdentifiersAndBug18UnsortedEditSafety() {
+        // BUG-08: identifiers like class_name / const2 / import_data must not stick unbalanced.
+        var balance = MarkdownMDXBalance(mode: .script)
+        let js = Array("export let x = class_name + const2 + import_data".utf16)
+        balance.consumeLine(js, from: 0, to: js.count)
+        XCTAssertTrue(balance.isBalanced)
+
+        // BUG-18: unsorted or overlapping edits must not crash applied(to:).
+        let conv = LineBreakConversion(
+            operation: .softToHard,
+            edits: [
+                LineBreakConversionEdit(range: NSRange(location: 3, length: 1), replacement: "X"),
+                LineBreakConversionEdit(range: NSRange(location: 1, length: 1), replacement: "Y"),
+                LineBreakConversionEdit(range: NSRange(location: 3, length: 2), replacement: "Z"),
+            ],
+            skippedLineBreaks: []
+        )
+        XCTAssertEqual(conv.applied(to: "012345"), "012X45")
+    }
 }

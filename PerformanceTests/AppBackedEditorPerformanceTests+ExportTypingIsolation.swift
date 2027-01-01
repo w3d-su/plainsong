@@ -62,7 +62,7 @@ extension AppBackedEditorPerformanceTests {
             fileName: "large.md"
         )
         defer { tearDownAppFixture(app) }
-        app.appState.exportHTMLOperations.panelWindowProvider = { [window = app.editor.window] in window }
+        app.appState.windowState.exportHTMLOperations.panelWindowProvider = { [window = app.editor.window] in window }
         XCTAssertTrue(app.editor.window.makeFirstResponder(app.editor.textView))
         app.editor.textView.textSelection = NSRange(location: 0, length: 0)
         try await pauseBetweenExportTypingArms(in: app)

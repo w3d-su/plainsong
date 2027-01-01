@@ -4,172 +4,148 @@ import STTextView
 
 @MainActor
 extension MarkdownTextView {
-    /// Applies highlight attributes while preserving presentation markers that this pass must
-    /// not own: image projections (so a visible-range recompute does not force a full
-    /// image-marker rewrite every keystroke) and find-match decoration (docs/editor-find-gates.md
-    /// F8 — `setAttributes` below replaces the whole attribute dictionary, so anything not
-    /// collected and restored here is silently wiped on the next recompute).
-    static func applyHighlightedTextPreservingPresentationMarkers(
-        _ styledText: HighlightedText,
-        to textView: STTextView
+    /// Applies highlight attributes in place without bridging through `AttributedString` on
+    /// production runs, preserving active image projections and find-match decorations.
+    @discardableResult
+    static func applyHighlightedText(
+        _ styledText: HighlightedText, to textView: STTextView, previousFoldPlan: WYSIWYGFoldPlan? = nil
     ) -> Bool {
-        guard
-            !textView.hasMarkedText(),
-            let textStorage = textStorage(of: textView)
-        else {
-            return false
+        guard !textView.hasMarkedText(), let storage = textStorage(of: textView) else { return false }
+        let target = styledText.range.clamped(toLength: storage.length)
+        let incomingLen = switch styledText.payload {
+        case let .runs(res): (res.sourceFragment as NSString).length
+        case let .attributed(attr): NSAttributedString(attr).length
         }
-
-        let incoming = NSMutableAttributedString(attributedString: NSAttributedString(styledText.text))
-        if let foldPlan = styledText.foldPlan {
-            WYSIWYGInlineFoldPresentation.applyFoldedDelimiterAttributes(
-                plan: foldPlan,
-                visibleRange: styledText.range,
-                to: incoming
-            )
-        }
-        let targetRange = styledText.range.clamped(toLength: textStorage.length)
-        guard targetRange.length == incoming.length else {
-            return false
-        }
-
-        if incoming.length > 0 {
-            // Exact code units: `==` on these bridged strings would normalize both, slowly,
-            // and accept canonically equivalent text that is not the highlighted source.
-            let currentText = (textStorage.string as NSString).substring(with: targetRange)
-            guard ExactSourceText.matches(currentText, incoming.string) else {
-                return false
-            }
-        }
-
-        let selectedRange = textView.selectedRange()
-        let clipView = textView.enclosingScrollView?.contentView
-        let visibleOrigin = clipView?.bounds.origin
-        let undoManager = textView.undoManager
-        let shouldRestoreUndoRegistration = undoManager?.isUndoRegistrationEnabled == true
-        if shouldRestoreUndoRegistration {
-            undoManager?.disableUndoRegistration()
-        }
-        defer {
-            if shouldRestoreUndoRegistration {
-                undoManager?.enableUndoRegistration()
-            }
-            if textView.selectedRange() != selectedRange {
-                textView.textSelection = selectedRange.clamped(toLength: textStorage.length)
-            }
-            if let clipView, let visibleOrigin {
-                clipView.scroll(to: visibleOrigin)
-                textView.enclosingScrollView?.reflectScrolledClipView(clipView)
-            }
-        }
-
-        let preservedImageMarkers = collectImagePresentationMarkers(
-            in: textStorage,
-            range: targetRange,
-            generation: (textView as? MarkdownSTTextView)?
-                .wysiwygZeroWidthContentStorageDelegate?.imagePresentationGeneration
-        )
-        let preservedFindHighlights = EditorFindMatchHighlight.collect(
-            in: textStorage,
-            range: targetRange
-        )
-
+        guard target.length == incomingLen,
+              incomingLen == 0 || ExactSourceText.matches(
+                  storage.mutableString.substring(with: target), styledText.sourceString
+              )
+        else { return false }
+        let images = preservedImageMarkers(in: storage, range: target, textView: textView)
+        let finds = EditorFindMatchHighlight.collect(in: storage, range: target)
         // setAttributes would drop the source line height, shrinking rows above the
         // viewport and leaving the saved scroll origin past EOF. Folded presentations
         // manage their own paragraph geometry (including image projections).
         let sourceStyle = styledText.foldPlan == nil ? textView.defaultParagraphStyle : nil
-        textStorage.beginEditing()
-        incoming.enumerateAttributes(
-            in: NSRange(location: 0, length: incoming.length)
-        ) { attributes, range, _ in
-            let destinationRange = NSRange(
-                location: targetRange.location + range.location,
-                length: range.length
-            )
-            var attributes = attributes
-            if let sourceStyle, attributes[.paragraphStyle] == nil {
-                attributes[.paragraphStyle] = sourceStyle
+        var didMutate = false
+        textView.preservingPresentationState(in: storage) {
+            didMutate = applyPayload(styledText, targetRange: target, sourceStyle: sourceStyle, to: storage)
+            guard didMutate else { return }
+            let imgAttr = WYSIWYGImagePresentationMarker.attribute
+            for item in images where item.range.clamped(toLength: storage.length).length > 0 {
+                storage.addAttribute(imgAttr, value: item.marker, range: item.range.clamped(toLength: storage.length))
             }
-            // Re-setting equal attributes still marks the run edited, and TextKit then
-            // re-typesets every visible paragraph on each keystroke. Typing usually changes
-            // the runs of one paragraph; the stored result is identical either way.
-            guard !hasExactAttributes(attributes, in: destinationRange, of: textStorage) else {
-                return
-            }
-            textStorage.setAttributes(attributes, range: destinationRange)
+            EditorFindMatchHighlight.restore(finds, in: storage)
+            storage.endEditing()
         }
-        restoreImagePresentationMarkers(preservedImageMarkers, in: textStorage)
-        EditorFindMatchHighlight.restore(preservedFindHighlights, in: textStorage)
-        textStorage.endEditing()
-        if let view = textView as? MarkdownSTTextView, styledText.foldPlan != nil {
-            view.replacePresentationSnapshot = EditorReplacePresentationSnapshot(
-                styledText: styledText,
-                coordinator: view.textDelegate as? MarkdownTextViewCoordinator
-            )
-        } else if let view = textView as? MarkdownSTTextView {
-            view.replacePresentationSnapshot = nil
+        if let view = textView as? MarkdownSTTextView {
+            view.replacePresentationSnapshot = styledText.foldPlan != nil
+                ? .init(styledText: styledText, coordinator: view.textDelegate as? MarkdownTextViewCoordinator) : nil
         }
-        if styledText.foldPlan != nil,
-           let textRange = NSTextRange(targetRange, in: textView.textContentManager)
-        {
-            textView.textLayoutManager.invalidateLayout(for: textRange)
-        }
-        textView.needsDisplay = true
+        invalidateChangedFoldLayoutIfNeeded(
+            previousFoldPlan: previousFoldPlan, newFoldPlan: styledText.foldPlan,
+            targetRange: target, didMutateAttributes: didMutate, in: textView
+        )
+        if didMutate { textView.needsDisplay = true }
         return true
     }
 
-    private static func hasExactAttributes(
-        _ attributes: [NSAttributedString.Key: Any],
-        in range: NSRange,
-        of textStorage: NSTextStorage
-    ) -> Bool {
-        var effectiveRange = NSRange(location: NSNotFound, length: 0)
-        let existing = textStorage.attributes(
-            at: range.location,
-            longestEffectiveRange: &effectiveRange,
-            in: range
-        )
-        return effectiveRange == range && (existing as NSDictionary).isEqual(to: attributes)
-    }
-
-    /// Only markers of the generation being presented are kept. A marker of an earlier
-    /// source is never drawn and its controller no longer tracks it, so restoring it would
-    /// keep it, and its thumbnail, on those characters for good.
-    private static func collectImagePresentationMarkers(
-        in textStorage: NSTextStorage,
-        range: NSRange,
-        generation: UInt64?
+    private static func preservedImageMarkers(
+        in storage: NSTextStorage, range: NSRange, textView: STTextView
     ) -> [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] {
-        var preserved: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] = []
-        guard range.length > 0 else {
-            return preserved
+        let del = (textView as? MarkdownSTTextView)?.wysiwygZeroWidthContentStorageDelegate
+        guard range.length > 0, let gen = del?.imagePresentationGeneration else { return [] }
+        var images: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)] = []
+        storage.enumerateAttribute(WYSIWYGImagePresentationMarker.attribute, in: range) { val, sub, _ in
+            if let mk = val as? WYSIWYGImagePresentationMarker, mk.generation == gen { images.append((sub, mk)) }
         }
-        textStorage.enumerateAttribute(
-            WYSIWYGImagePresentationMarker.attribute,
-            in: range
-        ) { value, attributeRange, _ in
-            guard let marker = value as? WYSIWYGImagePresentationMarker,
-                  marker.generation == generation
-            else {
-                return
-            }
-            preserved.append((attributeRange, marker))
-        }
-        return preserved
+        return images
     }
 
-    private static func restoreImagePresentationMarkers(
-        _ markers: [(range: NSRange, marker: WYSIWYGImagePresentationMarker)],
-        in textStorage: NSTextStorage
-    ) {
-        for preserved in markers {
-            let clamped = preserved.range.clamped(toLength: textStorage.length)
-            guard clamped.length > 0 else { continue }
-            textStorage.addAttribute(
-                WYSIWYGImagePresentationMarker.attribute,
-                value: preserved.marker,
-                range: clamped
-            )
+    private static func applyPayload(
+        _ styled: HighlightedText, targetRange: NSRange, sourceStyle: NSParagraphStyle?, to storage: NSTextStorage
+    ) -> Bool {
+        var editing = false
+        let write = { (attrs: [NSAttributedString.Key: Any], dest: NSRange) in
+            var eff = NSRange(NSNotFound, 0)
+            let cur = storage.attributes(at: dest.location, longestEffectiveRange: &eff, in: dest)
+            guard eff != dest || !(cur as NSDictionary).isEqual(to: attrs) else { return }
+            if !editing {
+                storage.beginEditing()
+                editing = true
+            }
+            storage.setAttributes(attrs, range: dest)
         }
+        switch styled.payload {
+        case let .runs(res):
+            for run in res.runs where run.range.length > 0 {
+                let attrs = run.style.attributes(
+                    theme: res.theme,
+                    palette: res.palette,
+                    defaultParagraphStyle: sourceStyle
+                )
+                write(attrs, NSRange(targetRange.location + run.range.location, run.range.length))
+            }
+        case let .attributed(attributed):
+            let loc = styled.range.clamped(toLength: storage.length).location
+            let incoming = NSMutableAttributedString(attributedString: NSAttributedString(attributed))
+            if let plan = styled.foldPlan {
+                let fold = WYSIWYGInlineFoldPresentation.self
+                fold.applyFoldedDelimiterAttributes(plan: plan, visibleRange: styled.range, to: incoming)
+            }
+            incoming.enumerateAttributes(in: NSRange(0, incoming.length)) { raw, range, _ in
+                var attrs = raw
+                if attrs[.paragraphStyle] == nil { attrs[.paragraphStyle] = sourceStyle }
+                write(attrs, NSRange(loc + range.location, range.length))
+            }
+        }
+        return editing
+    }
+
+    private static func invalidateChangedFoldLayoutIfNeeded(
+        previousFoldPlan: WYSIWYGFoldPlan?, newFoldPlan: WYSIWYGFoldPlan?,
+        targetRange: NSRange, didMutateAttributes: Bool, in textView: STTextView
+    ) {
+        guard let newFoldPlan else { return }
+        let cm = textView.textContentManager
+        let invalidate = { (range: NSRange) in
+            if let tr = NSTextRange(range, in: cm) { textView.textLayoutManager.invalidateLayout(for: tr) }
+        }
+        guard let previousFoldPlan else {
+            invalidate(targetRange)
+            return
+        }
+        let inc = WYSIWYGInlineFoldPresentation.includes
+        let active: (WYSIWYGFoldPlan) -> Set<NSRange> = { plan in
+            let folds = plan.regions.filter { !$0.isRevealed && inc($0.kind, plan.linkFoldingEnabled) }
+                .flatMap(\.foldRanges).map { NSIntersectionRange($0, targetRange) }.filter { $0.length > 0 }
+            return Set(folds)
+        }
+        let diff = active(previousFoldPlan).symmetricDifference(active(newFoldPlan))
+        let changed = diff.sorted { $0.location < $1.location }
+        if changed.isEmpty {
+            if didMutateAttributes { invalidate(targetRange) }
+            return
+        }
+        let len = textStorage(of: textView)?.length ?? 0
+        changed.map { $0.clamped(toLength: len) }.filter { $0.length > 0 }.forEach(invalidate)
+    }
+}
+
+@MainActor
+extension STTextView {
+    func preservingPresentationState(in storage: NSTextStorage, _ body: () -> Void) {
+        let sel = selectedRange(), clip = enclosingScrollView?.contentView, origin = clip?.bounds.origin
+        let mgr = undoManager, restoreUndo = mgr?.isUndoRegistrationEnabled == true
+        if restoreUndo { mgr?.disableUndoRegistration() }
+        defer {
+            if restoreUndo { mgr?.enableUndoRegistration() }
+            if selectedRange() != sel { textSelection = sel.clamped(toLength: storage.length) }
+            if let clip, let origin, clip.bounds.origin != origin {
+                clip.scroll(to: origin)
+                enclosingScrollView?.reflectScrolledClipView(clip)
+            }
+        }
+        body()
     }
 }

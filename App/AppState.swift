@@ -25,17 +25,36 @@ final class AppState: ObservableObject {
         let fileURL: URL
     }
 
-    /// Window-scoped storage, forwarded by `AppState+WindowStateForwarding.swift`.
     let windowState: WindowState
-    /// Root-scoped storage, forwarded by `AppState+WorkspaceRootForwarding.swift`.
     var workspaceRootContext: WorkspaceRootContext
-    /// Per-file and app-global storage, forwarded by `AppState+RegistryForwarding.swift` and
-    /// `AppState+SessionRegistryForwarding.swift`.
     let registry: AppDocumentRegistry
     /// Re-sends each observable container's `objectWillChange`, so a moved `@Published`
     /// property still publishes `AppState.objectWillChange` once, before the change. Workspace
     /// search state is the exception: only the search sidebar observes `WorkspaceSearchStore`.
     private var containerChangeCancellables: [AnyCancellable] = []
+
+    var shownSession: DocumentSession {
+        get { windowState.shownSession }
+        set { windowState.shownSession = newValue }
+    }
+
+    var workspaceRootURL: URL? {
+        get { windowState.workspaceRootURL }
+        _modify { yield &windowState.workspaceRootURL }
+    }
+
+    var workspaceTree: WorkspaceFileTree? {
+        get { windowState.workspaceTree }
+        _modify { yield &windowState.workspaceTree }
+    }
+
+    var editorFindHost: EditorFindHost {
+        windowState.editorFindHost
+    }
+
+    var preferences: PlainsongPreferences {
+        registry.preferences
+    }
 
     /// Like the next three, this `private(set)` property forwards here. Writes go through the
     /// internal `store…` methods below, not through the property itself.

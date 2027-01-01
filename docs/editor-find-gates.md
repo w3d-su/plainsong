@@ -416,15 +416,19 @@ production UI work. This is **not** a late verification detail of a performance 
 
 ### F2 — Off-main, debounced, result-dropping (+ measured latency)
 
-Match admission is debounced. Production match work runs in `Task.detached` and records
-whether the worker observed `!Thread.isMainThread` (not a hardcoded flag). Rapid query
-replace cancels the **admission** task and advances the generation fence.
+A match waits 150 ms before it starts, so typing in the query or in the document runs one match
+per pause. An option toggle (Match Case, Whole Word) and reopening the bar with the query Find
+already has start at once, because no further keys follow them. Production match work runs in
+`Task.detached` and records whether the worker observed `!Thread.isMainThread` (not a hardcoded
+flag). Rapid query replace cancels the **admission** task and advances the generation fence.
 
-**Honest cancellation claim:** `Task.detached` does not inherit cancellation and
-`TextSearchEngine.matches` has no cancellation points. A superseded match may still run to
-completion; what is guaranteed is that its result is **dropped at apply time** when the
-fence no longer matches (and debounce prevents most redundant admissions). Do not claim
-interruption of in-flight engine work.
+**Cancellation:** cancelling an admission also cancels its detached search. The scan checks once
+every 256 candidates and then returns no result, never a shortened list, which would look like a
+complete count. A search that ends before it notices is still **dropped at apply time** by the
+fence. The new search after Replace and Replace All is the exception: it runs to its end.
+
+Find builds the range and the line number of each match. The preview text belongs to
+workspace search.
 
 - [x] Match work runs off the main actor (flag from `!Thread.isMainThread` inside the
   worker) with a main-actor **negative control** that reports `false`.
@@ -436,15 +440,20 @@ interruption of in-flight engine work.
 - [x] Results are fenced by document revision / query generation; stale completions
   increment `droppedStaleMatchCount` and do not apply.
   Evidence: `EditorFindControllerTests.testStaleMatchCompletionIsDropped` (deterministic
-  hold seam: first generation held, second applied, first released and dropped);
+  hold seam: first generation held, second applied, first released, interrupted and dropped);
   `EditorFindControllerLifecycleTests.testCancelInFlightWorkAdvancesFenceSoDetachedWorkerCannotApply`
+- [x] A cancelled scan stops early and returns no result, and a match has no preview text.
+  Evidence: `EditorFindSessionTests.testACancelledSearchStopsEarlyAndReturnsNoResult`,
+  `...testSearchKeepsTheEngineRangesAndLinesWithoutBuildingPreviews`
+- [x] An option toggle and a reopened bar skip the debounce. Typing and document edits keep it.
+  Evidence: `EditorFindControllerTests.testOnlyTypingAndDocumentEditsWaitForTheDebounce`
 - [x] Scheduling a new match (query / edit / rebind) **immediately** clears `session` and
   `pendingNavigationCommand` so next/previous/activate during debounce cannot emit a
   superseded range under a new revision.
   Evidence: `EditorFindControllerLifecycleTests.testScheduleMatchInvalidatesSessionSoNextDoesNotUseStaleRanges`
 - [x] Deterministic zero, sparse, and dense-truncated queries over the exact frozen
-  `Fixtures/large-1mb.md` content complete through App query handling, the production
-  150 ms debounce, detached matching, fencing, and App presentation within their measured
+  `Fixtures/large-1mb.md` content complete through App query handling (a query that Find
+  already has, so without the debounce), detached matching, fencing, and App presentation within their measured
   per-run three-sample-median budgets.
   Evidence:
   `EditorFindPerformanceTests.testLargeFixtureFindQueryCompletionForZeroSparseAndDenseCases`;

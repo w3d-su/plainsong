@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExportHTMLPayload, ExportHTMLResultPayload, ExportResourceOutcome } from "../src/bridge";
-import {
-  EXPORT_IMAGE_SIZE_LIMIT_REASON,
-  type ExportHTMLHost,
-  handleExportHTML,
-  resetExportHTMLSession,
-  sanitizeStaticClone,
-  sanitizeStyleText,
-} from "../src/export-html";
+import { sanitizeStyleText } from "../src/css-sanitize";
+import { type ExportHTMLHost, handleExportHTML, resetExportHTMLSession } from "../src/export-html";
+import { EXPORT_IMAGE_SIZE_LIMIT_REASON, sanitizeStaticClone } from "../src/export-sanitize";
 
 afterEach(() => { resetExportHTMLSession(); });
 

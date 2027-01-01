@@ -14,8 +14,8 @@ final class IOSShellLayoutTests: XCTestCase {
     // MARK: Named test 1
 
     /// Repeated compact ↔ wide transitions must reuse the one editor host view
-    /// and the one preview host view. The hosted-view cache keys on capability
-    /// identity, so a layout change can never run a factory twice.
+    /// and the one preview host view. The preview host is only requested while
+    /// the preview is visible, while the hosted-view cache still reuses it.
     func testShellUsesSingleEditorAndPreviewAcrossLayoutChanges() {
         var editorFactoryCalls = 0
         var previewFactoryCalls = 0
@@ -32,14 +32,20 @@ final class IOSShellLayoutTests: XCTestCase {
         scene.startObserving()
 
         let firstEditorHost = scene.editorHostView
-        let firstPreviewHost = scene.previewHostView
         XCTAssertTrue(firstEditorHost === editorView)
+        XCTAssertNil(scene.previewHostView)
+        scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
+        let firstPreviewHost = scene.previewHostView
         XCTAssertTrue(firstPreviewHost === previewView)
 
         for _ in 0 ..< 20 {
             scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024) // side by side
+            XCTAssertTrue(scene.previewHostView === firstPreviewHost)
             scene.updateLayout(prefersRegularWidth: true, contentWidth: 500) // narrow → toggle
+            XCTAssertNil(scene.previewHostView)
             scene.updateLayout(prefersRegularWidth: false, contentWidth: 1024) // compact → toggle
+            XCTAssertNil(scene.previewHostView)
+            scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
             XCTAssertTrue(scene.editorHostView === firstEditorHost)
             XCTAssertTrue(scene.previewHostView === firstPreviewHost)
         }

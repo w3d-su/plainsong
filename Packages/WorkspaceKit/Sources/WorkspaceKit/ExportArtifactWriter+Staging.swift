@@ -1,11 +1,11 @@
 import Darwin
 import Foundation
+import WorkspaceCore
 
 /// The operation-private item-replacement directory, by its canonical symlink-free path.
 struct ExportArtifactStagingDirectory {
     let path: String
     let identity: WorkspaceFileSystemIdentity
-
     var url: URL {
         WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: true)
     }
@@ -16,7 +16,6 @@ struct ExportArtifactStagedFile {
     let path: String
     let identity: WorkspaceFileSystemIdentity
     let byteCount: Int64
-
     var url: URL {
         WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
     }
@@ -30,199 +29,236 @@ struct ExportArtifactStagingRefusal: Error {
     let failure: ExportArtifactFailure
     let removableDirectory: ExportArtifactStagingDirectory?
     let reportedURL: URL?
-}
 
-/// What a failed staged-file preparation left behind.
-enum ExportArtifactStagedEntry {
-    case none
-    case file(ExportArtifactStagedFile)
-    /// The exclusive create succeeded but its identity could not be sampled.
-    case unproven(path: String)
-}
-
-struct ExportArtifactStagingFailure: Error {
-    let failure: ExportArtifactFailure
-    let entry: ExportArtifactStagedEntry
-}
-
-/// Labels a re-observed entry by exact identity: the panel-approved displaced original (a
-/// replacement only) or the writer's staged bytes.
-struct ExportArtifactResidueClassifier {
-    let approvedIdentity: WorkspaceFileSystemIdentity?
-    let writerIdentity: WorkspaceFileSystemIdentity?
-
-    func contents(of identity: WorkspaceFileSystemIdentity) -> ExportArtifactResidueContents {
-        if identity == approvedIdentity {
-            return .displacedOriginal
-        }
-        if identity == writerIdentity {
-            return .writerBytes
-        }
-        return .unknown
-    }
-
-    func residue(_ url: URL, status: stat) -> ExportArtifactResidue {
-        guard status.exportFileType == S_IFREG else { return .retained(url, holding: .unknown) }
-        return .retained(url, holding: contents(of: WorkspaceFileSystemIdentity(exportStatus: status)))
+    init(
+        _ failure: ExportArtifactFailure,
+        removable: ExportArtifactStagingDirectory? = nil,
+        reported: URL? = nil
+    ) {
+        self.failure = failure
+        removableDirectory = removable
+        reportedURL = reported
     }
 }
+
+enum ExportArtifactScaffoldingObs { case absent, identity(WorkspaceFileSystemIdentity), unobservable }
 
 extension ExportArtifactWriter {
-    /// D5 step 2 and Q3. Exactly one staged file: `open(O_CREAT | O_EXCL | O_NOFOLLOW_ANY |
-    /// O_WRONLY)` with mode `0666` (so a new leaf gets `0666 & ~umask`), the complete bytes, the
-    /// displaced file's permission bits for a confirmed overwrite, then `fsync`. `O_NOFOLLOW_ANY`
-    /// subsumes D5's `O_NOFOLLOW` (the kernel rejects the two together with `EINVAL`).
-    static func createStagedFile(
-        _ bytes: Data,
-        in directory: ExportArtifactStagingDirectory,
-        displacedMode: mode_t?,
-        hooks: ExportArtifactWriterHooks
-    ) -> Result<ExportArtifactStagedFile, ExportArtifactStagingFailure> {
-        let path = "\(directory.path)/plainsong-export-\(UUID().uuidString).tmp"
-        let descriptor: Int32
-        switch hooks.perform(.createStaged, .open, path: path, {
-            path.withCString {
-                Darwin.open($0, O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_WRONLY | O_CLOEXEC, 0o666)
-            }
-        }) {
-        case let .failure(failure):
-            let code = failure.code
-            let refusal: ExportArtifactFailure = code == EPERM || code == EACCES
-                ? .stagingNotPermitted(code: code)
-                : .stagingUnavailable(code: code)
-            return .failure(ExportArtifactStagingFailure(failure: refusal, entry: .none))
-        case let .success(value):
-            descriptor = value
-        }
-        defer { Darwin.close(descriptor) }
-        var created = stat()
-        guard Darwin.fstat(descriptor, &created) == 0 else {
-            return .failure(ExportArtifactStagingFailure(
-                failure: .stagingUnavailable(code: errno),
-                entry: .unproven(path: path)
-            ))
-        }
-        let staged = ExportArtifactStagedFile(
-            path: path,
-            identity: WorkspaceFileSystemIdentity(exportStatus: created),
-            byteCount: Int64(bytes.count)
-        )
-        if let failure = fillStagedFile(
-            staged,
-            bytes: bytes,
-            descriptor: descriptor,
-            displacedMode: displacedMode,
-            hooks: hooks
+    /// D5 step 1, with the containment rule amended by the owner decision of 2026-09-30 (E2
+    /// review). Obtains Foundation's item-replacement directory for the exact panel URL and
+    /// accepts it only when it:
+    /// - is not the chosen folder (compared by identity before anything else touches it);
+    /// - has a canonical symlink-free spelling;
+    /// - is either (a) outside the chosen folder, or (b) strictly inside the injected
+    ///   app-private root while the chosen folder is a proper ancestor of that root, and is never
+    ///   the chosen folder's direct child;
+    /// - sits on the destination's device (the existing leaf for an overwrite, the parent path
+    ///   for a new leaf).
+    ///
+    /// Otherwise it fails closed with no copy fallback. A volume root that Foundation would stage
+    /// inside is refused before Foundation is asked (owner decision 2026-11-29).
+    static func establishStagingDirectory(
+        _ sel: ExportArtifactSelection, proof: ExportArtifactLeafProof, volumeIsCaseSensitive: Bool,
+        appPrivateRoot: URL?, hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal> {
+        // The app-private root is proven before Foundation is asked for a directory, so its
+        // `create: true` cannot have created the root or any of its parents.
+        let privateRoot = provenPrivateRoot(appPrivateRoot, hooks: hooks)
+        if hooks.isVolumeRoot(sel.parentURL) == true, !privateRootMatchesDevice(
+            privateRoot,
+            proof.parentIdentity.device,
+            hooks
         ) {
-            return .failure(ExportArtifactStagingFailure(failure: failure, entry: .file(staged)))
+            return .failure(.init(.volumeRootDestination))
         }
-        return .success(staged)
+        return openReturnedStaging(sel, parentIdentity: proof.parentIdentity, hooks: hooks).flatMap { returned in
+            validateStaging(
+                returned,
+                sel: sel,
+                proof: proof,
+                caseSensitive: volumeIsCaseSensitive,
+                privateRoot: privateRoot,
+                hooks: hooks
+            )
+        }
     }
 
-    /// Writes the complete bytes, applies the displaced mode (overwrite only), and `fsync`s, then
-    /// proves the descriptor still names the staged identity with the full byte count.
-    private static func fillStagedFile(
-        _ staged: ExportArtifactStagedFile,
-        bytes: Data,
-        descriptor: Int32,
-        displacedMode: mode_t?,
-        hooks: ExportArtifactWriterHooks
+    private static func privateRootMatchesDevice(
+        _ privateRoot: String?, _ device: UInt64, _ hooks: ExportArtifactWriterHooks
+    ) -> Bool {
+        guard let root = privateRoot, case let .success(st) = hooks.noFollowStatus(root, step: .inspectPrivateRoot),
+              DarwinFS.isDirectory(st)
+        else { return false }
+        return DarwinFS.identity(from: st).device == device
+    }
+
+    private static func openReturnedStaging(
+        _ sel: ExportArtifactSelection, parentIdentity: WorkspaceFileSystemIdentity, hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal> {
+        guard let returnedURL = try? hooks.stagingDirectory(for: sel.destinationURL),
+              let literal = try? WorkspaceLiteralFileURL.absolutePath(of: returnedURL)
+        else { return .failure(.init(.stagingDirectoryUnavailable)) }
+        let retPath = WorkspaceRootContainment.normalizedDirectoryPath(literal)
+        let retURL = WorkspaceLiteralFileURL.fileURL(path: retPath, isDirectory: true)
+        return switch hooks.noFollowStatus(retPath, step: .inspectStagingDirectory, flags: AT_SYMLINK_NOFOLLOW) {
+        case let .failure(fail) where fail.code == ENOENT: .failure(.init(.stagingDirectoryUnavailable))
+        case .failure: .failure(.init(.stagingDirectoryUnavailable, reported: retURL))
+        case let .success(st) where !DarwinFS.isDirectory(st): .failure(.init(
+                .stagingDirectoryUnavailable,
+                reported: retURL
+            ))
+        case let .success(st)
+            where DarwinFS
+            .identity(from: st) == parentIdentity: .failure(.init(.stagingDirectoryInsideDestinationFolder))
+        case let .success(st): .success(.init(path: retPath, identity: DarwinFS.identity(from: st)))
+        }
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private static func validateStaging(
+        _ returned: ExportArtifactStagingDirectory, sel: ExportArtifactSelection, proof: ExportArtifactLeafProof,
+        caseSensitive: Bool, privateRoot: String?, hooks: ExportArtifactWriterHooks
+    ) -> Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal> {
+        guard case let .success(attrs) = hooks.pathAttributes(
+                  returned.path,
+                  step: .canonicalizeStagingDirectory,
+                  options: FSOPT_NOFOLLOW
+              ),
+              attrs.isDirectory, attrs.identity == returned.identity,
+              let spelling = String(bytes: attrs.path, encoding: .utf8),
+              case let canonicalPath = WorkspaceRootContainment.normalizedDirectoryPath(spelling),
+              case let .success(cst) = hooks.noFollowStatus(canonicalPath, step: .inspectStagingDirectory),
+              DarwinFS.isDirectory(cst), DarwinFS.identity(from: cst) == returned.identity
+        else { return .failure(.init(.stagingDirectoryUnavailable, removable: returned)) }
+        let dir = ExportArtifactStagingDirectory(path: canonicalPath, identity: returned.identity)
+        if let fail = stagingContainmentFailure(
+            dir,
+            sel: sel,
+            parentID: proof.parentIdentity,
+            caseSensitive: caseSensitive,
+            privateRoot: privateRoot,
+            hooks: hooks
+        ) {
+            return .failure(.init(fail, removable: dir))
+        }
+        let destDevice = proof.leafStatus.map { DarwinFS.deviceID($0.st_dev) } ?? proof.parentIdentity.device
+        guard dir.identity.device == destDevice else {
+            return .failure(.init(.stagingDirectoryOnDifferentDevice, removable: dir))
+        }
+        return .success(dir)
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private static func stagingContainmentFailure(
+        _ dir: ExportArtifactStagingDirectory, sel: ExportArtifactSelection, parentID: WorkspaceFileSystemIdentity,
+        caseSensitive: Bool, privateRoot: String?, hooks: ExportArtifactWriterHooks
     ) -> ExportArtifactFailure? {
-        let path = staged.path
-        if case .failure = hooks.perform(.writeStaged, .write, path: path, { writeAll(bytes, to: descriptor) }) {
-            return .writeFailed(.unreadable)
+        switch hooks.noFollowStatus("\(dir.path)/..", step: .inspectStagingDirectory) {
+        case let .success(st)
+            where DarwinFS.identity(from: st) == parentID: return .stagingDirectoryInsideDestinationFolder
+        case .success: break
+        case .failure: return .stagingDirectoryUnavailable
         }
-        if let displacedMode,
-           case .failure = hooks.perform(
-               .chmodStaged,
-               .fchmod,
-               path: path,
-               { Darwin.fchmod(descriptor, displacedMode) }
-           )
-        {
-            return .writeFailed(.unreadable)
-        }
-        if case .failure = hooks.perform(.syncStaged, .fsync, path: path, { Darwin.fsync(descriptor) }) {
-            return .writeFailed(.durabilityFailed)
-        }
-        var synced = stat()
-        guard Darwin.fstat(descriptor, &synced) == 0,
-              WorkspaceFileSystemIdentity(exportStatus: synced) == staged.identity,
-              Int64(synced.st_size) == staged.byteCount
-        else {
-            return .writeFailed(.unstable)
-        }
+        guard pathLies(dir.path, inside: sel.parentPath, caseSensitive: caseSensitive) else { return nil }
+        guard let root = privateRoot, pathLiesStrictly(dir.path, inside: root), pathLiesStrictly(
+            root,
+            inside: sel.parentPath
+        )
+        else { return .stagingDirectoryInsideDestinationFolder }
         return nil
     }
 
-    /// Writes every byte, retrying `EINTR` and short writes. Returns `0`, or `-1` with `errno`.
-    private static func writeAll(_ bytes: Data, to descriptor: Int32) -> Int32 {
-        bytes.withUnsafeBytes { buffer -> Int32 in
-            guard let base = buffer.baseAddress else { return 0 }
-            var offset = 0
-            while offset < buffer.count {
-                let count = Darwin.write(descriptor, base.advanced(by: offset), buffer.count - offset)
-                if count < 0 {
-                    if errno == EINTR {
-                        continue
-                    }
-                    return -1
-                }
-                guard count > 0 else {
-                    errno = EIO
-                    return -1
-                }
-                offset += count
+    /// The app-private root's canonical spelling, proven before any staging directory exists.
+    /// The root must already be a directory reached with no symlink anywhere, the final
+    /// component included (`AT_SYMLINK_NOFOLLOW_ANY`; `FSOPT_NOFOLLOW_ANY` alone reports a
+    /// final-component symlink as itself), and one `getattrlist` observation must report that
+    /// same directory identity with its kernel spelling. If the root is missing, is not a
+    /// directory, or cannot be proven, there is no root and only rule (a) applies.
+    private static func provenPrivateRoot(_ root: URL?, hooks: ExportArtifactWriterHooks) -> String? {
+        guard let root, let lit = try? WorkspaceLiteralFileURL.absolutePath(of: root) else { return nil }
+        let rootPath = WorkspaceRootContainment.normalizedDirectoryPath(lit)
+        guard case let .success(st) = hooks.noFollowStatus(rootPath, step: .inspectPrivateRoot),
+              DarwinFS.isDirectory(st),
+              case let .success(attrs) = hooks.pathAttributes(
+                  rootPath,
+                  step: .canonicalizePrivateRoot,
+                  options: FSOPT_NOFOLLOW_ANY
+              ),
+              attrs.isDirectory, attrs.identity == DarwinFS.identity(from: st),
+              let spelling = String(bytes: attrs.path, encoding: .utf8)
+        else { return nil }
+        return WorkspaceRootContainment.normalizedDirectoryPath(spelling)
+    }
+
+    /// Component-bounded containment on NFC (and, on a case-insensitive volume, case-folded)
+    /// spellings: the identity checks catch Foundation's sibling fallback; this catches deeper
+    /// nesting under the chosen folder. A path equal to `directory` also counts as inside.
+    static func pathLies(_ path: String, inside dir: String, caseSensitive: Bool) -> Bool {
+        func key(_ comp: Substring) -> String {
+            let norm = String(comp).precomposedStringWithCanonicalMapping
+            return caseSensitive ? norm : norm.folding(options: [.caseInsensitive], locale: nil)
+                .precomposedStringWithCanonicalMapping
+        }
+        let pc = path.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
+        let dc = dir.splitOnPathSeparator(omittingEmptySubsequences: true).map(key)
+        return pc.count >= dc.count && zip(pc, dc).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+    }
+
+    /// Strict, byte-exact, component-wise containment of two canonical spellings. It is used
+    /// only to accept staging, so it never folds case or normalization.
+    static func pathLiesStrictly(_ path: String, inside ancestor: String) -> Bool {
+        let pc = path.splitOnPathSeparator(omittingEmptySubsequences: true)
+        let ac = ancestor.splitOnPathSeparator(omittingEmptySubsequences: true)
+        return pc.count > ac.count && zip(pc, ac).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+    }
+
+    static func observeFoundationScaffolding(
+        _ sel: ExportArtifactSelection, appPrivateRoot: URL?, hooks: ExportArtifactWriterHooks
+    ) -> [(path: String, before: ExportArtifactScaffoldingObs)] {
+        var paths = ["\(sel.parentPath)/.TemporaryItems", "\(sel.parentPath)/.TemporaryItems/folders.\(getuid())"]
+        if let appPrivateRoot, let rootPath = try? WorkspaceLiteralFileURL.absolutePath(of: appPrivateRoot),
+           pathLiesStrictly(rootPath, inside: sel.parentPath)
+        {
+            let comps = rootPath.splitOnPathSeparator()
+            for count in (sel.parentPath.splitOnPathSeparator().count + 1) ... comps.count {
+                paths.append("/" + comps.prefix(count).joined(separator: "/"))
             }
-            return 0
+        }
+        return paths.map { path in
+            let obs: ExportArtifactScaffoldingObs = switch hooks.noFollowStatus(
+                path,
+                step: .inspectFoundationScaffolding
+            ) {
+            case let .success(st): .identity(DarwinFS.identity(from: st))
+            case let .failure(fail) where fail.code == ENOENT: .absent
+            case .failure: .unobservable
+            }
+            return (path, obs)
         }
     }
 
-    /// Unlinks `path` only while it still names `expected` (a regular file), then proves the name
-    /// empty. Any other occupant is preserved and reported.
-    static func removeEntry(
-        _ path: String,
-        expected: WorkspaceFileSystemIdentity,
-        step: ExportArtifactWriterStep,
-        classifier: ExportArtifactResidueClassifier,
-        hooks: ExportArtifactWriterHooks
-    ) -> ExportArtifactResidue {
-        let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
-        switch hooks.noFollowStatus(path, step: .proveRemoved) {
-        case let .failure(failure) where failure.code == ENOENT:
-            return .none
-        case .failure:
-            return .removalIndeterminate(url)
-        case let .success(status):
-            let identity = WorkspaceFileSystemIdentity(exportStatus: status)
-            guard status.exportFileType == S_IFREG, identity == expected else {
-                return classifier.residue(url, status: status)
+    /// An ancestor is clean only if absent now, or still names its pre-operation identity. A
+    /// failed post-observation after a known identity or known absence is always uncertain.
+    /// If both observations are inaccessible, it is relevant only when Foundation returned a
+    /// path below that ancestor; otherwise it does not prove an unrelated inaccessible path changed.
+    static func unprovenFoundationScaffolding(
+        _ observations: [(path: String, before: ExportArtifactScaffoldingObs)],
+        result: Result<ExportArtifactStagingDirectory, ExportArtifactStagingRefusal>, hooks: ExportArtifactWriterHooks
+    ) -> [URL] {
+        let returnedPath: String? = switch result {
+        case let .success(dir): dir.path
+        case let .failure(ref): ref.removableDirectory?.path ?? ref.reportedURL?.path(percentEncoded: false)
+        }
+        return observations.compactMap { path, before in
+            switch hooks.noFollowStatus(path, step: .inspectFoundationScaffolding) {
+            case let .success(st):
+                if case let .identity(prev) = before, DarwinFS.identity(from: st) == prev { return nil }
+            case let .failure(fail):
+                guard fail.code != ENOENT else { return nil }
+                if case .unobservable = before,
+                   returnedPath.map({ pathLies($0, inside: path, caseSensitive: true) }) != true { return nil }
             }
-        }
-        // `AT_SYMLINK_NOFOLLOW_ANY`: a component replaced by a symlink after the proof above is
-        // never followed, so the unlink cannot land outside the item-replacement directory.
-        guard case .success = hooks.perform(step, .unlink, path: path, {
-            path.withCString { Darwin.unlinkat(AT_FDCWD, $0, AT_SYMLINK_NOFOLLOW_ANY) }
-        }) else {
-            return .retained(url, holding: classifier.contents(of: expected))
-        }
-        return observeResidue(path, classifier: classifier, hooks: hooks)
-    }
-
-    /// Re-observes one staged-name entry without following links or removing anything.
-    static func observeResidue(
-        _ path: String,
-        classifier: ExportArtifactResidueClassifier,
-        hooks: ExportArtifactWriterHooks
-    ) -> ExportArtifactResidue {
-        let url = WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: false)
-        switch hooks.noFollowStatus(path, step: .proveRemoved) {
-        case let .failure(failure) where failure.code == ENOENT:
-            return .none
-        case .failure:
-            return .removalIndeterminate(url)
-        case let .success(status):
-            return classifier.residue(url, status: status)
+            return WorkspaceLiteralFileURL.fileURL(path: path, isDirectory: true)
         }
     }
 }

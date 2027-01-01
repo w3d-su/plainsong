@@ -216,6 +216,26 @@ extension WorkspaceAnchoredFileSystemTests {
         try assertFixtureSentinel(fixture)
     }
 
+    func testWriteRejectsWorkspaceRootReplacedByASymlinkToItself() throws {
+        let fixture = try makeWriteFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        let movedRoot = fixture.parent.appendingPathComponent("moved", isDirectory: true)
+        let mutation = SynchronousMutation {
+            try FileManager.default.moveItem(at: fixture.root, to: movedRoot)
+            try FileManager.default.createSymbolicLink(at: fixture.root, withDestinationURL: movedRoot)
+        }
+        let hooks = WorkspaceAnchoredFileSystem.Hooks(eventHandler: { event in
+            if event == .temporaryFilePrepared { mutation.run() }
+        })
+
+        let outcome = write(to: fixture, expecting: .existingOrMissing, hooks: hooks)
+
+        try mutation.rethrowIfFailed()
+        // As after any move of the root, the prepared file cannot be proven removed.
+        _ = requireIndeterminate(outcome, reason: .namespaceChanged)
+        XCTAssertEqual(try writeText(at: movedRoot.appendingPathComponent("post.md")), "original")
+    }
+
     func testWorkspaceRootMoveAtWillCommitFailsBeforeSwap() throws {
         let fixture = try makeWriteFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parent) }

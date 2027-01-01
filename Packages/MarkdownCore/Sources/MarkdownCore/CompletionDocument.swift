@@ -10,7 +10,7 @@ public struct CompletionDocument: Sendable {
 
     init(text: String, headings: Bool, imports: Bool) {
         var names = Set<String>()
-        var slugs = HeadingSlugs()
+        var slugs = HeadingSlugs(), openImport: String?
         MarkdownFenceScanner.withScanUnits(of: text) { units in
             var scan = MarkdownFenceLineScan(units: units, indentation: .commonMark)
             var lineNumber = scan.frontmatter?.lineCount ?? 0
@@ -19,7 +19,10 @@ public struct CompletionDocument: Sendable {
                 let lineStart = scan.position == 0 ? units.byteOrderMarkLength : scan.position
                 let insideFence = scan.openFence != nil
                 scan.consumeLine()
-                guard !insideFence, scan.openFence == nil else { continue }
+                guard !insideFence, scan.openFence == nil else {
+                    openImport = nil
+                    continue
+                }
                 var start = lineStart
                 while start < scan.position, units[start] == 32 || units[start] == 9 {
                     start += 1
@@ -27,15 +30,22 @@ public struct CompletionDocument: Sendable {
                 guard start < scan.position else { continue }
                 let heading = headings && units[start] == 35 && start - lineStart <= 3 &&
                     (lineStart ..< start).allSatisfy { units[$0] == 32 }
-                let candidate = imports && lineNumber <= 200 && units[start] == 105
+                let isBlank = units[start] == 10 || units[start] == 13
+                if isBlank || lineNumber > 200 { openImport = nil }
+                let candidate = imports && lineNumber <= 200 && (units[start] == 105 || openImport != nil)
                 guard heading || candidate else { continue }
                 let lower = units.stringIndex(at: start, in: text)
                 let upper = units.stringIndex(at: scan.position, in: text)
                 let line = text[lower ..< upper]
                 if heading, let slug = slugs.next(for: line) {
                     headingAnchors.append("#" + slug)
+                    openImport = nil
                 } else if candidate {
-                    for name in MDXImportParser.names(on: line) where names.insert(name).inserted {
+                    let statement = openImport.flatMap { MDXImportParser.startsImport(line) ? nil : $0 + line }
+                        ?? String(line)
+                    let found = MDXImportParser.names(in: statement[...])
+                    openImport = found == nil ? statement : nil
+                    for name in found ?? [] where names.insert(name).inserted {
                         componentNames.append(name)
                     }
                 }

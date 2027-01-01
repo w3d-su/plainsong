@@ -26,6 +26,25 @@ enum EmphasisDelimiterRuns {
         return carriesItalic(run(in: text, at: selection.location - 1), run(in: text, at: NSMaxRange(selection)))
     }
 
+    /// Whether text between two delimiters closes one span and opens another (`a** and **b`), so
+    /// removing the outer pair would leave malformed text. A run touching either edge belongs to
+    /// the outer delimiters, and a longer asterisk run is bold rather than an italic boundary.
+    static func separatesSpans(_ delimiter: String, in content: String) -> Bool {
+        guard delimiter == "*" else { return content.contains(delimiter) }
+        let units = Array(content.utf16)
+        var index = 0
+        while index < units.count {
+            guard units[index] == 0x2A else {
+                index += units[index] == 0x5C ? 2 : 1
+                continue
+            }
+            let end = units.runEnd(from: index)
+            if end - index == 1, index > 0, end < units.count { return true }
+            index = end
+        }
+        return false
+    }
+
     private static func carriesItalic(_ first: Int, _ last: Int) -> Bool {
         let shorter = min(first, last)
         return shorter == 1 || shorter > 2

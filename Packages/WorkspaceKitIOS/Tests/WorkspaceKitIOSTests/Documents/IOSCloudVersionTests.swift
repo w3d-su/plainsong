@@ -38,6 +38,31 @@ final class IOSCloudVersionTests: XCTestCase {
         }
     }
 
+    func testRevocationDuringTheInstallKeepsTheOtherVersionsUnresolved() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let review = try fixture.review()
+        let selected = try XCTUnwrap(review.choices.last)
+        let cancellation = Progress(totalUnitCount: 1)
+        fixture.didInstall = { cancellation.cancel() }
+        XCTAssertThrowsError(try fixture.apply(selected.id, review: review, cancellation: cancellation)) { error in
+            XCTAssertEqual(error as? IOSDocumentFailure, .indeterminate)
+        }
+        XCTAssertEqual(fixture.installs, 1)
+        XCTAssertTrue(fixture.bytesWhenResolved.isEmpty)
+    }
+
+    func testAllVersionsShareOneByteBudget() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let versions = fixture.versions()
+        let total = try versions.reduce(0) { try $0 + Data(contentsOf: $1.url).count }
+        XCTAssertEqual(try IOSCloudVersionIO.choices(from: versions, limit: total).count, 2)
+        XCTAssertThrowsError(try IOSCloudVersionIO.choices(from: versions, limit: total - 1)) { error in
+            XCTAssertEqual(error as? IOSDocumentFailure, .access(.tooLarge))
+        }
+    }
+
     private final class Fixture {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var original: URL {
@@ -51,6 +76,7 @@ final class IOSCloudVersionTests: XCTestCase {
         var conflictID = "conflict"
         var installs = 0
         var failInstall = false
+        var didInstall: () -> Void = {}
         var bytesWhenResolved: [Data] = []
         init() throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -75,6 +101,7 @@ final class IOSCloudVersionTests: XCTestCase {
                         if self.failInstall { throw IOSDocumentFailure.saveFailed }
                         self.installs += 1
                         try Data(contentsOf: self.other).write(to: destination)
+                        self.didInstall()
                     }, resolve: { self.bytesWhenResolved.append((try? Data(contentsOf: self.original)) ?? Data()) }
                 ),
             ]

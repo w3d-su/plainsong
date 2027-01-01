@@ -44,6 +44,22 @@ final class EditorNativeSourceCacheTests: XCTestCase {
         try check(cache, storage)
     }
 
+    /// Files joined with `cat` keep the byte order mark of the second one. Without it the copy is one
+    /// unit short, and every edit after it lands one character too late.
+    func testTypingAfterAByteOrderMarkStaysInPlace() throws {
+        let cache = EditorNativeSourceCache()
+        let head = "first file\n\u{FEFF}"
+        let storage = NSTextStorage(string: head + "body line\n" + String(repeating: "plain ascii\n", count: 700))
+        try check(cache, storage)
+        for (offset, character) in "hello ".enumerated() {
+            let location = head.utf16.count + offset
+            storage.replaceCharacters(in: NSRange(location: location, length: 0), with: String(character))
+            try check(cache, storage)
+        }
+        XCTAssertTrue(storage.string.hasPrefix(head + "hello body line"))
+        XCTAssertEqual(cache.incrementalCopies, 6)
+    }
+
     func testUnchangedReadsShareStorageButSameLengthTailEditPublishesNewBytes() throws {
         let cache = EditorNativeSourceCache()
         let storage = NSTextStorage(string: body + "臺")

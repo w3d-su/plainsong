@@ -9,6 +9,14 @@ import WebKit
 import WorkspaceKit
 import XCTest
 
+/// Hosted production-path evidence for the Editor Find gates that cannot be closed by
+/// AppState-only tests. These tests deliberately do not claim physical keyboard, real IME,
+/// or Full Keyboard Access evidence.
+@MainActor
+final class EditorFindHostedGateTests: XCTestCase {
+    var hostedTimeoutDiagnostics: [@MainActor () -> String] = []
+}
+
 @MainActor
 extension EditorFindHostedGateTests {
     func registerTeardown(host: HostedWorkspace, fixture: WorkspaceFixture) {

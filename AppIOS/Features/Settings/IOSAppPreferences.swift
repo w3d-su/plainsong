@@ -9,27 +9,18 @@ import WorkspaceKitIOS
 @MainActor
 final class IOSAppPreferences: ObservableObject {
     enum Appearance: String, CaseIterable, Identifiable {
-        case system
-        case light
-        case dark
-
+        case system, light, dark
         var id: String {
             rawValue
         }
 
         var title: String {
-            switch self {
-            case .system: "System"
-            case .light: "Light"
-            case .dark: "Dark"
-            }
+            rawValue.capitalized
         }
     }
 
     enum NewFileExtension: String, CaseIterable, Identifiable {
-        case md
-        case mdx
-
+        case md, mdx
         var id: String {
             rawValue
         }
@@ -43,6 +34,7 @@ final class IOSAppPreferences: ObservableObject {
     static let maximumAutosaveIntervalSeconds = 30.0
     static let minimumEditorFontSize = 10.0
     static let maximumEditorFontSize = 24.0
+    private static let keyPrefix = "Plainsong.ios.settings."
 
     @Published private(set) var editorAppearance: Appearance
     @Published private(set) var editorFontName: String
@@ -62,142 +54,293 @@ final class IOSAppPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        editorAppearance = Appearance(rawValue: defaults.string(forKey: Key.editorAppearance) ?? "") ?? .system
-        editorFontName = IOSEditorFont.resolved(defaults.string(forKey: Key.editorFontName) ?? IOSEditorFont.system)
-        editorFontSize = Self.clampFont(defaults.object(forKey: Key.editorFontSize) as? Double ?? 13)
-        editorPalette = IOSEditorTheme.Palette(rawValue: defaults.string(forKey: Key.editorPalette) ?? "") ?? .plainsong
-        showsLineNumbers = defaults.object(forKey: Key.showsLineNumbers) as? Bool ?? true
-        typewriterSyncEnabled = defaults.object(forKey: Key.typewriterSync) as? Bool ?? true
-        autosaveIntervalSeconds = Self.clampAutosave(
-            defaults.object(forKey: Key.autosave) as? Double ?? 1
+        let key = { Self.keyPrefix + $0 }
+        editorAppearance = Appearance(rawValue: defaults.string(forKey: key("editorAppearance")) ?? "") ?? .system
+        editorFontName = IOSEditorFont.resolved(defaults.string(forKey: key("editorFontName")) ?? IOSEditorFont.system)
+        editorFontSize = Self.clamp(
+            defaults.object(forKey: key("editorFontSize")) as? Double ?? 13,
+            Self.minimumEditorFontSize ... Self.maximumEditorFontSize
         )
-        previewAppearance = Appearance(rawValue: defaults.string(forKey: Key.previewAppearance) ?? "") ?? .system
-        allowsRemoteImages = defaults.object(forKey: Key.remoteImages) as? Bool ?? false
-        assetDirectoryName = IOSAssetDirectory.normalized(
-            defaults.string(forKey: Key.assetDirectory) ?? "assets"
+        editorPalette = IOSEditorTheme.Palette(rawValue: defaults.string(forKey: key("editorPalette")) ?? "")
+            ?? .plainsong
+        showsLineNumbers = defaults.object(forKey: key("showsLineNumbers")) as? Bool ?? true
+        typewriterSyncEnabled = defaults.object(forKey: key("typewriterSync")) as? Bool ?? true
+        autosaveIntervalSeconds = Self.clamp(
+            defaults.object(forKey: key("autosaveIntervalSeconds")) as? Double ?? 1,
+            Self.minimumAutosaveIntervalSeconds ... Self.maximumAutosaveIntervalSeconds
         )
-        newFileExtension = NewFileExtension(rawValue: defaults.string(forKey: Key.newFileExtension) ?? "") ?? .md
+        previewAppearance = Appearance(rawValue: defaults.string(forKey: key("previewAppearance")) ?? "") ?? .system
+        allowsRemoteImages = defaults.object(forKey: key("allowsRemoteImages")) as? Bool ?? false
+        assetDirectoryName = IOSAssetDirectory.normalized(defaults.string(forKey: key("assetDirectory")) ?? "assets")
+        newFileExtension = NewFileExtension(rawValue: defaults.string(forKey: key("newFileExtension")) ?? "") ?? .md
     }
 
-    func setEditorAppearance(_ appearance: Appearance) {
-        guard editorAppearance != appearance else { return }
-        editorAppearance = appearance
-        defaults.set(appearance.rawValue, forKey: Key.editorAppearance)
-        touch()
+    func setEditorAppearance(_ value: Appearance) {
+        persist(&editorAppearance, value, suffix: "editorAppearance", raw: value.rawValue)
     }
 
     func setEditorFontName(_ name: String) {
         let resolved = IOSEditorFont.resolved(name)
-        guard editorFontName != resolved else { return }
-        editorFontName = resolved
-        defaults.set(resolved, forKey: Key.editorFontName)
-        touch()
+        persist(&editorFontName, resolved, suffix: "editorFontName", raw: resolved)
     }
 
     func setEditorFontSize(_ size: Double) {
-        let clamped = Self.clampFont(size)
-        guard editorFontSize != clamped else { return }
-        editorFontSize = clamped
-        defaults.set(clamped, forKey: Key.editorFontSize)
-        touch()
+        let clamped = Self.clamp(size, Self.minimumEditorFontSize ... Self.maximumEditorFontSize)
+        persist(&editorFontSize, clamped, suffix: "editorFontSize", raw: clamped)
     }
 
-    func setEditorPalette(_ palette: IOSEditorTheme.Palette) {
-        guard editorPalette != palette else { return }
-        editorPalette = palette
-        defaults.set(palette.rawValue, forKey: Key.editorPalette)
-        touch()
+    func setEditorPalette(_ value: IOSEditorTheme.Palette) {
+        persist(&editorPalette, value, suffix: "editorPalette", raw: value.rawValue)
     }
 
-    func setShowsLineNumbers(_ shown: Bool) {
-        guard showsLineNumbers != shown else { return }
-        showsLineNumbers = shown
-        defaults.set(shown, forKey: Key.showsLineNumbers)
-        touch()
+    func setShowsLineNumbers(_ value: Bool) {
+        persist(&showsLineNumbers, value, suffix: "showsLineNumbers", raw: value)
     }
 
-    func setTypewriterSyncEnabled(_ enabled: Bool) {
-        guard typewriterSyncEnabled != enabled else { return }
-        typewriterSyncEnabled = enabled
-        defaults.set(enabled, forKey: Key.typewriterSync)
-        touch()
+    func setTypewriterSyncEnabled(_ value: Bool) {
+        persist(&typewriterSyncEnabled, value, suffix: "typewriterSync", raw: value)
     }
 
     func setAutosaveIntervalSeconds(_ seconds: Double) {
-        let clamped = Self.clampAutosave(seconds)
-        guard autosaveIntervalSeconds != clamped else { return }
-        autosaveIntervalSeconds = clamped
-        defaults.set(clamped, forKey: Key.autosave)
-        touch()
+        let clamped = Self.clamp(seconds, Self.minimumAutosaveIntervalSeconds ... Self.maximumAutosaveIntervalSeconds)
+        persist(&autosaveIntervalSeconds, clamped, suffix: "autosaveIntervalSeconds", raw: clamped)
     }
 
-    func setPreviewAppearance(_ appearance: Appearance) {
-        guard previewAppearance != appearance else { return }
-        previewAppearance = appearance
-        defaults.set(appearance.rawValue, forKey: Key.previewAppearance)
-        touch()
+    func setPreviewAppearance(_ value: Appearance) {
+        persist(&previewAppearance, value, suffix: "previewAppearance", raw: value.rawValue)
     }
 
-    func setAllowsRemoteImages(_ allowed: Bool) {
-        guard allowsRemoteImages != allowed else { return }
-        allowsRemoteImages = allowed
-        defaults.set(allowed, forKey: Key.remoteImages)
-        touch()
+    func setAllowsRemoteImages(_ value: Bool) {
+        persist(&allowsRemoteImages, value, suffix: "allowsRemoteImages", raw: value)
     }
 
     func setAssetDirectoryName(_ name: String) {
         let normalized = IOSAssetDirectory.normalized(name)
-        guard assetDirectoryName != normalized else { return }
-        assetDirectoryName = normalized
-        defaults.set(normalized, forKey: Key.assetDirectory)
-        touch()
+        persist(&assetDirectoryName, normalized, suffix: "assetDirectory", raw: normalized)
     }
 
-    func setNewFileExtension(_ fileExtension: NewFileExtension) {
-        guard newFileExtension != fileExtension else { return }
-        newFileExtension = fileExtension
-        defaults.set(fileExtension.rawValue, forKey: Key.newFileExtension)
-        touch()
+    func setNewFileExtension(_ value: NewFileExtension) {
+        persist(&newFileExtension, value, suffix: "newFileExtension", raw: value.rawValue)
     }
 
     var autosaveDelayNanoseconds: UInt64 {
         UInt64((autosaveIntervalSeconds * 1_000_000_000).rounded())
     }
 
-    private func touch() {
+    private func persist<T: Equatable>(_ storage: inout T, _ value: T, suffix: String, raw: Any) {
+        guard storage != value else { return }
+        storage = value
+        defaults.set(raw, forKey: Self.keyPrefix + suffix)
         generation += 1
     }
 
-    private static func clampFont(_ size: Double) -> Double {
-        min(max(size, minimumEditorFontSize), maximumEditorFontSize)
-    }
-
-    private static func clampAutosave(_ seconds: Double) -> Double {
-        min(max(seconds, minimumAutosaveIntervalSeconds), maximumAutosaveIntervalSeconds)
-    }
-
-    private enum Key {
-        static let editorAppearance = "Plainsong.ios.settings.editorAppearance"
-        static let editorFontName = "Plainsong.ios.settings.editorFontName"
-        static let editorFontSize = "Plainsong.ios.settings.editorFontSize"
-        static let editorPalette = "Plainsong.ios.settings.editorPalette"
-        static let showsLineNumbers = "Plainsong.ios.settings.showsLineNumbers"
-        static let typewriterSync = "Plainsong.ios.settings.typewriterSync"
-        static let autosave = "Plainsong.ios.settings.autosaveIntervalSeconds"
-        static let previewAppearance = "Plainsong.ios.settings.previewAppearance"
-        static let remoteImages = "Plainsong.ios.settings.allowsRemoteImages"
-        static let assetDirectory = "Plainsong.ios.settings.assetDirectory"
-        static let newFileExtension = "Plainsong.ios.settings.newFileExtension"
+    private static func clamp(_ value: Double, _ bounds: ClosedRange<Double>) -> Double {
+        min(max(value, bounds.lowerBound), bounds.upperBound)
     }
 }
 
-private struct IOSPreferencesKey: EnvironmentKey {
-    static let defaultValue: IOSAppPreferences? = nil
-}
+private struct IOSPreferencesKey: EnvironmentKey { static let defaultValue: IOSAppPreferences? = nil }
 
 extension EnvironmentValues {
     var plainsongPreferences: IOSAppPreferences? {
         get { self[IOSPreferencesKey.self] }
         set { self[IOSPreferencesKey.self] = newValue }
+    }
+}
+
+/// Grouped settings for the behaviors iOS actually applies. The system form
+/// supplies Dynamic Type, Dark Mode, and VoiceOver.
+struct IOSSettingsView: View {
+    @ObservedObject var preferences: IOSAppPreferences
+    @Environment(\.dismiss) private var dismiss
+    /// The image folder is edited as a draft and normalized once, on Return or when the
+    /// field loses focus, so spaces and an emptied field can be typed.
+    @State private var folderDraft = ""
+    @State private var folderNote: String?
+    @FocusState private var folderFieldFocused: Bool
+    /// Diagnostics stay out of sight until the version row is tapped five times.
+    @AppStorage(IOSDiagnosticsVisibility.key) private var showsDiagnostics = false
+    @Environment(\.plainsongPerformanceProbe) private var performanceProbe
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                editorSection
+                savingSection
+                previewSection
+                filesSection
+                diagnosticsSection
+            }
+            .onAppear { folderDraft = preferences.assetDirectoryName }
+            .onDisappear(perform: commitFolderDraft)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("plainsong.ios.settings.done")
+                }
+            }
+        }
+    }
+
+    private var editorSection: some View {
+        Section {
+            Picker("Appearance", selection: bind(\.editorAppearance, preferences.setEditorAppearance)) {
+                ForEach(IOSAppPreferences.Appearance.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityLabel("Editor appearance")
+            Picker("Font", selection: bind(\.editorFontName, preferences.setEditorFontName)) {
+                ForEach(IOSEditorFont.availableTitles(), id: \.self) { Text($0).tag($0) }
+            }
+            .accessibilityIdentifier("plainsong.ios.settings.font")
+            Picker("Theme", selection: bind(\.editorPalette, preferences.setEditorPalette)) {
+                ForEach(IOSEditorTheme.Palette.allCases) { Text($0.settingsTitle).tag($0) }
+            }
+            .accessibilityIdentifier("plainsong.ios.settings.theme")
+            LabeledContent("Font size") {
+                Stepper(
+                    value: bind(\.editorFontSize, preferences.setEditorFontSize),
+                    in: IOSAppPreferences.minimumEditorFontSize ... IOSAppPreferences.maximumEditorFontSize,
+                    step: 1
+                ) { Text("\(Int(preferences.editorFontSize)) pt").monospacedDigit() }
+                    .accessibilityLabel("Editor font size")
+                    .accessibilityValue("\(Int(preferences.editorFontSize)) points")
+            }
+            Toggle("Line numbers", isOn: bind(\.showsLineNumbers, preferences.setShowsLineNumbers))
+                .accessibilityIdentifier("plainsong.ios.settings.lineNumbers")
+            Toggle(isOn: bind(\.typewriterSyncEnabled, preferences.setTypewriterSyncEnabled)) {
+                Text("Typewriter sync")
+                Text("Keep the editor and preview on the same line.")
+            }
+            .accessibilityIdentifier("plainsong.ios.settings.typewriter")
+        } header: { Text("Editor") } footer: {
+            Text("Font, size, theme, and line numbers apply to the source editor.")
+            Text("Syntax colors follow the theme.")
+            Text("Typewriter sync follows the line you are reading when the preview is visible.")
+        }
+    }
+
+    private var savingSection: some View {
+        let range = IOSAppPreferences.minimumAutosaveIntervalSeconds ... IOSAppPreferences
+            .maximumAutosaveIntervalSeconds
+        return Section {
+            LabeledContent("Autosave after") {
+                Stepper(
+                    value: bind(\.autosaveIntervalSeconds, preferences.setAutosaveIntervalSeconds),
+                    in: range,
+                    step: 0.5
+                ) { Text("\(preferences.autosaveIntervalSeconds, specifier: "%.1f") seconds").monospacedDigit() }
+                    .accessibilityLabel("Autosave delay")
+                    .accessibilityValue("\(preferences.autosaveIntervalSeconds, specifier: "%.1f") seconds")
+            }
+        } header: { Text("Saving") } footer: {
+            Text("Plainsong writes the current file after you pause typing for this long.")
+        }
+    }
+
+    private var previewSection: some View {
+        Section {
+            Picker("Appearance", selection: bind(\.previewAppearance, preferences.setPreviewAppearance)) {
+                ForEach(IOSAppPreferences.Appearance.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityLabel("Preview appearance")
+            Toggle("Allow remote images", isOn: bind(\.allowsRemoteImages, preferences.setAllowsRemoteImages))
+        } header: { Text("Preview") } footer: {
+            Text(
+                "Remote images load from HTTPS. Scripts and other remote content stay blocked. " +
+                    "Export still omits remote images."
+            )
+        }
+    }
+
+    private var filesSection: some View {
+        Section {
+            Picker("New file", selection: bind(\.newFileExtension, preferences.setNewFileExtension)) {
+                ForEach(IOSAppPreferences.NewFileExtension.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityIdentifier("plainsong.ios.settings.newFileExtension")
+            TextField("Image folder", text: $folderDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit(commitFolderDraft)
+                .focused($folderFieldFocused)
+                .onChange(of: folderFieldFocused) { _, focused in if !focused { commitFolderDraft() } }
+                .accessibilityIdentifier("plainsong.ios.settings.assetDirectory")
+            if let folderNote { Text(folderNote).font(.footnote).foregroundStyle(.secondary) }
+        } header: { Text("Files") } footer: {
+            Text("New files use this extension.")
+            Text("Inserted images are copied into the image folder beside the document.")
+            Text("The folder is one name, not a path. A hidden or invalid name uses assets.")
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        Section {
+            LabeledContent("Version", value: IOSDiagnosticsVisibility.versionText)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 5) { showsDiagnostics.toggle() }
+            if showsDiagnostics, let performanceProbe {
+                Button("Performance Probe") {
+                    performanceProbe.isPanelPresented = true
+                    dismiss()
+                }
+                .accessibilityIdentifier("plainsong.ios.settings.performanceProbe")
+            }
+        }
+    }
+
+    private func bind<T>(_ keyPath: KeyPath<IOSAppPreferences, T>, _ set: @escaping (T) -> Void) -> Binding<T> {
+        Binding(get: { preferences[keyPath: keyPath] }, set: set)
+    }
+
+    func commitFolderDraft() {
+        let result = IOSAssetFolderDraft.commit(folderDraft, to: preferences)
+        folderDraft = result.name
+        folderNote = result.note
+    }
+}
+
+enum IOSDiagnosticsVisibility {
+    static let key = "Plainsong.ios.settings.showsDiagnostics"
+    static var versionText: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
+    }
+}
+
+enum IOSAssetFolderDraft {
+    /// Saves the draft and reports when the stored name differs from what was typed.
+    @MainActor
+    static func commit(_ draft: String, to preferences: IOSAppPreferences) -> (name: String, note: String?) {
+        preferences.setAssetDirectoryName(draft)
+        let stored = preferences.assetDirectoryName
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed != stored else { return (stored, nil) }
+        return (stored, typed.isEmpty ? "Images use \(stored)." : "Images use \(stored) instead.")
+    }
+}
+
+struct IOSSettingsLink: View {
+    @Environment(\.plainsongPreferences) private var preferences
+    @State private var presented = false
+
+    var body: some View {
+        if let preferences {
+            Button { presented = true } label: { Label("Settings", systemImage: "gearshape") }
+                .accessibilityIdentifier("plainsong.ios.settings")
+                .sheet(isPresented: $presented) {
+                    IOSSettingsView(preferences: preferences).presentationDetents([.medium, .large])
+                }
+        }
+    }
+}
+
+extension IOSEditorTheme.Palette {
+    var settingsTitle: String {
+        switch self {
+        case .plainsong: "Plainsong"
+        case .graphite: "Graphite"
+        }
     }
 }

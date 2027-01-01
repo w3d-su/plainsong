@@ -1,6 +1,89 @@
+import Carbon
 import EditorKit
 import MarkdownCore
+import PreviewKit
 import SwiftUI
+
+/// Layout-independent Carbon binding for ⇧⌘F (Toggle Workspace Search).
+enum PlainsongMenuKeyBinding {
+    /// Physical ANSI F is stable when Zhuyin/Pinyin change produced characters.
+    static let ansiFKeyCode = UInt32(kVK_ANSI_F)
+    static let carbonModifiers = UInt32(cmdKey | shiftKey)
+}
+
+extension PreviewLineBreaks {
+    var displayName: String {
+        self == .standard ? "Standard Markdown" : "Preserve Single Line Breaks"
+    }
+}
+
+/// View ▸ Appearance and View ▸ Editor Theme: quick switches for the preferences that
+/// Settings › General and Settings › Editor edit (project-reference.md §11).
+///
+/// Its own observed view, so a preference publish refreshes these two submenus while the
+/// rest of the menu keeps observing only `MenuBarState`. Both are app-global settings, so
+/// they stay enabled with no document open and while Settings is key.
+struct ThemeMenus: View {
+    @ObservedObject var preferences: PlainsongPreferences
+
+    var body: some View {
+        Picker("Appearance", selection: Binding(
+            get: { preferences.appAppearance }, set: { preferences.setAppAppearance($0) }
+        )) {
+            ForEach(AppAppearance.allCases) { Text($0.displayName).tag($0) }
+        }
+        .pickerStyle(.menu)
+
+        let choices = preferences.editorThemePickerSections
+        Picker("Editor Theme", selection: Binding(
+            get: { preferences.editorThemeIdentifier }, set: { preferences.selectEditorTheme(identifier: $0) }
+        )) {
+            Section("Built-in") { ForEach(choices.builtIn) { Text($0.name).tag($0.id) } }
+            if !choices.imported.isEmpty {
+                Section("Imported") { ForEach(choices.imported) { Text($0.name).tag($0.id) } }
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+extension LineBreakConversionOperation {
+    /// Format ▸ Line Breaks titles. Each opens the confirmation sheet, hence the ellipsis.
+    var menuTitle: String {
+        switch self {
+        case .softToHard: "Convert Soft Breaks to Hard Breaks…"
+        case .hardToSoft: "Convert Hard Breaks to Soft Breaks…"
+        case .softToParagraphs: "Convert Soft Breaks to Paragraphs…"
+        }
+    }
+}
+
+/// Format ▸ Line Breaks: the app-global preview setting, then the source conversions, which
+/// need a document in the key workspace window. The focused editor refuses them during IME
+/// composition (project-reference.md §6.3, §11).
+struct LineBreakMenu: View {
+    @ObservedObject var preferences: PlainsongPreferences
+    let hasOpenDocument: Bool
+
+    var body: some View {
+        Menu("Line Breaks") {
+            Picker("Show Single Line Breaks", selection: Binding(
+                get: { preferences.previewLineBreaks }, set: { preferences.setPreviewLineBreaks($0) }
+            )) {
+                ForEach(PreviewLineBreaks.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.inline)
+
+            Divider()
+
+            // No shortcuts: infrequent commands that open a sheet (owner, 2026-12-12).
+            ForEach(LineBreakConversionOperation.allCases, id: \.self) { operation in
+                Button(operation.menuTitle) { EditorCommandDispatcher.performLineBreakConversion(operation) }
+                    .disabled(!hasOpenDocument)
+            }
+        }
+    }
+}
 
 /// App menu commands (File additions, Save, View, Format).
 ///
@@ -208,7 +291,7 @@ struct PlainsongCommands: Commands {
         _ title: String,
         _ command: MarkdownEditCommand,
         key: KeyEquivalent,
-        modifiers: EventModifiers
+        modifiers: SwiftUI.EventModifiers
     ) -> some View {
         Button(title) {
             EditorCommandDispatcher.perform(command)

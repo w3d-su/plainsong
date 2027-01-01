@@ -20,6 +20,9 @@ final class ExportHTMLTitleTests: XCTestCase {
                 kind: .markdown,
                 title: "Frontmatter Title"
             ),
+            // YAML reads these as a date and a number, not as strings.
+            .init(text: "---\ntitle: 2026-12-31\n---\n\n# Body Heading", kind: .markdown, title: "2026-12-31"),
+            .init(text: "---\ntitle: 1984\n---\n\nParagraph", kind: .mdx, title: "1984"),
             .init(text: "Paragraph\n\n## First H2\n\n# Later H1", kind: .markdown, title: "First H2"),
             .init(
                 text: "<Card>\n\n# Card Heading\n\n</Card>\n\n## Document Heading",

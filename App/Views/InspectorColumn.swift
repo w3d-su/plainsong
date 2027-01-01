@@ -83,10 +83,8 @@ private struct InspectorResizeHandle: View {
     @State private var isShowingResizeCursor = false
 
     var body: some View {
-        let announced = Int(InspectorLayout.clamped(
-            width, availableWidth: availableWidth, contentMinimum: contentMinimum
-        ))
-        return Rectangle()
+        let clamped = InspectorLayout.clamped(width, availableWidth: availableWidth, contentMinimum: contentMinimum)
+        Rectangle()
             .fill(Color(nsColor: .separatorColor))
             .frame(width: 1)
             .padding(.horizontal, 2)
@@ -94,11 +92,7 @@ private struct InspectorResizeHandle: View {
             .onHover { isInside in
                 guard isInside != isShowingResizeCursor else { return }
                 isShowingResizeCursor = isInside
-                if isInside {
-                    NSCursor.resizeLeftRight.push()
-                } else {
-                    NSCursor.pop()
-                }
+                if isInside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
             }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -111,9 +105,7 @@ private struct InspectorResizeHandle: View {
                             contentMinimum: contentMinimum
                         )
                     }
-                    .onEnded { _ in
-                        widthAtDragStart = nil
-                    }
+                    .onEnded { _ in widthAtDragStart = nil }
             )
             .onDisappear {
                 if isShowingResizeCursor {
@@ -123,21 +115,18 @@ private struct InspectorResizeHandle: View {
             }
             .workspaceFrameProbe("handle")
             .background(InspectorWidthAnnouncement(
-                value: announced,
+                value: Int(clamped),
                 maximum: Int(InspectorLayout.upperBound(
-                    availableWidth: availableWidth, contentMinimum: contentMinimum
+                    availableWidth: availableWidth,
+                    contentMinimum: contentMinimum
                 )),
-                onIncrement: {
-                    width = InspectorLayout.clamped(
-                        width + 10, availableWidth: availableWidth, contentMinimum: contentMinimum
-                    )
-                },
-                onDecrement: {
-                    width = InspectorLayout.clamped(
-                        width - 10, availableWidth: availableWidth, contentMinimum: contentMinimum
-                    )
-                }
+                onIncrement: { step(10) },
+                onDecrement: { step(-10) }
             ))
+    }
+
+    private func step(_ delta: Double) {
+        width = InspectorLayout.clamped(width + delta, availableWidth: availableWidth, contentMinimum: contentMinimum)
     }
 }
 
@@ -264,18 +253,15 @@ final class InspectorVisibility: ObservableObject {
         guard recordedHasDocument else { return }
         let show = !isPresented
         setUserIntent(show)
-        guard show, requiredWidth > availableWidth, let window else { return }
-        // A full-screen window cannot grow. Keep the Show intent and stay collapsed.
-        if window.styleMask.contains(.fullScreen) { return }
-        guard let screen = window.screen else { return }
-        let deficit = requiredWidth - availableWidth
+        guard show, requiredWidth > availableWidth, let window,
+              !window.styleMask.contains(.fullScreen), let screen = window.screen
+        else { return }
         let grown = InspectorLayout.grownWindowFrame(
-            window.frame, deficit: deficit, visible: screen.visibleFrame
+            window.frame, deficit: requiredWidth - availableWidth, visible: screen.visibleFrame
         )
         // No width gain means no room was made; do not move the window at all.
         guard grown.width > window.frame.width else { return }
         window.setFrame(grown, display: true)
-        // The geometry callback decides visibility after the screen-clamped resize.
     }
 
     private func refreshVisibility() {
@@ -302,7 +288,6 @@ final class InspectorVisibility: ObservableObject {
 @MainActor
 final class InspectorMenuState: ObservableObject {
     static let shared = InspectorMenuState()
-
     /// `nil` while no workspace window is key (Settings, a panel), so the command disables
     /// instead of falling back to another window.
     @Published private(set) var isKeyWindowInspectorPresented: Bool?
@@ -336,22 +321,19 @@ private final class KeyWindowObservation {
     @MainActor
     init(window: NSWindow, onChange: @escaping @MainActor (Bool) -> Void) {
         let center = NotificationCenter.default
-        tokens = [
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { _ in
-                MainActor.assumeIsolated { onChange(true) }
-            },
-            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
-                MainActor.assumeIsolated { onChange(false) }
-            },
-            center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { _ in
-                MainActor.assumeIsolated { onChange(false) }
-            },
+        let names: [(Notification.Name, Bool)] = [
+            (NSWindow.didBecomeKeyNotification, true),
+            (NSWindow.willCloseNotification, false),
+            (NSWindow.didResignKeyNotification, false),
         ]
+        tokens = names.map { name, isKey in
+            center.addObserver(forName: name, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { onChange(isKey) }
+            }
+        }
     }
 
-    deinit {
-        tokens.forEach(NotificationCenter.default.removeObserver)
-    }
+    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }
 
 /// View › Show/Hide Inspector (⌃⌘I) for the key workspace window.
@@ -369,5 +351,58 @@ struct InspectorToggleCommands: Commands {
             .keyboardShortcut("i", modifiers: [.control, .command])
             .disabled(menuState.isKeyWindowInspectorPresented == nil)
         }
+    }
+}
+
+/// Left-aligned wrapping layout for token chips (frontmatter tags).
+struct TagFlowLayout: Layout {
+    var spacing: CGFloat = 4
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let rows = arrange(subviews, maxWidth: proposal.width ?? .infinity)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        var originY = bounds.minY
+        for row in arrange(subviews, maxWidth: bounds.width) {
+            var originX = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(
+                    at: CGPoint(x: originX, y: originY),
+                    proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
+                )
+                originX += size.width + spacing
+            }
+            originY += row.height + lineSpacing
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let proposedWidth = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            if proposedWidth > maxWidth, !current.indices.isEmpty {
+                rows.append(current)
+                current = Row()
+            }
+            current.width = current.indices.isEmpty ? min(size.width, maxWidth) : current.width + spacing + size.width
+            current.height = max(current.height, size.height)
+            current.indices.append(index)
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
     }
 }

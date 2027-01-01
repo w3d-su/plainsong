@@ -9,7 +9,7 @@ final class EditorInputUndo {
     private enum State {
         case idle
         case handling
-        case suspended(UndoManager, [CoordinatorNotificationObserver])
+        case suspended(UndoManager, [NotificationToken])
     }
 
     private var state = State.idle
@@ -55,7 +55,7 @@ final class EditorInputUndo {
             // suspension before Foundation decides whether to open an inverse
             // group. Waiting until the replay callback can unbalance the group.
             let observers = [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange].map { name in
-                CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+                NotificationToken(NotificationCenter.default.addObserver(
                     forName: name, object: manager, queue: nil
                 ) { [weak self] _ in
                     MainActor.assumeIsolated { self?.restoreRegistration() }

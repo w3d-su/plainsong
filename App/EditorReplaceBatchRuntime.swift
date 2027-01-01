@@ -1,3 +1,4 @@
+import EditorKit
 import Foundation
 import MarkdownCore
 
@@ -8,32 +9,26 @@ final class EditorReplaceBatchCancellation: @unchecked Sendable {
     private var explicitCancel = false
 
     func cancel(explicit: Bool = false) {
-        lock.lock()
-        explicitCancel = explicitCancel || explicit
-        cancelled = true
-        lock.unlock()
+        lock.withLock {
+            explicitCancel = explicitCancel || explicit
+            cancelled = true
+        }
     }
 
     var wasExplicitlyCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return explicitCancel
+        lock.withLock { explicitCancel }
     }
 
     var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
+        lock.withLock { cancelled }
     }
 }
 
 /// Replace All's in-flight state as the bar presents it (`docs/editor-replace-gates.md` §5.3).
 enum EditorReplaceActivity: Equatable {
-    case idle
+    case idle, applying
     /// Cancellable off-main preparation; `Preparing n / total`.
     case preparing(completed: Int, total: Int)
-    /// The non-cancellable synchronous commit; `Applying…`, Cancel disabled.
-    case applying
 }
 
 @MainActor
@@ -47,6 +42,13 @@ final class EditorReplaceBatchRuntime {
     var onChunkForTesting: (@Sendable (EditorReplacePreparationChunk) -> Void)?
     var onProgressForTesting: ((EditorReplacePreparationProgress) -> Void)?
     var willCommitForTesting: (() -> Void)?
+    /// Test seam: runs as `Applying…` is published, before the one-frame yield.
+    var didBeginApplyingForTesting: (() -> Void)?
+    /// Test seam: awaited once the Applying frame has elapsed, before the final recheck.
+    /// Only synchronous code separates it from `willCommitForTesting`, so the row it sees is
+    /// the row at commit; it is the last point a run-loop turn can pass with `Applying…`
+    /// shown, and anything that changes while it is suspended still fails the final recheck.
+    var applyingFrameDidElapseForTesting: (@MainActor () async -> Void)?
     var isPreparing = false {
         didSet { if isPreparing != oldValue { onPresentationChange?() } }
     }
@@ -103,15 +105,6 @@ final class EditorReplaceBatchRuntime {
         didBeginApplyingForTesting?()
     }
 
-    /// Test seam: runs as `Applying…` is published, before the one-frame yield.
-    var didBeginApplyingForTesting: (() -> Void)?
-
-    /// Test seam: awaited once the Applying frame has elapsed, before the final recheck.
-    /// Only synchronous code separates it from `willCommitForTesting`, so the row it sees is
-    /// the row at commit; it is the last point a run-loop turn can pass with `Applying…`
-    /// shown, and anything that changes while it is suspended still fails the final recheck.
-    var applyingFrameDidElapseForTesting: (@MainActor () async -> Void)?
-
     /// Stops a plan that has not reached its synchronous commit. Commit has already cleared
     /// `isPreparing`, so this can never interrupt an admitted native write.
     func supersedeIfPreparing() {
@@ -121,9 +114,7 @@ final class EditorReplaceBatchRuntime {
 
     /// What the replacement row shows while an action is in flight.
     var activity: EditorReplaceActivity {
-        if isApplying {
-            return .applying
-        }
+        if isApplying { return .applying }
         guard isPreparing else { return .idle }
         let latest = progress.last
         return .preparing(
@@ -137,7 +128,6 @@ final class EditorReplaceBatchRuntime {
         actionID += 1
         cancellation?.cancel()
         isPreparing = false
-        // A superseded action no longer owns the Applying frame.
         isApplying = false
     }
 
@@ -154,5 +144,10 @@ final class EditorReplaceBatchRuntime {
         isPreparing = false
         cancellation = nil
         lastResult = result
+    }
+
+    deinit {
+        cancellation?.cancel()
+        preparationTask?.cancel()
     }
 }

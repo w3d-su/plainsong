@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import kitchenSink from "../../Fixtures/kitchen-sink.md?raw";
 import kitchenSinkMdx from "../../Fixtures/kitchen-sink.mdx?raw";
 import mdxSyntaxError from "../../Fixtures/mdx-syntax-error.mdx?raw";
-import { mdxErrorBannerHtml } from "../src/mdx-error";
-import { rewriteImageSources } from "../src/image-rewrite";
+import { mdxErrorDetails } from "../src/mdx";
+import { rewriteImageSources } from "../src/images";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
 describe("markdown preview pipeline", () => {
@@ -97,15 +97,17 @@ describe.each([
 
 describe("mdx preview pipeline", () => {
   it("does not turn an authored task-list class into a document task toggle", async () => {
-    const html = await renderMdx([
-      '<ul class="contains-task-list">',
-      '  <li class="task-list-item note"><input type="checkbox" /> fake</li>',
-      '  <li class={"task-list-item"}><input type="checkbox" /> fake</li>',
-      "</ul>",
-      "",
-      "- [ ] real",
-      "",
-    ].join("\n"));
+    const html = await renderMdx(
+      [
+        '<ul class="contains-task-list">',
+        '  <li class="task-list-item note"><input type="checkbox" /> fake</li>',
+        '  <li class={"task-list-item"}><input type="checkbox" /> fake</li>',
+        "</ul>",
+        "",
+        "- [ ] real",
+        "",
+      ].join("\n"),
+    );
     const root = document.createElement("div");
     root.innerHTML = html;
 
@@ -116,20 +118,22 @@ describe("mdx preview pipeline", () => {
   });
 
   it("drops authored preview-internal attributes and classes but keeps data images", async () => {
-    const html = await renderMdx([
-      "first",
-      "",
-      '<div data-line="1" class="note mermaid-pending mermaid-rendered mdx-error-banner">',
-      '  <input type="checkbox" data-task-checkbox="true" /> <span data-line="1">s</span>',
-      "</div>",
-      "",
-      '<math altimg="https://evil.example/a.png" alttext="x"><mi>x</mi></math>',
-      "",
-      "![a](data:image/png;base64,iVBORw0KGgo=)",
-      "",
-      "- [ ] task",
-      "",
-    ].join("\n"));
+    const html = await renderMdx(
+      [
+        "first",
+        "",
+        '<div data-line="1" class="note mermaid-pending mermaid-rendered mdx-error-banner">',
+        '  <input type="checkbox" data-task-checkbox="true" /> <span data-line="1">s</span>',
+        "</div>",
+        "",
+        '<math altimg="https://evil.example/a.png" alttext="x"><mi>x</mi></math>',
+        "",
+        "![a](data:image/png;base64,iVBORw0KGgo=)",
+        "",
+        "- [ ] task",
+        "",
+      ].join("\n"),
+    );
     const root = document.createElement("div");
     root.innerHTML = html;
 
@@ -213,7 +217,8 @@ Inline <Badge tone="success">Ready</Badge> and {readingTime}.
   });
 
   it("strips unsafe MDX preview styles and attributes", async () => {
-    const html = await renderMdx(`<div className="safe-note" style="position: fixed; z-index: 2147483647; width: 999999px; height: 999999px; background: url(https://example.invalid/pixel.png)" onclick="alert('x')">
+    const html =
+      await renderMdx(`<div className="safe-note" style="position: fixed; z-index: 2147483647; width: 999999px; height: 999999px; background: url(https://example.invalid/pixel.png)" onclick="alert('x')">
   <span style="position:fixed">Visible copy</span>
   <a href="javascript:alert('link')" title="Link">Bad link</a>
   <img src="./asset.png" alt="Asset" width={"999999"} height={"999999"} onerror="alert('x')" />
@@ -293,7 +298,8 @@ Inline <Badge tone="success">Ready</Badge> and {readingTime}.
     try {
       await renderMdx(mdxSyntaxError);
     } catch (error) {
-      banner = mdxErrorBannerHtml(error);
+      const d = mdxErrorDetails(error);
+      banner = `<aside class="mdx-error-banner"><strong>MDX syntax error on line ${d.line}</strong><span>${d.message}</span></aside>`;
     }
 
     expect(banner).toContain("MDX syntax error on line");

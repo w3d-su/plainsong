@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MarkdownCore
 import WorkspaceKit
 
 /// One Files list's deferred selection open (R22).
@@ -19,8 +20,6 @@ final class FilesSelectionDeferral {
     /// Total picks handed to the deferral. `applied` tracks the newest pick that ran.
     var issued = 0
     var applied = 0
-    /// The deferred open driving `pendingID`. The tracker outlives the view (per-view
-    /// `@State`), so `cancelPendingOpen` must stop it when the navigator unmounts.
     private var openTask: Task<Void, Never>?
     private weak var pickWindow: NSWindow?
     private weak var pickResponder: NSResponder?
@@ -43,11 +42,12 @@ final class FilesSelectionDeferral {
     /// Open `nodeID` on the next main-actor turn.
     ///
     /// The one-turn delay lands inside a workspace-reload window often enough to matter
-    /// (measured 4/5 runs, 29b): `selectWorkspaceNode` refuses while the installed capture
+    /// (measured 4/5 runs, 29b): the selection is refused while the installed capture
     /// generation lags the workspace generation, and the pick would be dropped. Retry only
-    /// while the refusal is that lag — a missing or non-Markdown node, or any refusal
-    /// outside the lag, ends the loop immediately, as does a newer issued pick, the
-    /// picked document or workspace root changing under the pick, or cancellation.
+    /// while the refusal is that lag, or when the prepared read went stale before its commit.
+    /// A missing or non-Markdown node, or any other refusal, ends the loop immediately, as
+    /// does a newer issued pick, the shown document or workspace root changing under the
+    /// pick, or cancellation.
     ///
     /// `pickWindow` is the window the pick was made in; its first responder is remembered
     /// at pick time and editor focus is requested only if it is still the same when an
@@ -79,81 +79,108 @@ final class FilesSelectionDeferral {
         let pickedDocument = appState.shownSession
         let pickedRoot = appState.workspaceRootURL
         openTask = Task { @MainActor [weak self] in
-            guard let self, !Task.isCancelled, sequence == issued else { return }
-            applied = sequence
-            var landed = false
-            #if DEBUG
-                let attemptLimit = Self.debugRetryAttemptLimit ?? Self.retryAttemptLimit
-            #else
-                let attemptLimit = Self.retryAttemptLimit
-            #endif
-            for _ in 0 ..< attemptLimit {
-                guard !Task.isCancelled, sequence == issued,
-                      appState.shownSession === pickedDocument,
-                      appState.workspaceRootURL == pickedRoot
-                else { break }
-                let generation = appState.workspaceGeneration
-                var needsFreshRead = false
-                do {
-                    #if DEBUG
-                        let beforeRead = beforeFileRead
-                    #else
-                        let beforeRead: (@Sendable () -> Void)? = nil
-                    #endif
-                    let prepared = try await appState.prepareWorkspaceNodeSelection(
-                        id: nodeID, beforeRead: beforeRead
-                    )
-                    // A read can outlive a newer click, workspace change, document
-                    // activation, or unmount. None may let the stale result open a file.
-                    guard !Task.isCancelled, sequence == issued,
-                          appState.shownSession === pickedDocument,
-                          appState.workspaceRootURL == pickedRoot
-                    else { break }
-                    if let prepared {
-                        let responderUnchanged = self.pickWindow
-                            .map { $0.firstResponder === pickResponder } ?? true
-                        landed = try appState.commitWorkspaceNodeSelection(
-                            prepared,
-                            requestingEditorFocus: requestsEditorFocus && responderUnchanged
-                        )
-                        needsFreshRead = !landed
-                    }
-                } catch is CancellationError {
-                    break
-                } catch {
-                    guard !Task.isCancelled, sequence == issued,
-                          appState.shownSession === pickedDocument,
-                          appState.workspaceRootURL == pickedRoot
-                    else { break }
-                    if generation == appState.workspaceGeneration {
-                        appState.present(error, title: "Could Not Open File")
-                        #if DEBUG
-                            openAttempts.append((id: nodeID, landed: false))
-                        #endif
-                        break
-                    }
-                }
-                #if DEBUG
-                    openAttempts.append((id: nodeID, landed: landed))
-                #endif
-                if landed { break }
-                let nodeStillPickable =
-                    appState.workspaceTree?.node(id: nodeID)?.isEditableMarkdown == true
-                let captureChanged = generation != appState.workspaceGeneration
-                    || appState.workspaceInstalledCaptureGeneration != appState.workspaceGeneration
-                guard nodeStillPickable, captureChanged || needsFreshRead else { break }
-                do {
-                    try await Task.sleep(nanoseconds: 25_000_000)
-                } catch {
-                    break
-                }
-            }
-            guard sequence == issued, !Task.isCancelled else { return }
-            openTask = nil
-            pendingID = nil
-            clearPickFocus()
-            if !landed { onDroppedPick() }
+            guard let self else { return }
+            await runOpenLoop(
+                nodeID: nodeID, sequence: sequence, pickedDocument: pickedDocument,
+                pickedRoot: pickedRoot, appState: appState, onDroppedPick: onDroppedPick
+            )
         }
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func runOpenLoop(
+        nodeID: WorkspaceFileNode.ID, sequence: Int, pickedDocument: DocumentSession,
+        pickedRoot: URL?, appState: AppState, onDroppedPick: @escaping @MainActor () -> Void
+    ) async {
+        guard !Task.isCancelled, sequence == issued else { return }
+        applied = sequence
+        var landed = false
+        #if DEBUG
+            let attemptLimit = Self.debugRetryAttemptLimit ?? Self.retryAttemptLimit
+        #else
+            let attemptLimit = Self.retryAttemptLimit
+        #endif
+        for _ in 0 ..< attemptLimit {
+            guard isPickStillCurrent(sequence: sequence, document: pickedDocument, root: pickedRoot, appState: appState)
+            else { break }
+            let generation = appState.workspaceRootContext.workspaceGeneration
+            let outcome = await attemptNodeSelection(
+                nodeID: nodeID, sequence: sequence, generation: generation,
+                pickedDocument: pickedDocument, pickedRoot: pickedRoot, appState: appState
+            )
+            landed = outcome.landed
+            if landed || !outcome.shouldRetry { break }
+            let pickable = appState.workspaceTree?.node(id: nodeID)?.isEditableMarkdown == true
+            let captureChanged = generation != appState.workspaceRootContext.workspaceGeneration
+                || appState.workspaceRootContext.workspaceInstalledCaptureGeneration
+                != appState.workspaceRootContext.workspaceGeneration
+            guard pickable, captureChanged || outcome.needsFreshRead else { break }
+            do { try await Task.sleep(nanoseconds: 25_000_000) } catch { break }
+        }
+        guard sequence == issued, !Task.isCancelled else { return }
+        openTask = nil
+        pendingID = nil
+        clearPickFocus()
+        if !landed { onDroppedPick() }
+    }
+
+    private struct AttemptOutcome {
+        let landed: Bool
+        let needsFreshRead: Bool
+        let shouldRetry: Bool
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func attemptNodeSelection(
+        nodeID: WorkspaceFileNode.ID, sequence: Int, generation: UInt64,
+        pickedDocument: DocumentSession, pickedRoot: URL?, appState: AppState
+    ) async -> AttemptOutcome {
+        do {
+            #if DEBUG
+                let beforeRead = beforeFileRead
+            #else
+                let beforeRead: (@Sendable () -> Void)? = nil
+            #endif
+            let prepared = try await appState.prepareWorkspaceNodeSelection(id: nodeID, beforeRead: beforeRead)
+            guard isPickStillCurrent(sequence: sequence, document: pickedDocument, root: pickedRoot, appState: appState)
+            else { return AttemptOutcome(landed: false, needsFreshRead: false, shouldRetry: false) }
+            var landed = false
+            var needsFreshRead = false
+            if let prepared {
+                let responderUnchanged = pickWindow.map { $0.firstResponder === pickResponder } ?? true
+                landed = try appState.commitWorkspaceNodeSelection(
+                    prepared, requestingEditorFocus: requestsEditorFocus && responderUnchanged
+                )
+                needsFreshRead = !landed
+            }
+            #if DEBUG
+                openAttempts.append((id: nodeID, landed: landed))
+            #endif
+            return AttemptOutcome(landed: landed, needsFreshRead: needsFreshRead, shouldRetry: true)
+        } catch is CancellationError {
+            return AttemptOutcome(landed: false, needsFreshRead: false, shouldRetry: false)
+        } catch {
+            guard isPickStillCurrent(sequence: sequence, document: pickedDocument, root: pickedRoot, appState: appState)
+            else { return AttemptOutcome(landed: false, needsFreshRead: false, shouldRetry: false) }
+            if generation == appState.workspaceRootContext.workspaceGeneration {
+                appState.present(error, title: "Could Not Open File")
+                #if DEBUG
+                    openAttempts.append((id: nodeID, landed: false))
+                #endif
+                return AttemptOutcome(landed: false, needsFreshRead: false, shouldRetry: false)
+            }
+            #if DEBUG
+                openAttempts.append((id: nodeID, landed: false))
+            #endif
+            return AttemptOutcome(landed: false, needsFreshRead: false, shouldRetry: true)
+        }
+    }
+
+    private func isPickStillCurrent(
+        sequence: Int, document: DocumentSession, root: URL?, appState: AppState
+    ) -> Bool {
+        !Task.isCancelled && sequence == issued
+            && appState.shownSession === document && appState.workspaceRootURL == root
     }
 
     /// The filename tap can run before native List selection finishes acquiring its

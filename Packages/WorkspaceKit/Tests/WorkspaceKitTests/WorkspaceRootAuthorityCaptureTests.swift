@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import os
 @testable import WorkspaceKit
 import XCTest
 
@@ -159,6 +161,66 @@ extension WorkspaceAnchoredFileSystemTests {
         XCTAssertThrowsError(try authority.validateCanonicalBinding()) { error in
             XCTAssertEqual(error as? WorkspaceAnchoredFileSystemError, .namespaceChanged)
         }
+    }
+
+    /// The descriptor of a file with hard links reports whichever name any process looked up last.
+    func testCanonicalizedLocationKeepsTheRequestedNameOfAHardLinkedFile() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("Posts/a.md")
+        let otherName = root.appendingPathComponent("Posts/b.md").path
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try "text".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.linkItem(atPath: file.path, toPath: otherName)
+        for (name, target) in [
+            "relative.md": "Posts/a.md", "absolute.md": file.path, "chain.md": "folder/../relative.md",
+            "folder": "Posts",
+        ] {
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent(name).path, withDestinationPath: target
+            )
+        }
+        var requests = ["Posts/a.md", "relative.md", "absolute.md", "chain.md", "folder/a.md"]
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent("posts/A.MD").path) {
+            requests.append("posts/A.MD")
+        }
+
+        let isFinished = OSAllocatedUnfairLock(initialState: false)
+        defer { isFinished.withLock { $0 = true } }
+        DispatchQueue.global().async {
+            while !isFinished.withLock({ $0 }) {
+                Darwin.close(Darwin.open(otherName, O_RDONLY))
+            }
+        }
+        let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
+        for request in requests {
+            let answers = try (0 ..< 200).map { _ in
+                try authority.canonicalizedLocation(relativePath: request).relativePath
+            }
+            XCTAssertEqual(Set(answers), ["Posts/a.md"], request)
+        }
+    }
+
+    /// The system opens a file through at most `MAXSYMLINKS` symlinks.
+    func testCanonicalizedLocationFollowsTheLongestSymlinkChainThatOpens() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("a.md").path
+        try "text".write(toFile: file, atomically: true, encoding: .utf8)
+        try FileManager.default.linkItem(atPath: file, toPath: root.appendingPathComponent("b.md").path)
+        var target = "a.md"
+        for index in 1 ... MAXSYMLINKS {
+            let name = "link-\(index).md"
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent(name).path, withDestinationPath: target
+            )
+            target = name
+        }
+
+        let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
+        XCTAssertEqual(try authority.canonicalizedLocation(relativePath: target).relativePath, "a.md")
     }
 
     func testAsyncAuthorityCaptureHonorsCancellationBeforeReturningLiveAuthority() async throws {

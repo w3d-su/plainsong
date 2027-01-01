@@ -24,6 +24,17 @@ final class MarkdownEditingLineEndingTests: XCTestCase {
         }
     }
 
+    func testEnterBetweenTheHalvesOfACRLFPairIsLeftToTheTextView() {
+        for (text, caret) in [("```\r\ncode", 4), ("1. a\r\n2. b", 5), ("- a\r\n- b", 4), ("- \r\nb", 3)] {
+            let selection = NSRange(location: caret, length: 0)
+            for typed in [false, true] {
+                XCTAssertNil(MarkdownEditing.apply(
+                    .insertNewline(fileKind: .markdown), to: text, selection: selection, afterTypingFence: typed
+                ), text)
+            }
+        }
+    }
+
     func testScalarBoundariesExcludeOutOfBoundsOffsets() {
         let text: NSString = "😀"
         XCTAssertFalse(text.isScalarBoundary(at: -1))

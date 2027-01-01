@@ -3,6 +3,117 @@ import PreviewKit
 import QuartzCore
 import UIKit
 
+/// Two main-thread observations the probe times a keystroke against: the end of the run
+/// loop turn that committed it, and the next display refresh. Both read the same clock as
+/// `CACurrentMediaTime()`.
+@MainActor
+final class IOSPerformanceFrameClock: NSObject {
+    private struct CommitWaiter {
+        let id: UUID
+        let observer: CFRunLoopObserver
+        let continuation: CheckedContinuation<CFTimeInterval, Never>
+    }
+
+    private let screen: UIScreen?
+    private var link: CADisplayLink?
+    private var refreshWaiters: [(after: CFTimeInterval, continuation: CheckedContinuation<CFTimeInterval, Never>)] = []
+    private var commitWaiters: [CommitWaiter] = []
+    private(set) var lastFrameInterval: CFTimeInterval?
+    let maximumFramesPerSecond: Int
+
+    init(screen: UIScreen?) {
+        self.screen = screen
+        maximumFramesPerSecond = screen?.maximumFramesPerSecond ?? 60
+    }
+
+    func start() {
+        guard link == nil else { return }
+        let selector = #selector(tick(_:))
+        let displayLink = screen?.displayLink(withTarget: self, selector: selector)
+            ?? CADisplayLink(target: self, selector: selector)
+        // Ask for the panel's full rate. An iPhone grants more than 60 Hz only when the
+        // app's Info.plist opts in; `lastFrameInterval` records what was granted.
+        let maximum = Float(maximumFramesPerSecond)
+        displayLink.preferredFrameRateRange = CAFrameRateRange(
+            minimum: min(60, maximum), maximum: maximum, preferred: maximum
+        )
+        displayLink.add(to: .main, forMode: .common)
+        link = displayLink
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        let now = CACurrentMediaTime()
+        let commits = commitWaiters
+        commitWaiters = []
+        for waiter in commits {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), waiter.observer, .commonModes)
+            waiter.continuation.resume(returning: now)
+        }
+        let waiters = refreshWaiters
+        refreshWaiters = []
+        for waiter in waiters {
+            waiter.continuation.resume(returning: now)
+        }
+    }
+
+    /// Returns when the main run loop is about to sleep, after Core Animation's own
+    /// before-waiting observer committed the pending transaction. Layout and drawing for
+    /// an edit made in this turn are done by then.
+    func afterCommit() async -> CFTimeInterval {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: CACurrentMediaTime())
+                    return
+                }
+                let created = CFRunLoopObserverCreateWithHandler(
+                    kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max
+                ) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.resolveCommitWaiter(id, time: CACurrentMediaTime()) }
+                }
+                guard let observer = created else {
+                    continuation.resume(returning: CACurrentMediaTime())
+                    return
+                }
+                commitWaiters.append(CommitWaiter(id: id, observer: observer, continuation: continuation))
+                CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resolveCommitWaiter(id, time: CACurrentMediaTime()) }
+        }
+    }
+
+    /// The timestamp of the first display refresh at or after `time`.
+    func refresh(atOrAfter time: CFTimeInterval) async -> CFTimeInterval {
+        guard link != nil else { return CACurrentMediaTime() }
+        return await withCheckedContinuation { refreshWaiters.append((time, $0)) }
+    }
+
+    private func resolveCommitWaiter(_ id: UUID, time: CFTimeInterval) {
+        guard let index = commitWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = commitWaiters.remove(at: index)
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), waiter.observer, .commonModes)
+        waiter.continuation.resume(returning: time)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        lastFrameInterval = link.targetTimestamp - link.timestamp
+        guard !refreshWaiters.isEmpty else { return }
+        var waiting: [(after: CFTimeInterval, continuation: CheckedContinuation<CFTimeInterval, Never>)] = []
+        for waiter in refreshWaiters {
+            if link.timestamp >= waiter.after {
+                waiter.continuation.resume(returning: link.timestamp)
+            } else {
+                waiting.append(waiter)
+            }
+        }
+        refreshWaiters = waiting
+    }
+}
+
 /// What a run types into and listens to. The production target is the scene's editor and
 /// preview; a test supplies a bare text view.
 @MainActor
@@ -17,11 +128,7 @@ struct IOSPerformanceProbeTarget {
 }
 
 enum IOSPerformanceProbeFailure: Error, Equatable, CustomStringConvertible {
-    case noDocument
-    case readOnly
-    case composing
-    case keystrokeRefused
-
+    case noDocument, readOnly, composing, keystrokeRefused
     var description: String {
         switch self {
         case .noDocument: "Open a document first."
@@ -42,24 +149,16 @@ enum IOSPerformanceProbeFailure: Error, Equatable, CustomStringConvertible {
 /// is not exercised.
 @MainActor
 final class IOSPerformanceProbe: ObservableObject {
-    enum Phase: Equatable {
-        case idle
-        case running(String)
-        case finished(IOSPerformanceReport)
-        case failed(String)
-    }
+    enum Phase: Equatable { case idle, running(String), finished(IOSPerformanceReport), failed(String) }
 
     @Published var isPanelPresented = false
     @Published var configuration = IOSPerformanceProbeConfiguration()
     @Published private(set) var phase: Phase = .idle
-
     var target: () -> IOSPerformanceProbeTarget? = { nil }
     private var task: Task<Void, Never>?
 
     var isRunning: Bool {
-        if case .running = phase {
-            return true
-        }
+        if case .running = phase { return true }
         return false
     }
 
@@ -82,8 +181,7 @@ final class IOSPerformanceProbe: ObservableObject {
     }
 
     func reset() {
-        guard !isRunning else { return }
-        phase = .idle
+        if !isRunning { phase = .idle }
     }
 
     func run() async throws -> IOSPerformanceReport {
@@ -95,17 +193,15 @@ final class IOSPerformanceProbe: ObservableObject {
         let original = textView.text ?? ""
         let offset = Self.caretOffset(configuration.caret, in: original)
         let wasFirstResponder = textView.isFirstResponder
-        if !wasFirstResponder {
-            textView.becomeFirstResponder()
-        }
+        if !wasFirstResponder { textView.becomeFirstResponder() }
         textView.selectedRange = NSRange(location: offset, length: 0)
         textView.scrollRangeToVisible(textView.selectedRange)
 
         let clock = IOSPerformanceFrameClock(screen: textView.window?.windowScene?.screen)
         clock.start()
-        let session = Session(textView: textView, clock: clock, configuration: configuration)
+        let session = ProbeSession(textView: textView, clock: clock, configuration: configuration)
         target.setHighlightObserver { [weak session] in session?.highlightUptime = CACurrentMediaTime() }
-        target.setRenderObserver { [weak session] timing in session?.renderTimings.append(timing) }
+        target.setRenderObserver { [weak session] in session?.renderTimings.append($0) }
         let thermalAtStart = ProcessInfo.processInfo.thermalState
         let startedAt = Date()
         defer {
@@ -116,44 +212,29 @@ final class IOSPerformanceProbe: ObservableObject {
 
         var failure: Error?
         do {
-            // Let the caret move, the keyboard and the first highlight settle.
             try await Task.sleep(nanoseconds: 600_000_000)
             try await session.typeSamples { [weak self] in self?.phase = .running($0) }
-            // The last keystroke's own debounced render must not be counted as a sample.
             try await Task.sleep(nanoseconds: 600_000_000)
             try await session.previewSamples { [weak self] in self?.phase = .running($0) }
-        } catch {
-            failure = error
-        }
+        } catch { failure = error }
         let restored = session.restore(offset: offset, original: original)
-        if let failure {
-            throw failure
-        }
+        if let failure { throw failure }
 
+        let digest = await Task.detached(priority: .utility) {
+            SHA256.hash(data: Data(original.utf8)).map { String(format: "%02x", $0) }.joined()
+        }.value
         var report = IOSPerformanceReport(
             environment: Self.environment(
-                clock: clock,
-                thermalAtStart: thermalAtStart,
-                wasFirstResponder: wasFirstResponder,
-                previewVisible: target.previewIsVisible(),
-                startedAt: startedAt
+                clock: clock, thermalAtStart: thermalAtStart, wasFirstResponder: wasFirstResponder,
+                previewVisible: target.previewIsVisible(), startedAt: startedAt
             ),
             document: IOSPerformanceDocument(
-                name: target.documentName,
-                fileKind: target.fileKind,
-                utf8Bytes: original.utf8.count,
-                utf16Length: original.utf16.count,
-                sha256: SHA256.hash(data: Data(original.utf8)).map { String(format: "%02x", $0) }.joined(),
-                caretUTF16Offset: offset
+                name: target.documentName, fileKind: target.fileKind, utf8Bytes: original.utf8.count,
+                utf16Length: original.utf16.count, sha256: digest, caretUTF16Offset: offset
             ),
-            configuration: configuration,
-            typing: session.typing,
-            preview: session.preview,
-            previewTimeouts: session.previewTimeouts,
-            documentRestored: restored,
-            highlightMissing: 0,
-            budgets: [],
-            inadmissibleReasons: []
+            configuration: configuration, typing: session.typing, preview: session.preview,
+            previewTimeouts: session.previewTimeouts, documentRestored: restored,
+            highlightMissing: 0, budgets: [], inadmissibleReasons: []
         )
         report.summarize()
         return report
@@ -173,11 +254,8 @@ final class IOSPerformanceProbe: ObservableObject {
     }
 
     private static func environment(
-        clock: IOSPerformanceFrameClock,
-        thermalAtStart: ProcessInfo.ThermalState,
-        wasFirstResponder: Bool,
-        previewVisible: Bool,
-        startedAt: Date
+        clock: IOSPerformanceFrameClock, thermalAtStart: ProcessInfo.ThermalState,
+        wasFirstResponder: Bool, previewVisible: Bool, startedAt: Date
     ) -> IOSPerformanceEnvironment {
         let info = Bundle.main.infoDictionary ?? [:]
         #if DEBUG
@@ -185,29 +263,22 @@ final class IOSPerformanceProbe: ObservableObject {
         #else
             let buildConfiguration = "Release"
         #endif
+        var system = utsname()
+        uname(&system)
+        let model = withUnsafeBytes(of: &system.machine) {
+            String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8) ?? "unknown"
+        }
         return IOSPerformanceEnvironment(
-            deviceModel: deviceModel(),
-            systemVersion: UIDevice.current.systemVersion,
+            deviceModel: model, systemVersion: UIDevice.current.systemVersion,
             appVersion: info["CFBundleShortVersionString"] as? String ?? "",
             appBuild: info["CFBundleVersion"] as? String ?? "",
-            buildConfiguration: buildConfiguration,
-            maximumFramesPerSecond: clock.maximumFramesPerSecond,
+            buildConfiguration: buildConfiguration, maximumFramesPerSecond: clock.maximumFramesPerSecond,
             frameIntervalMilliseconds: clock.lastFrameInterval.map { $0 * 1000 },
             thermalStateAtStart: thermalAtStart.probeName,
             thermalStateAtEnd: ProcessInfo.processInfo.thermalState.probeName,
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            editorWasFirstResponder: wasFirstResponder,
-            previewWasVisible: previewVisible,
-            startedAt: startedAt
+            editorWasFirstResponder: wasFirstResponder, previewWasVisible: previewVisible, startedAt: startedAt
         )
-    }
-
-    private static func deviceModel() -> String {
-        var system = utsname()
-        uname(&system)
-        return withUnsafeBytes(of: &system.machine) { bytes in
-            String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8) ?? "unknown"
-        }
     }
 }
 
@@ -223,9 +294,8 @@ extension ProcessInfo.ThermalState {
     }
 }
 
-/// One run's mutable state: what it typed, and what the observers reported.
 @MainActor
-private final class Session {
+private final class ProbeSession {
     let textView: UITextView
     let clock: IOSPerformanceFrameClock
     let configuration: IOSPerformanceProbeConfiguration
@@ -250,9 +320,7 @@ private final class Session {
         let start = CACurrentMediaTime()
         textView.insertText("x")
         let returned = CACurrentMediaTime()
-        guard textView.textStorage.length == length + 1 else {
-            throw IOSPerformanceProbeFailure.keystrokeRefused
-        }
+        guard textView.textStorage.length == length + 1 else { throw IOSPerformanceProbeFailure.keystrokeRefused }
         inserted += 1
         return (start, returned)
     }
@@ -263,29 +331,24 @@ private final class Session {
         let highlightWait = Double(configuration.highlightWaitMilliseconds) / 1000
         for index in 0 ..< total {
             try Task.checkCancellation()
-            if index % 10 == 0 {
-                progress("Typing \(index) of \(total)")
-            }
+            if index % 10 == 0 { progress("Typing \(index) of \(total)") }
             let (start, returned) = try typeOne()
             let committed = await clock.afterCommit()
             let refreshed = await clock.refresh(atOrAfter: committed)
             while highlightUptime == nil, CACurrentMediaTime() - start < highlightWait {
                 try await Task.sleep(nanoseconds: 4_000_000)
             }
-            let highlighted = highlightUptime
             if index >= configuration.warmUpCount {
                 typing.append(IOSPerformanceTypingSample(
                     index: index - configuration.warmUpCount,
                     insertMilliseconds: (returned - start) * 1000,
                     commitMilliseconds: (committed - start) * 1000,
                     refreshMilliseconds: (refreshed - start) * 1000,
-                    highlightMilliseconds: highlighted.map { ($0 - start) * 1000 }
+                    highlightMilliseconds: highlightUptime.map { ($0 - start) * 1000 }
                 ))
             }
             let remaining = interval - (CACurrentMediaTime() - start)
-            if remaining > 0 {
-                try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-            }
+            if remaining > 0 { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
         }
     }
 
@@ -311,9 +374,7 @@ private final class Session {
             }
             consecutiveTimeouts = 0
             preview.append(IOSPerformancePreviewSample(
-                index: index,
-                version: timing.version,
-                renderMilliseconds: timing.duration * 1000,
+                index: index, version: timing.version, renderMilliseconds: timing.duration * 1000,
                 editToCompleteMilliseconds: (timing.completedUptime - start) * 1000
             ))
         }
@@ -322,18 +383,17 @@ private final class Session {
     /// Deletes exactly the characters this run typed and reports whether the text is the
     /// starting text again.
     func restore(offset: Int, original: String) -> Bool {
-        guard inserted > 0, textView.markedTextRange == nil else {
-            return (textView.text ?? "") == original
-        }
+        guard inserted > 0, textView.markedTextRange == nil else { return (textView.text ?? "") == original }
         let typed = NSRange(location: offset, length: inserted)
         let source = (textView.text ?? "") as NSString
         if NSMaxRange(typed) <= source.length,
-           source.substring(with: typed) == String(repeating: "x", count: inserted)
+           source.substring(with: typed) == String(repeating: "x", count: inserted),
+           let start = textView.position(from: textView.beginningOfDocument, offset: typed.location),
+           let end = textView.position(from: start, offset: typed.length),
+           let range = textView.textRange(from: start, to: end)
         {
-            textView.selectedRange = NSRange(location: NSMaxRange(typed), length: 0)
-            for _ in 0 ..< inserted {
-                textView.deleteBackward()
-            }
+            textView.replace(range, withText: "")
+            textView.selectedRange = NSRange(location: offset, length: 0)
         }
         inserted = 0
         return (textView.text ?? "") == original

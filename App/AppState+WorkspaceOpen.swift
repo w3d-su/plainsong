@@ -4,6 +4,7 @@ import MarkdownCore
 import WorkspaceKit
 
 extension AppState {
+    // swiftlint:disable:next function_body_length
     func openWorkspace(url: URL, rememberAsLastOpened: Bool) throws {
         try refuseWindowFileOpenIfNeeded()
         if let shared = matchingWorkspaceRoot(for: url) {
@@ -41,7 +42,7 @@ extension AppState {
         let context = workspaceRootContext
         context.registrationAuthority = authority
         registry.workspaceRoots[authority] = WorkspaceRootReference(context: context)
-        workspaceAccess = access
+        workspaceRootContext.workspaceAccess = access
         workspaceRootURL = url
         context.attach(self)
         workspaceTree = WorkspaceFileTree(
@@ -76,20 +77,44 @@ extension AppState {
         // Activation runs with no workspace installed, where `canonicalSessionURL` keeps `url`.
         let location = try WorkspaceFileSystemLocation(fileURL: url)
         let key = location.fileURL
-        // Closing the workspace releases this window's own sessions; only one another window
-        // still shows serves the reopened file.
-        if let warmSession = registry.warmSession(at: key),
-           retainedManagedSessionLocation(for: warmSession) == location,
-           isPreservedForAnotherWindow(warmSession)
+        // Activation refuses a file whose last operation is uncertain, so refuse it before the
+        // close. A recovery of this window's own folder refuses the close itself, with its own message.
+        if nextWorkspaceMutationRecoveryBlockingClosure() == nil, isWorkspaceMutationRecoveryCandidate(location) {
+            throw AppStateError.invalidSessionIdentity(key)
+        }
+        // Closing the workspace releases this window's own sessions. One that stays serves the
+        // reopened file, unless it belongs to another folder: activation refuses that, so refuse
+        // it here, before the close.
+        if let warmSession = registry.warmSession(at: key), survivesWorkspaceReplacement(warmSession) {
+            guard retainedManagedSessionLocation(for: warmSession) == location else {
+                throw AppStateError.invalidSessionIdentity(key)
+            }
+            if isPreservedForAnotherWindow(warmSession) { return nil }
+        }
+        // A live editor keeps its document, and an outside change that waits for a decision, past
+        // the close. Activation refuses to open that file through another folder.
+        if registry.table[url: key].pendingExternalText != nil
+            || registry.table[url: key].pendingExternalFileVersion != nil,
+           registry.editorBindingInstallations.values.contains(where: { session in
+               sessionStateURL(for: session).map { exactFileURLSpellingMatches($0, key) } == true
+                   && retainedManagedSessionLocation(for: session) != location
+           })
         {
-            return nil
+            throw AppStateError.unresolvedExternalChange(key)
         }
         if retiredSessionMatch(for: key, matching: location) != nil {
             return nil
         }
-        let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
+        let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: location)
         // Closing the workspace saves this window's dirty copy of the file, so activation reads
-        // the saved file instead.
+        // the saved file instead. A copy whose editor is still live is saved only when the editor
+        // lets go. Opened through another folder, the new session would own the file by then and
+        // that save would be refused.
+        let unsaved = unsavedSessions(ofFileAt: location, identity: read.result.metadata.identity)
+        for session in unsaved {
+            try save(session: session)
+        }
+        if !unsaved.isEmpty { return nil }
         let shownURL = sessionStateURL(for: shownSession)
         if registry.warmSession(at: key) != nil
             || shownURL.map({ exactFileURLSpellingMatches($0, key) }) == true
@@ -99,6 +124,7 @@ extension AppState {
         return PreparedReplacementFileRead(location: location, read: read)
     }
 
+    // swiftlint:disable:next function_body_length
     func activateFileSession(
         url: URL,
         preparedRead replacementRead: PreparedReplacementFileRead? = nil
@@ -147,8 +173,9 @@ extension AppState {
             return
         }
 
-        let loadLocation = if let installedAuthority = workspaceSearchRootAuthority,
-                              workspaceInstalledCaptureGeneration == workspaceGeneration,
+        let loadLocation = if let installedAuthority = workspaceRootContext.workspaceSearchRootAuthority,
+                              workspaceRootContext.workspaceInstalledCaptureGeneration
+                              == workspaceRootContext.workspaceGeneration,
                               let installedLocation = try? installedAuthority.canonicalizedLocation(
                                   forFileURL: requestedURL
                               )
@@ -161,7 +188,7 @@ extension AppState {
             replacementRead.read
         } else {
             try prepareEditorImageAssetDocumentRead(
-                fileStore: fileStore,
+                fileStore: registry.fileStore,
                 at: loadLocation
             )
         }
@@ -181,11 +208,11 @@ extension AppState {
             preparedImageAssetAuthority: preparedRead.preparedAuthority
         )
         registry.setWarmSession(session, at: key)
-        detachedSessionURLs.remove(key)
-        if let prompt = missingFilePrompt,
+        registry.setDetached(false, for: key)
+        if let prompt = windowState.missingFilePrompt,
            exactFileURLSpellingMatches(prompt.fileURL, key)
         {
-            missingFilePrompt = nil
+            windowState.missingFilePrompt = nil
         }
         recordKnownDiskText(file.text, for: key)
         setCurrentDocument(session)
@@ -213,7 +240,7 @@ extension AppState {
         refreshWorkspaceWatcherEventFilter()
         clearPromptsNotMatchingCurrentDocument()
         restoreRecoveryPrompt(for: session)
-        if indeterminateSessionWrites[ObjectIdentifier(session)] != nil {
+        if registry.table[session: ObjectIdentifier(session)].indeterminateWrite != nil {
             refreshIndeterminateFileWriteReconciliation(for: session)
         }
         observeCurrentDocument()
@@ -222,7 +249,7 @@ extension AppState {
     }
 
     func handleSessionAccess(url: URL, isDirty: Bool) {
-        let evictions = sessionPolicy.access(
+        let evictions = registry.sessionPolicy.access(
             url,
             isDirty: isDirty,
             protectedURLs: protectedSessionURLs(),
@@ -251,7 +278,7 @@ extension AppState {
 
     func rememberLastOpenedFile(_ url: URL) {
         do {
-            try lastOpenedFileStore.save(url)
+            try registry.lastOpenedFileStore.save(url)
         } catch {
             present(error, title: "Could Not Remember Last File")
         }
@@ -259,10 +286,10 @@ extension AppState {
 
     func rememberRecentItem(_ url: URL) {
         do {
-            try recentItemStore.save(url)
-            recentItemURLs = try recentItemStore.restore()
+            try registry.recentItemStore.save(url)
+            registry.recentItemURLs = try registry.recentItemStore.restore()
         } catch {
-            recentItemURLs = (try? recentItemStore.restore()) ?? recentItemURLs
+            registry.recentItemURLs = (try? registry.recentItemStore.restore()) ?? registry.recentItemURLs
         }
     }
 }

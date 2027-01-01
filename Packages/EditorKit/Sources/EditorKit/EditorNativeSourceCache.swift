@@ -12,7 +12,7 @@ final class EditorNativeSourceCache {
     }
 
     private weak var storage: NSTextStorage?
-    private var observer: CoordinatorNotificationObserver?
+    private var observer: NotificationToken?
     private var source: String?
     private var sourceLength = 0
     private var edit: Edit?
@@ -31,6 +31,10 @@ final class EditorNativeSourceCache {
             incrementalCopies += 1
         } else {
             source = ExactSourceText.nativeCopy(of: storage.mutableString)
+            assert(
+                source.map { $0.utf16.count == storage.length } ?? true,
+                "Later edits are spliced in at storage offsets, so a copy of another length misplaces them"
+            )
         }
         sourceLength = storage.length
         edit = nil
@@ -45,7 +49,7 @@ final class EditorNativeSourceCache {
     private func observe(_ storage: NSTextStorage) {
         invalidate()
         self.storage = storage
-        observer = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+        observer = NotificationToken(NotificationCenter.default.addObserver(
             forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.recordEdit() }

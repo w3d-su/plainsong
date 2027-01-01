@@ -52,7 +52,10 @@ final class WindowStatePartitionWiringAppTests: XCTestCase {
         XCTAssertEqual(authority.count, 12)
         XCTAssertEqual(Set(authority.map(\.line)).count, 12, "Each report names its own hooked property")
         XCTAssertEqual(recorder.reports.count, 12)
-        XCTAssertTrue(recorder.reports.allSatisfy { $0.fileID == "Plainsong/AppDocumentRegistry.swift" })
+        XCTAssertTrue(recorder.reports.allSatisfy {
+            $0.fileID == "Plainsong/AppDocumentRegistry.swift"
+                || $0.fileID == "PlainsongTests/AppStateTestCompatibility.swift"
+        })
     }
 
     func testUnwiredRootContextReportsItsExportInput() throws {

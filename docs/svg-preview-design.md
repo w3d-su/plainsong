@@ -74,7 +74,9 @@ checks the original bytes, off the main actor:
 - Rejects: `script`, `foreignObject`, `iframe`, `object`, `embed`, `handler`,
   `listener`; any attribute named `on*`; any `href`/`xlink:href`/`src` that is not a
   same-document fragment (`#id`); `<style>` text or `style` attributes containing
-  `@import` or `url(` other than `url(#id)`; SMIL elements targeting `href`.
+  `@import` or `url(` other than `url(#id)`; SMIL elements targeting `href`; `xml:base`;
+  elements in the XHTML namespace. Elements in other foreign namespaces are editor metadata and
+  stay admitted.
 - Caps: ≤ 50,000 elements and depth ≤ 256 [owner: initial numbers, tuned by S6].
 
 Accepted files are served **byte-for-byte unchanged** with `Content-Type:

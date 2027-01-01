@@ -5,16 +5,23 @@ public enum MDXImportParser {
         CompletionDocument(text: text, headings: false, imports: true).componentNames
     }
 
-    /// Validate the entire import clause before suggesting any of its local names.
-    static func names(on line: Substring) -> [String] {
-        var tokens = ImportTokens(rest: line)
-        guard tokens.next() == "import", let locals = bindingsBeforeFrom(in: &tokens),
-              let module = tokens.next(), isString(module) else { return [] }
+    /// Validate the entire import clause before suggesting any of its local names. Returns `nil` when
+    /// the text ends inside a statement that is valid so far, which the next line may continue.
+    static func names(in statement: Substring) -> [String]? {
+        var tokens = ImportTokens(rest: statement)
+        guard tokens.next() == "import" else { return [] }
+        guard let locals = bindingsBeforeFrom(in: &tokens), let module = tokens.next(), isString(module)
+        else { return tokens.ranOut ? nil : [] }
         return locals.compactMap { name in
             guard let first = name.unicodeScalars.first,
                   CharacterSet.uppercaseLetters.contains(first) else { return nil }
             return String(name)
         }
+    }
+
+    static func startsImport(_ line: Substring) -> Bool {
+        var tokens = ImportTokens(rest: line)
+        return tokens.next() == "import"
     }
 
     private static func bindingsBeforeFrom(in tokens: inout ImportTokens) -> [Substring]? {
@@ -88,6 +95,9 @@ public enum MDXImportParser {
 /// After an unterminated string there are no more tokens.
 private struct ImportTokens {
     private var rest: Substring
+    /// Whether a token was asked for after the last one, rather than after an unterminated string.
+    private(set) var ranOut = false
+    private var isBroken = false
 
     init(rest: Substring) {
         self.rest = rest
@@ -95,11 +105,15 @@ private struct ImportTokens {
 
     mutating func next() -> Substring? {
         rest = rest.drop(while: \.isWhitespace)
-        guard let first = rest.first else { return nil }
+        guard let first = rest.first else {
+            ranOut = !isBroken
+            return nil
+        }
         let end: Substring.Index
         if first == "'" || first == "\"" {
             guard let close = closingQuote(first) else {
                 rest = rest[rest.endIndex...]
+                isBroken = true
                 return nil
             }
             end = rest.index(after: close)

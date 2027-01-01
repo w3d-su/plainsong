@@ -107,8 +107,8 @@ extension EditorFindHostedGateTests {
             self.designateKeyWindow(newer.window, in: older.group)
         }
         try await assertPreparingReplaceAllDropped(newer, by: "its editor installation revoked and restored") {
-            let installation = try XCTUnwrap(self.editorCoordinator(in: newer.window)?
-                .currentDocumentBindingInstallation)
+            let installation =
+                try XCTUnwrap(self.editorCoordinator(in: newer.window)?.currentDocumentBindingInstallation)
             let binding = app.editorDocumentBinding(for: session)
             binding.onLifecycle(.revoked(installation))
             binding.onLifecycle(.installed(installation))

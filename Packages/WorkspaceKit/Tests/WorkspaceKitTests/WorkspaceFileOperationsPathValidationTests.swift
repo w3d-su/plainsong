@@ -2,6 +2,22 @@
 import XCTest
 
 final class WorkspaceFileOperationsPathValidationTests: XCTestCase {
+    func testCreateRefusesANameOverTheFileSystemLimitAndLeavesNothingBehind() throws {
+        let root = try makeTemporaryDirectory()
+        let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
+        let longest = String(repeating: "\u{4E2D}", count: 255)
+        func create(_ name: String) -> WorkspaceItemCreationOutcome {
+            WorkspaceFileOperations().createFile(
+                named: name, inDirectoryRelativePath: "",
+                rootAuthority: authority, expectingDirectory: authority.directoryMutationExpectation
+            )
+        }
+
+        XCTAssertEqual(create(longest + "\u{4E2D}"), .notCreated(.invalidName))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        guard case .createdAndDurable = create(longest) else { return XCTFail("255 units are allowed") }
+    }
+
     func testCreateRejectsNamesThatAreNotSingleFilenameComponents() throws {
         let operations = WorkspaceFileOperations()
 

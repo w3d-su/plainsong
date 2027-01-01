@@ -3,81 +3,75 @@ import Foundation
 import MarkdownCore
 import SwiftUI
 
+struct AppEditorDocumentBinding {
+    let id: EditorDocumentBindingID
+    let text: Binding<String>
+    let onLifecycle: (EditorDocumentBindingLifecycleEvent) -> Void
+    let sourceContract: EditorDocumentSourceContract
+}
+
 @MainActor
 extension AppState {
+    var editorInstallationWindows: [EditorDocumentBindingInstallation: RegisteredWindowState] {
+        get { registry.editorInstallationWindows }
+        _modify { yield &registry.editorInstallationWindows }
+    }
+
+    var supersededEditorWriterInstallations: Set<EditorDocumentBindingInstallation> {
+        get { registry.supersededEditorWriterInstallations }
+        _modify { yield &registry.supersededEditorWriterInstallations }
+    }
+
+    // swiftlint:disable:next function_body_length
     func editorDocumentBinding(for session: DocumentSession) -> AppEditorDocumentBinding {
-        let sessionIdentity = ObjectIdentifier(session)
+        let id = ObjectIdentifier(session)
         let bindingID: EditorDocumentBindingID
         if let existing = registeredEditorDocumentBindingID(for: session) {
             bindingID = existing
         } else {
-            if let staleID = editorDocumentBindingIDs[sessionIdentity] {
-                editorDocumentBindingSessions[staleID] = nil
-            }
+            if let staleID = registry.table[session: id]
+                .bindingID { registry.editorDocumentBindingSessions[staleID] = nil }
             bindingID = EditorDocumentBindingID()
-            editorDocumentBindingIDs[sessionIdentity] = bindingID
-            editorDocumentBindingSessions[bindingID] = session
+            registry.table[session: id].bindingID = bindingID
+            registry.editorDocumentBindingSessions[bindingID] = session
         }
 
         let lifecycle: (EditorDocumentBindingLifecycleEvent) -> Void = { [weak self, weak session] event in
             guard let self, let session else { return }
-            handleEditorDocumentBindingLifecycle(
-                event,
-                session: session,
-                bindingID: bindingID
-            )
+            handleEditorDocumentBindingLifecycle(event, session: session, bindingID: bindingID)
         }
         let sourceContract = EditorDocumentSourceContract(
             bindingID: bindingID,
             snapshot: { [weak session] in
-                guard let session else {
-                    return EditorDocumentSourceSnapshot(source: "", revision: -1)
-                }
-                return EditorDocumentSourceSnapshot(
-                    source: session.text,
-                    revision: session.version
-                )
+                session.map { EditorDocumentSourceSnapshot(source: $0.text, revision: $0.version) }
+                    ?? EditorDocumentSourceSnapshot(source: "", revision: -1)
             },
             lifecycle: lifecycle,
             writer: { [weak self, weak session] event in
-                guard let self, let session else {
-                    return .rejected(EditorDocumentSourceSnapshot(
-                        source: "",
-                        revision: -1
-                    ))
-                }
-                return handleEditorDocumentWriter(
-                    event,
-                    session: session,
-                    bindingID: bindingID
-                )
+                guard let self, let session else { return .rejected(EditorDocumentSourceSnapshot(
+                    source: "",
+                    revision: -1
+                )) }
+                return handleEditorDocumentWriter(event, session: session, bindingID: bindingID)
             },
             pendingSource: { [weak self, weak session] event in
                 guard let self, let session else { return }
-                handleEditorPendingSource(
-                    event,
-                    session: session,
-                    bindingID: bindingID
-                )
+                handleEditorPendingSource(event, session: session, bindingID: bindingID)
             },
             publish: { [weak self, weak session] publication in
-                guard let self, let session else {
-                    return .rejected(EditorDocumentSourceSnapshot(source: "", revision: -1))
-                }
-                return publishEditorDocumentSource(
-                    publication,
-                    session: session,
-                    bindingID: bindingID
-                )
+                guard let self, let session else { return .rejected(EditorDocumentSourceSnapshot(
+                    source: "",
+                    revision: -1
+                )) }
+                return publishEditorDocumentSource(publication, session: session, bindingID: bindingID)
             },
             recordFullSourceComparison: { [weak self] kind in
-                guard let self else { return }
-                editorDocumentSourceFullComparisonCounts[kind, default: 0] += 1
+                self?.registry.editorDocumentSourceFullComparisonCounts[kind, default: 0] += 1
             },
-            registerSourceSynchronizer: { [weak self, weak session] installation, synchronizer in
+            registerSourceSynchronizer: { [weak self, weak session] installation, sync in
                 guard let self, let session else { return }
                 registerEditorDocumentSourceSynchronizer(
-                    synchronizer,
+                    sync,
                     installation: installation,
                     session: session,
                     expectedBindingID: bindingID
@@ -85,142 +79,74 @@ extension AppState {
             },
             unregisterSourceSynchronizer: { [weak self, weak session] installation in
                 guard let self, let session else { return }
-                unregisterEditorDocumentSourceSynchronizer(
-                    installation: installation,
-                    session: session
-                )
+                unregisterEditorDocumentSourceSynchronizer(installation: installation, session: session)
             }
         )
-
         return AppEditorDocumentBinding(
-            id: bindingID,
-            // The setter intentionally carries no mutation authority. EditorKit invokes
-            // it only after the exact publication callback succeeds so its local
-            // highlight revision advances; the App model was already updated above.
-            text: Binding(get: { session.text }, set: { _ in }),
-            onLifecycle: lifecycle,
-            sourceContract: sourceContract
+            id: bindingID, text: Binding(get: { session.text }, set: { _ in }),
+            onLifecycle: lifecycle, sourceContract: sourceContract
         )
     }
 
     func publishEditorDocumentSource(
-        _ publication: EditorDocumentSourcePublication,
-        session: DocumentSession,
-        bindingID: EditorDocumentBindingID
+        _ publication: EditorDocumentSourcePublication, session: DocumentSession, bindingID: EditorDocumentBindingID
     ) -> EditorDocumentSourcePublicationResult {
-        let currentSnapshot = EditorDocumentSourceSnapshot(
-            source: session.text,
-            revision: session.version
-        )
-        let sessionIdentity = ObjectIdentifier(session)
+        let current = EditorDocumentSourceSnapshot(source: session.text, revision: session.version)
         guard publication.installation.bindingID == bindingID,
-              editorBindingInstallations[publication.installation] === session,
-              editorWriterInstallations[sessionIdentity] == publication.installation,
-              isAuthorizedEditorDocumentBinding(
-                  publication.installation,
-                  session: session
-              ),
-              canPublishEditorSourceDuringExternalResolution(
-                  publication.installation,
-                  session: session
-              ),
+              registry.editorBindingInstallations[publication.installation] === session,
+              registry.table[session: ObjectIdentifier(session)].writerInstallation == publication.installation,
+              isAuthorizedEditorDocumentBinding(publication.installation, session: session),
+              canPublishEditorSourceDuringExternalResolution(publication.installation, session: session),
               publication.base.revision <= session.version
-        else {
-            return .rejected(currentSnapshot)
-        }
+        else { return .rejected(current) }
 
-        let acceptedSource: String
-        let sourceWasReconciled: Bool
+        let reconciled: Bool
         if publication.base.revision == session.version {
-            acceptedSource = publication.source
-            sourceWasReconciled = false
-            applyAuthorizedEditorText(acceptedSource, to: session)
+            reconciled = false
+            applyAuthorizedEditorText(publication.source, to: session)
         } else {
-            editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0] += 1
-            guard let reconciled = ExactSourceText.reconciling(
-                base: publication.base.source,
-                current: session.text,
-                proposed: publication.source
-            ) else {
-                return .rejected(currentSnapshot)
-            }
-            acceptedSource = reconciled
-            sourceWasReconciled = true
-            if !ExactSourceText.matches(acceptedSource, session.text) {
-                applyDocumentText(acceptedSource, to: session)
-            }
+            registry.editorDocumentSourceFullComparisonCounts[.applicationSource, default: 0] += 1
+            guard let merged = ExactSourceText.reconciling(
+                base: publication.base.source, current: session.text, proposed: publication.source
+            ) else { return .rejected(current) }
+            reconciled = true
+            if !ExactSourceText.matches(merged, session.text) { applyDocumentText(merged, to: session) }
         }
         return .accepted(
-            EditorDocumentSourceSnapshot(
-                source: session.text,
-                revision: session.version
-            ),
-            sourceWasReconciled: sourceWasReconciled
+            EditorDocumentSourceSnapshot(source: session.text, revision: session.version),
+            sourceWasReconciled: reconciled
         )
     }
 
     func handleEditorDocumentBindingLifecycle(
-        _ event: EditorDocumentBindingLifecycleEvent,
-        session: DocumentSession,
-        bindingID: EditorDocumentBindingID
+        _ event: EditorDocumentBindingLifecycleEvent, session: DocumentSession, bindingID: EditorDocumentBindingID
     ) {
         switch event {
-        case let .installed(installation):
-            installEditorDocumentBinding(
-                installation,
-                session: session,
-                expectedBindingID: bindingID
-            )
-        case let .revoked(installation):
-            revokeEditorDocumentBinding(
-                installation,
-                session: session,
-                expectedBindingID: bindingID
-            )
+        case let .installed(inst): installEditorDocumentBinding(inst, session: session, expectedBindingID: bindingID)
+        case let .revoked(inst): revokeEditorDocumentBinding(inst, session: session, expectedBindingID: bindingID)
         }
     }
 
     func handleEditorDocumentWriter(
-        _ event: EditorDocumentWriterEvent,
-        session: DocumentSession,
-        bindingID: EditorDocumentBindingID
+        _ event: EditorDocumentWriterEvent, session: DocumentSession, bindingID: EditorDocumentBindingID
     ) -> EditorDocumentWriterEventResult {
         switch event {
-        case let .activate(installation, baseSnapshot):
-            activateEditorDocumentWriter(
-                installation,
-                baseSnapshot: baseSnapshot,
-                session: session,
-                expectedBindingID: bindingID
-            )
-        case let .release(installation):
-            if releaseEditorDocumentWriter(
-                installation,
-                session: session,
-                expectedBindingID: bindingID
-            ) {
-                .released
-            } else {
-                .releaseRejected
-            }
+        case let .activate(inst, base):
+            activateEditorDocumentWriter(inst, baseSnapshot: base, session: session, expectedBindingID: bindingID)
+        case let .release(inst):
+            releaseEditorDocumentWriter(inst, session: session, expectedBindingID: bindingID)
+                ? .released
+                : .releaseRejected
         }
     }
 
     func handleEditorPendingSource(
-        _ event: EditorDocumentPendingSourceEvent,
-        session: DocumentSession,
-        bindingID: EditorDocumentBindingID
+        _ event: EditorDocumentPendingSourceEvent, session: DocumentSession, bindingID: EditorDocumentBindingID
     ) {
         switch event {
-        case let .began(installation):
-            beginEditorPendingSource(
-                installation,
-                session: session,
-                expectedBindingID: bindingID
-            )
-        case let .synchronized(installation), let .abandoned(installation):
-            endEditorPendingSource(
-                installation,
+        case let .began(inst): beginEditorPendingSource(inst, session: session, expectedBindingID: bindingID)
+        case let .synchronized(inst), let .abandoned(inst): endEditorPendingSource(
+                inst,
                 session: session,
                 expectedBindingID: bindingID
             )
@@ -233,78 +159,60 @@ extension AppState {
         // write stays fenced. Non-current detached sessions still require an exact
         // retirement lease before an editor installation can publish.
         if registry.isShownByAnyWindow(session) { return true }
-        guard let fileURL = sessionStateURL(for: session) else { return false }
-        guard !detachedSessionURLs.contains(fileURL) else { return false }
-        return registry.isWarmSession(session, at: fileURL)
+        guard let url = sessionStateURL(for: session), !registry.table[url: url].isDetached else { return false }
+        return registry.isWarmSession(session, at: url)
     }
 
     func removeEditorDocumentBindingRegistration(for session: DocumentSession) {
-        guard let bindingID = registeredEditorDocumentBindingID(for: session) else { return }
-        removeEditorDocumentBindingRegistration(for: session, bindingID: bindingID)
+        if let id = registeredEditorDocumentBindingID(for: session) {
+            removeEditorDocumentBindingRegistration(for: session, bindingID: id)
+        }
     }
 
-    func removeEditorDocumentBindingRegistration(
-        for session: DocumentSession,
-        bindingID: EditorDocumentBindingID
-    ) {
-        let sessionIdentity = ObjectIdentifier(session)
-        guard editorDocumentBindingIDs[sessionIdentity] == bindingID,
-              editorDocumentBindingSessions[bindingID] === session
-        else {
-            return
-        }
-
-        editorDocumentBindingIDs[sessionIdentity] = nil
-        editorDocumentBindingSessions[bindingID] = nil
-        editorDocumentSourceSynchronizers = editorDocumentSourceSynchronizers.filter { installation, _ in
-            installation.bindingID != bindingID
+    func removeEditorDocumentBindingRegistration(for session: DocumentSession, bindingID: EditorDocumentBindingID) {
+        let id = ObjectIdentifier(session)
+        guard registry.table[session: id].bindingID == bindingID,
+              registry.editorDocumentBindingSessions[bindingID] === session else { return }
+        registry.table[session: id].bindingID = nil
+        registry.editorDocumentBindingSessions[bindingID] = nil
+        registry.editorDocumentSourceSynchronizers = registry.editorDocumentSourceSynchronizers.filter {
+            $0.key.bindingID != bindingID
         }
         releaseUnreferencedSessionOwnership(for: session)
     }
 
     func isRetiredEditorSession(_ session: DocumentSession) -> Bool {
-        retiredEditorDocumentSessions.values.contains { $0.session === session }
+        registry.table.urls.values.contains { $0.retiredSession?.session === session }
     }
 
     func finishRetiredEditorDocumentSessionIfPossible(for session: DocumentSession) {
-        guard let canonicalURL = retiredCanonicalURL(for: session) else { return }
-        finishRetiredEditorDocumentSessionIfPossible(canonicalURL)
+        if let url = retiredCanonicalURL(for: session) { finishRetiredEditorDocumentSessionIfPossible(url) }
     }
 
-    func liveEditorDocumentBindingInstallations(
-        for session: DocumentSession
-    ) -> Set<EditorDocumentBindingInstallation> {
-        Set(editorBindingInstallations.compactMap { installation, owner in
-            owner === session ? installation : nil
-        })
+    func liveEditorDocumentBindingInstallations(for session: DocumentSession)
+        -> Set<EditorDocumentBindingInstallation>
+    {
+        Set(registry.editorBindingInstallations.compactMap { $0.value === session ? $0.key : nil })
     }
 
-    func isEditorDocumentBindingInstalled(
-        _ bindingID: EditorDocumentBindingID,
-        session: DocumentSession
-    ) -> Bool {
-        editorBindingInstallations.contains { installation, owner in
-            owner === session && installation.bindingID == bindingID
-        }
+    func isEditorDocumentBindingInstalled(_ bindingID: EditorDocumentBindingID, session: DocumentSession) -> Bool {
+        registry.editorBindingInstallations.contains { $0.value === session && $0.key.bindingID == bindingID }
     }
 
     func hasPendingEditorSource(for session: DocumentSession) -> Bool {
-        pendingEditorSourceInstallations.values.contains { $0 === session }
+        registry.pendingEditorSourceInstallations.values.contains { $0 === session }
     }
 
     func registerEditorDocumentSourceSynchronizer(
         _ synchronizer: @escaping EditorDocumentSourceSynchronizer,
-        installation: EditorDocumentBindingInstallation,
-        session: DocumentSession,
+        installation: EditorDocumentBindingInstallation, session: DocumentSession,
         expectedBindingID: EditorDocumentBindingID
     ) {
         guard installation.bindingID == expectedBindingID,
-              editorBindingInstallations[installation] === session,
+              registry.editorBindingInstallations[installation] === session,
               isRegisteredEditorDocumentBinding(expectedBindingID, session: session)
-        else {
-            return
-        }
-        editorDocumentSourceSynchronizers[installation] = synchronizer
+        else { return }
+        registry.editorDocumentSourceSynchronizers[installation] = synchronizer
         synchronizePendingExternalReloadIfPossible(for: session)
     }
 
@@ -312,15 +220,65 @@ extension AppState {
         installation: EditorDocumentBindingInstallation,
         session: DocumentSession
     ) {
-        guard editorBindingInstallations[installation] === session else { return }
-        editorDocumentSourceSynchronizers[installation] = nil
+        guard registry.editorBindingInstallations[installation] === session else { return }
+        registry.editorDocumentSourceSynchronizers[installation] = nil
         synchronizePendingExternalReloadIfPossible(for: session)
     }
-}
 
-struct AppEditorDocumentBinding {
-    let id: EditorDocumentBindingID
-    let text: Binding<String>
-    let onLifecycle: (EditorDocumentBindingLifecycleEvent) -> Void
-    let sourceContract: EditorDocumentSourceContract
+    /// Adoption, installation, and teardown only. Publication still checks the one
+    /// registry writer in O(1); no window enumeration is added to a keystroke.
+    func transferEditorWriterForAdoption(of session: DocumentSession) {
+        let id = ObjectIdentifier(session)
+        var ownLive: [EditorDocumentBindingInstallation] = []
+        for (installation, owner) in registry.editorBindingInstallations where owner === session {
+            guard let ownerWindow = editorInstallationWindows[installation]?.window else { continue }
+            if ownerWindow === windowState {
+                ownLive.append(installation)
+            } else {
+                supersededEditorWriterInstallations.insert(installation)
+                if registry.table[session: id]
+                    .writerInstallation == installation { registry.table[session: id].writerInstallation = nil }
+            }
+        }
+        for installation in ownLive {
+            supersededEditorWriterInstallations.remove(installation)
+        }
+        if registry.table[session: id].writerInstallation == nil,
+           ownLive.count == 1 { registry.table[session: id].writerInstallation = ownLive[0] }
+    }
+
+    /// A released writer can reactivate or retry a stale revision until its binding
+    /// is revoked. Restore an earlier window only after the last eligible binding leaves.
+    func restoreShownWriterIfUnowned(_ session: DocumentSession) {
+        let id = ObjectIdentifier(session)
+        guard registry.table[session: id].writerInstallation == nil else { return }
+        let installed = registry.editorBindingInstallations.filter { $0.value === session }
+        guard installed.keys.allSatisfy(supersededEditorWriterInstallations.contains) else { return }
+        let shown = installed.compactMap { installation, _ -> (EditorDocumentBindingInstallation, ObjectIdentifier)? in
+            guard let window = editorInstallationWindows[installation]?.window,
+                  window.shownSession === session else { return nil }
+            return (installation, ObjectIdentifier(window))
+        }
+        guard Set(shown.map(\.1)).count == 1, let installation = shown.first?.0 else { return }
+        for (candidate, _) in shown {
+            supersededEditorWriterInstallations.remove(candidate)
+        }
+        registry.table[session: id].writerInstallation = installation
+        assertSingleCrossWindowEditorInstallation(for: session)
+    }
+
+    func assertSingleCrossWindowEditorInstallation(for session: DocumentSession) {
+        #if DEBUG
+            var windows: Set<ObjectIdentifier> = []
+            for (installation, owner) in registry.editorBindingInstallations where owner === session {
+                guard !supersededEditorWriterInstallations.contains(installation),
+                      let window = editorInstallationWindows[installation]?.window
+                else { continue }
+                windows.insert(ObjectIdentifier(window))
+            }
+            if windows.count > 1 {
+                assertionFailure("A session has non-superseded editor installations in \(windows.count) windows")
+            }
+        #endif
+    }
 }

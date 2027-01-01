@@ -6,9 +6,7 @@ struct CompletionContext {
         case emoji, language, frontmatter, component, snippet
     }
 
-    let source: Source
-    let query: String
-    let replacementRange: NSRange
+    let source: Source, query: String, replacementRange: NSRange
 
     static func content(of prefix: String) -> Substring {
         let indent = MarkdownTextEditingSupport.leadingWhitespaceLength(in: prefix)
@@ -19,60 +17,82 @@ struct CompletionContext {
     /// after a backtick marker makes the run inline code (CommonMark §4.5).
     static func fenceInfo(in content: Substring) -> Substring? {
         guard let marker = content.first, marker == "`" || marker == "~" else { return nil }
-        let run = content.prefix { $0 == marker }
-        let query = content[run.endIndex...]
+        let run = content.prefix { $0 == marker }, query = content[run.endIndex...]
         guard run.count >= 3, marker == "~" || !query.contains("`") else { return nil }
         return query.contains(where: \.isWhitespace) ? nil : query
     }
 
+    /// Reads the current line first, so the common miss never scans the document.
     static func find(in text: String, prefix: String, cursor: Int, workspace: CompletionWorkspace) -> Self? {
-        func context(_ source: Source, replacing suffix: Substring, skipping count: Int = 0) -> Self {
-            let length = suffix.utf16.count
-            return Self(source: source, query: String(suffix.dropFirst(count)),
-                        replacementRange: NSRange(location: cursor - length, length: length))
-        }
+        let content = content(of: prefix), lineStart = cursor - prefix.utf16.count
+        let fence = fenceInfo(in: CodeFenceEditing.prefixAfterDocumentBOM(prefix, endingAt: cursor)
+            .map { Self.content(of: $0) } ?? content)
+        let isKey = content.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        let block = inline(prefix, cursor: cursor, isMDX: workspace.currentFileKind == .mdx)
+            ?? (content.allSatisfy { "#>-".contains($0) } ? Self(.snippet, replacing: content, before: cursor) : nil)
+        guard fence != nil || isKey || block != nil else { return nil }
 
+        // YAML frontmatter offers keys only, and fenced code offers nothing.
+        if let yaml = MarkdownFenceScanner.frontmatter(in: text), yaml.format == .yaml,
+           NSLocationInRange(cursor, yaml.contentRange)
+        { return isKey ? Self(.frontmatter, replacing: content, before: cursor) : nil }
+        if let fence, MarkdownFenceScanner.canStartFence(in: text, lineStart: lineStart, indentation: .anyWhitespace) {
+            return Self(.language, replacing: fence, before: cursor)
+        }
+        // A marker left of the cursor puts it in the info string; one to its right does not count yet.
+        let startsFence = content.hasPrefix("```") || content.hasPrefix("~~~")
+        return MarkdownFenceScanner.isInsideFence(in: text, before: startsFence ? cursor : lineStart) ? nil : block
+    }
+
+    init(source: Source, query: String, replacementRange: NSRange) {
+        self.source = source
+        self.query = query
+        self.replacementRange = replacementRange
+    }
+
+    private init(_ source: Source, replacing suffix: Substring, before cursor: Int, skipping count: Int = 0) {
+        let length = suffix.utf16.count
+        self.init(source: source, query: String(suffix.dropFirst(count)),
+                  replacementRange: NSRange(cursor - length, length))
+    }
+
+    private static func inline(_ prefix: String, cursor: Int, isMDX: Bool) -> Self? {
         if let destination = prefix.range(of: "](", options: .backwards) {
             let query = prefix[destination.upperBound...]
-            let label = prefix[..<destination.lowerBound]
             if !query.contains(where: { $0.isWhitespace || $0 == ")" }) {
-                let image = label.lastIndex(of: "[").map { label[..<$0].last == "!" } ?? false
-                let dotSlash = query.hasPrefix("./")
-                let source = Source.destination(image: image, dotSlash: dotSlash)
-                return context(source, replacing: query, skipping: dotSlash ? 2 : 0)
+                let dotSlash = query.hasPrefix("./"), image = isImage(label: prefix[..<destination.lowerBound])
+                return Self(.destination(image: image, dotSlash: dotSlash), replacing: query, before: cursor,
+                            skipping: dotSlash ? 2 : 0)
             }
         }
-        if let colon = prefix.lastIndex(of: ":"),
-           prefix[colon...].dropFirst().allSatisfy({ $0.isLetter || $0.isNumber || "_-+".contains($0) })
-        {
-            return context(.emoji, replacing: prefix[colon...], skipping: 1)
+        // Two characters after the colon, and none straight after an ASCII letter or digit, so URLs,
+        // times, `key:` and a finished `:smile:` stay quiet while `cell|:sm` and `你好:sm` offer emoji.
+        if let colon = prefix.lastIndex(of: ":"), !endsWithASCIIWordCharacter(prefix[..<colon]) {
+            let query = prefix[colon...].dropFirst()
+            if query.count >= 2, query.allSatisfy({ $0.isLetter || $0.isNumber || "_-+".contains($0) }) {
+                return Self(.emoji, replacing: prefix[colon...], before: cursor, skipping: 1)
+            }
         }
-
-        let content = content(of: prefix)
-        let fenceContent = CodeFenceEditing.prefixAfterDocumentBOM(prefix, endingAt: cursor)
-            .map { Self.content(of: $0) } ?? content
-        if let query = fenceInfo(in: fenceContent),
-           MarkdownFenceScanner.canStartFence(
-               in: text, lineStart: cursor - prefix.utf16.count, indentation: .anyWhitespace
-           )
-        {
-            return context(.language, replacing: query)
-        }
-        if content.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }),
-           let block = MarkdownFenceScanner.frontmatter(in: text), block.format == .yaml,
-           NSLocationInRange(cursor, block.contentRange)
-        {
-            return context(.frontmatter, replacing: content)
-        }
-        if let angle = prefix.lastIndex(of: "<"), workspace.currentFileKind == .mdx {
+        if isMDX, let angle = prefix.lastIndex(of: "<") {
             let query = prefix[angle...].dropFirst()
-            if query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }),
-               MarkdownFenceScanner.openFence(in: text, before: cursor) == nil
-            {
-                return context(.component, replacing: query)
+            if query.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }) {
+                return Self(.component, replacing: query, before: cursor)
             }
         }
-        guard content.allSatisfy({ "#>-".contains($0) }) else { return nil }
-        return context(.snippet, replacing: content)
+        return nil
+    }
+
+    private static func endsWithASCIIWordCharacter(_ text: Substring) -> Bool {
+        text.last.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false
+    }
+
+    /// Whether the `[` matching the label's end follows a `!`, past nested brackets in the alt text.
+    private static func isImage(label: Substring) -> Bool {
+        var depth = 1
+        for index in label.indices.reversed() {
+            if label[index] == "]" { depth += 1 } else if label[index] == "[" { depth -= 1 }
+            if depth == 0 { return label[..<index].last == "!" }
+        }
+        return false
     }
 }

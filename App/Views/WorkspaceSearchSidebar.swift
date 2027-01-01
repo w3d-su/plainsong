@@ -39,8 +39,7 @@ private struct WorkspaceSearchSidebarContent: View {
     /// Cancelable attempt ownership is deliberately non-published: scheduling focus from a
     /// mount/update callback must not mutate SwiftUI view state during that update.
     @StateObject private var focusAttemptController = WorkspaceSearchFocusAttemptController()
-    @StateObject private var resultsFocusRestorationController =
-        WorkspaceSearchFocusAttemptController()
+    @StateObject private var resultsFocusRestorationController = WorkspaceSearchFocusAttemptController()
     @StateObject private var resultsKeyRouter = WorkspaceSearchKeyRouterController()
     /// Selected match row stays view-local (activation uses retained search payload lookup).
     @State private var selectedResultRowID: WorkspaceSearchResultRowID?
@@ -78,19 +77,31 @@ private struct WorkspaceSearchSidebarContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                queryField
-                optionToggles
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
+            queryField
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
 
             WorkspaceSearchResultsList(
-                presentation: resultsPresentation,
+                presentation: presentationMemoValue,
+                queryGeneration: searchStore.state.queryGeneration,
                 selectedRowID: resultsSelectionBinding,
                 isResultsFocused: $isResultsFocused,
                 keyRouter: resultsKeyRouter,
+                onActivateRow: { [appState] rowID in
+                    guard let lookup = WorkspaceSearchResultsPresenter.activationLookup(
+                        rowID: rowID, searchState: searchStore.state
+                    ) else { return false }
+                    return appState.activateWorkspaceSearchResult(
+                        context: lookup.context, fileResult: lookup.fileResult, match: lookup.match
+                    )
+                },
+                onRetrySearch: { [appState] in
+                    if searchStore.state.activeQuery != nil {
+                        appState.restartActiveWorkspaceSearchWithFreshOverlays()
+                    } else {
+                        appState.publishWorkspaceSearchQueryFromUI()
+                    }
+                },
                 onEscapeToQueryField: { focusQueryFieldFromResults() },
                 onFocusTraversal: { cancelResultsToQueryHandoffForTraversal() },
                 onActivationResolved: { restoreResultsFocusAfterActivation($0) },
@@ -105,105 +116,61 @@ private struct WorkspaceSearchSidebarContent: View {
             scheduleFocusAttempt()
             publishKeyboardSmokeProbe()
         }
-        .task(id: appState.workspaceSearchUI.focusRequestID) {
+        .task(id: appState.windowState.workspaceSearchUI.focusRequestID) {
             await Task.yield()
             scheduleFocusAttempt()
         }
-        .onDisappear {
-            resultsFocusLifecycleEpoch &+= 1
-            resultsFocusIntentToken &+= 1
+        .onDisappear { handleDisappear() }
+        .onChange(of: appState.windowState.workspaceSearchUI.focusRequestID) { _, _ in
             setResultsToQueryHandoffPending(false)
-            isResultsRoutingReady = false
-            focusAttemptController.cancel()
-            resultsFocusRestorationController.cancel()
-        }
-        .onChange(of: appState.workspaceSearchUI.focusRequestID) { _, newRequestID in
-            handleFocusRequestChange(newRequestID)
-        }
-        .onChange(of: windowKeyState.keyEpoch) { _, _ in
-            scheduleFocusAttempt()
-        }
-        .onChange(of: windowKeyState.searchFieldMountEpoch) { _, _ in
-            // Owned field registered after `.files → .search` without a key change.
-            scheduleFocusAttempt()
-        }
-        .onChange(of: appState.workspaceSearchFocusKeyEpoch) { _, _ in
-            scheduleFocusAttempt()
-        }
-        .onChange(of: searchStore.state.queryGeneration) { _, _ in
-            cancelResultsToQueryHandoff()
-            selectedResultRowID = nil
             lowerResultsFocus()
-            refreshResultsPresentationMemo()
+            scheduleFocusAttempt()
+        }
+        .onChange(of: windowKeyState.keyEpoch) { _, _ in scheduleFocusAttempt() }
+        .onChange(of: windowKeyState.searchFieldMountEpoch) { _, _ in scheduleFocusAttempt() }
+        .onChange(of: appState.windowState.workspaceSearchFocusKeyEpoch) { _, _ in scheduleFocusAttempt() }
+        .onChange(of: searchStore.state.queryGeneration) { _, _ in
+            resetSelectionForNewQuery()
         }
         .onChange(of: isResultsFocused) { _, _ in
             publishKeyboardSmokeProbe()
-            Task { @MainActor in
-                refreshDebugFocusSurface()
-            }
+            Task { @MainActor in refreshDebugFocusSurface() }
         }
-        .onChange(of: selectedResultRowID) { _, _ in
-            publishKeyboardSmokeProbe()
-        }
+        .onChange(of: selectedResultRowID) { _, _ in publishKeyboardSmokeProbe() }
         .onChange(of: searchStore.state) { _, _ in
             refreshResultsPresentationMemo()
             dropStaleSelectionIfNeeded()
         }
-        .onChange(of: appState.workspaceSearchUI.queryText) { _, newValue in
-            // clearWorkspaceSearch does not advance queryGeneration; still drop selection.
-            if newValue.isEmpty {
-                cancelResultsToQueryHandoff()
-                selectedResultRowID = nil
-                lowerResultsFocus()
-            }
-            refreshResultsPresentationMemo()
+        .onChange(of: appState.windowState.workspaceSearchUI.queryText) { _, newValue in
+            if newValue.isEmpty { resetSelectionForNewQuery() } else { refreshResultsPresentationMemo() }
         }
-        .onChange(of: appState.canUseWorkspaceSearch) { _, _ in
-            refreshResultsPresentationMemo()
-        }
-        .onChange(of: appState.isWorkspaceSearchReady) { _, _ in
-            refreshResultsPresentationMemo()
-        }
+        .onChange(of: appState.canUseWorkspaceSearch) { _, _ in refreshResultsPresentationMemo() }
+        .onChange(of: appState.isWorkspaceSearchReady) { _, _ in refreshResultsPresentationMemo() }
         #if DEBUG
-        .overlay(alignment: .topLeading) {
-            ZStack {
-                Text("Workspace search focus \(debugFocusSurface)")
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("plainsong.debug.workspaceSearch.focusSurface")
-                    .accessibilityLabel("Workspace search focus \(debugFocusSurface)")
-                Text(
-                    "Workspace search reducer \(debugReducerSequence) \(debugReducerEvent)"
+            .overlay(alignment: .topLeading) {
+                WorkspaceSearchDebugOverlay(
+                    focusSurface: debugFocusSurface, reducerSequence: debugReducerSequence,
+                    reducerEvent: debugReducerEvent, activationSequence: debugActivationSequence,
+                    activationState: debugActivationState, escapeState: debugEscapeState
                 )
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("plainsong.debug.workspaceSearch.reducerEvent")
-                .accessibilityLabel(
-                    "Workspace search reducer \(debugReducerSequence) \(debugReducerEvent)"
-                )
-                Text(
-                    "Workspace search activation \(debugActivationSequence) "
-                        + debugActivationState
-                )
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("plainsong.debug.workspaceSearch.activation")
-                .accessibilityLabel(
-                    "Workspace search activation \(debugActivationSequence) "
-                        + debugActivationState
-                )
-                Text("Workspace search escape \(debugEscapeState)")
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityIdentifier("plainsong.debug.workspaceSearch.escape")
-                    .accessibilityLabel("Workspace search escape \(debugEscapeState)")
             }
-            .font(.system(size: 1))
-            .frame(width: 1, height: 1)
-            .opacity(0.001)
-            .allowsHitTesting(false)
-        }
         #endif
     }
 
-    private var resultsPresentation: WorkspaceSearchResultsPresentation {
-        presentationMemoValue
+    private func handleDisappear() {
+        resultsFocusLifecycleEpoch &+= 1
+        resultsFocusIntentToken &+= 1
+        setResultsToQueryHandoffPending(false)
+        isResultsRoutingReady = false
+        focusAttemptController.cancel()
+        resultsFocusRestorationController.cancel()
+    }
+
+    private func resetSelectionForNewQuery() {
+        cancelResultsToQueryHandoff()
+        selectedResultRowID = nil
+        lowerResultsFocus()
+        refreshResultsPresentationMemo()
     }
 
     /// List/button selection also claims the results keyboard surface so click-then-↑/↓
@@ -212,16 +179,12 @@ private struct WorkspaceSearchSidebarContent: View {
         Binding(
             get: { selectedResultRowID },
             set: { newValue in
-                let selectionChanged = newValue != selectedResultRowID
+                let changed = newValue != selectedResultRowID
                 selectedResultRowID = newValue
                 if newValue != nil {
-                    // A click is a newer results intent than an in-flight results→query
-                    // Escape. Stop that forced loop before it can reclaim the query field.
                     focusAttemptController.cancel()
                     setResultsToQueryHandoffPending(false)
-                    if selectionChanged {
-                        resultsFocusIntentToken &+= 1
-                    }
+                    if changed { resultsFocusIntentToken &+= 1 }
                     isResultsFocused = true
                     isResultsRoutingReady = resultsKeyRouter.requestFocus()
                 }
@@ -253,8 +216,7 @@ private struct WorkspaceSearchSidebarContent: View {
                 debugFocusSurface = "results"
             } else if let window = windowKeyState.window,
                       WorkspaceSearchFieldFocus.isSearchFieldFirstResponder(
-                          in: window,
-                          expectedField: windowKeyState.resolvedSearchField()
+                          in: window, expectedField: windowKeyState.resolvedSearchField()
                       )
             {
                 debugFocusSurface = "query"
@@ -267,7 +229,7 @@ private struct WorkspaceSearchSidebarContent: View {
     private func refreshResultsPresentationMemo() {
         let inputs = WorkspaceSearchResultsPresentationInputs(
             searchState: searchStore.state,
-            queryText: appState.workspaceSearchUI.queryText,
+            queryText: appState.windowState.workspaceSearchUI.queryText,
             canUseWorkspaceSearch: appState.canUseWorkspaceSearch,
             isWorkspaceSearchReady: appState.isWorkspaceSearchReady
         )
@@ -275,64 +237,30 @@ private struct WorkspaceSearchSidebarContent: View {
         presentationMemoInputs = inputs
         presentationMemoValue = WorkspaceSearchResultsPresenter.make(inputs, sections: sectionsCache)
     }
+}
 
-    private var queryField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            WorkspaceSearchQueryField(
-                text: queryTextBinding,
-                windowKeyState: windowKeyState,
-                isEnabled: appState.canUseWorkspaceSearch,
-                onMoveDownToResults: { moveDownFromQueryField() },
-                onEscapeToEditor: { escapeFromQueryFieldToEditor() },
-                onFocusTraversal: { cancelResultsToQueryHandoffForTraversal() }
-            )
-            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-
-            if !appState.workspaceSearchUI.queryText.isEmpty {
-                Button {
-                    appState.updateWorkspaceSearchQueryText("")
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(.quaternary))
+private extension WorkspaceSearchSidebarContent {
+    var queryField: some View {
+        WorkspaceSearchQueryHeader(
+            queryText: Binding(
+                get: { appState.windowState.workspaceSearchUI.queryText },
+                set: { appState.updateWorkspaceSearchQueryText($0) }
+            ),
+            matchCase: Binding(
+                get: { appState.windowState.workspaceSearchUI.matchCase },
+                set: { appState.setWorkspaceSearchMatchCase($0) }
+            ),
+            wholeWord: Binding(
+                get: { appState.windowState.workspaceSearchUI.wholeWord },
+                set: { appState.setWorkspaceSearchWholeWord($0) }
+            ),
+            windowKeyState: windowKeyState,
+            isEnabled: appState.canUseWorkspaceSearch,
+            onMoveDownToResults: { moveDownFromQueryField() },
+            onEscapeToEditor: { escapeFromQueryFieldToEditor() },
+            onFocusTraversal: { cancelResultsToQueryHandoffForTraversal() }
+        )
     }
-
-    private var optionToggles: some View {
-        HStack(spacing: 6) {
-            Toggle(isOn: matchCaseBinding) {
-                Text("Aa")
-                    .font(.system(.callout, design: .rounded).weight(.semibold))
-            }
-            .toggleStyle(.button)
-            .help("Match Case (off = smart case)")
-            .accessibilityLabel("Match Case")
-            .accessibilityIdentifier(WorkspaceSearchAccessibility.matchCase)
-            .disabled(!appState.canUseWorkspaceSearch)
-
-            Toggle(isOn: wholeWordBinding) {
-                Text("Whole Word")
-                    .font(.callout)
-            }
-            .toggleStyle(.button)
-            .help("Match whole words only")
-            .accessibilityLabel("Whole Word")
-            .accessibilityIdentifier(WorkspaceSearchAccessibility.wholeWord)
-            .disabled(!appState.canUseWorkspaceSearch)
-        }
-    }
-
-    // MARK: - Keyboard surfaces (PR C)
 
     /// Query-field ↓: select first result and move keyboard focus into the list.
     ///
@@ -340,26 +268,16 @@ private struct WorkspaceSearchSidebarContent: View {
     /// (3) claim the concrete results responder on the next AppKit turn after
     /// `makeFirstResponder(nil)` (field editor otherwise keeps arrows). Owner / hosted smoke
     /// verifies this sequence; WS4 XCUITest remains the long-term automation home.
-    private func moveDownFromQueryField() {
+    func moveDownFromQueryField() {
         refreshResultsPresentationMemo()
-        let ordered = WorkspaceSearchSelectionNavigation.orderedRowIDs(in: resultsPresentation)
+        let ordered = WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentationMemoValue)
         guard !ordered.isEmpty else { return }
-
-        // Down is a newer results intent than any forced results→query retry still confirming
-        // the field. Cancellation prevents its next turn from stealing focus back to Search.
         focusAttemptController.cancel()
         setResultsToQueryHandoffPending(false)
-
-        // Drop the field editor before claiming results focus so ↓ is not re-handled by NSText.
-        if let window = windowKeyState.window {
-            window.makeFirstResponder(nil)
-        }
-
+        windowKeyState.window?.makeFirstResponder(nil)
         selectedResultRowID = WorkspaceSearchSelectionNavigation.reduce(
-            selection: selectedResultRowID,
-            action: .selectFirst,
-            orderedIDs: ordered,
-            queryGeneration: searchStore.state.queryGeneration
+            selection: selectedResultRowID, action: .selectFirst,
+            orderedIDs: ordered, queryGeneration: searchStore.state.queryGeneration
         )
         recordKeyboardSelectionHandled(.selectFirst)
         resultsFocusIntentToken &+= 1
@@ -367,14 +285,10 @@ private struct WorkspaceSearchSidebarContent: View {
         isResultsRoutingReady = false
         isResultsFocused = true
         publishKeyboardSmokeProbe()
-
-        // Claim the concrete AppKit router after the current field-editor command returns.
-        // Guarded by the intent token: a newer Escape/⌘⇧F/generation intent wins.
         Task { @MainActor in
             guard resultsFocusIntentToken == intentToken else { return }
             await Task.yield()
-            guard resultsFocusIntentToken == intentToken else { return }
-            guard resultsKeyRouter.requestFocus() else { return }
+            guard resultsFocusIntentToken == intentToken, resultsKeyRouter.requestFocus() else { return }
             isResultsRoutingReady = true
             publishKeyboardSmokeProbe()
             refreshDebugFocusSurface()
@@ -382,9 +296,7 @@ private struct WorkspaceSearchSidebarContent: View {
     }
 
     /// Query-field Escape: focus editor; keep query text and search results intact.
-    private func escapeFromQueryFieldToEditor() {
-        // A rapid second Escape is a newer focus intent than the first Escape's forced
-        // query-field retry loop. Cancel it before asking the editor to become first responder.
+    func escapeFromQueryFieldToEditor() {
         focusAttemptController.cancel()
         resultsFocusRestorationController.cancel()
         setResultsToQueryHandoffPending(false)
@@ -396,7 +308,7 @@ private struct WorkspaceSearchSidebarContent: View {
     }
 
     /// Results Escape: return focus to the owned Search field without clearing selection state.
-    private func focusQueryFieldFromResults() {
+    func focusQueryFieldFromResults() {
         if isResultsToQueryHandoffPending {
             escapeFromQueryFieldToEditor()
             return
@@ -409,11 +321,10 @@ private struct WorkspaceSearchSidebarContent: View {
         scheduleFocusAttempt(forceQueryField: true)
     }
 
-    private func dropStaleSelectionIfNeeded() {
-        let ordered = WorkspaceSearchSelectionNavigation.orderedRowIDs(in: resultsPresentation)
+    func dropStaleSelectionIfNeeded() {
+        let ordered = WorkspaceSearchSelectionNavigation.orderedRowIDs(in: presentationMemoValue)
         let resolved = WorkspaceSearchSelectionNavigation.resolvedSelection(
-            selectedResultRowID,
-            orderedIDs: ordered,
+            selectedResultRowID, orderedIDs: ordered,
             queryGeneration: searchStore.state.queryGeneration
         )
         if resolved != selectedResultRowID {
@@ -422,45 +333,11 @@ private struct WorkspaceSearchSidebarContent: View {
         }
     }
 
-    private var queryTextBinding: Binding<String> {
-        Binding(
-            get: { appState.workspaceSearchUI.queryText },
-            set: { appState.updateWorkspaceSearchQueryText($0) }
-        )
-    }
-
-    private var matchCaseBinding: Binding<Bool> {
-        Binding(
-            get: { appState.workspaceSearchUI.matchCase },
-            set: { appState.setWorkspaceSearchMatchCase($0) }
-        )
-    }
-
-    private var wholeWordBinding: Binding<Bool> {
-        Binding(
-            get: { appState.workspaceSearchUI.wholeWord },
-            set: { appState.setWorkspaceSearchWholeWord($0) }
-        )
-    }
-}
-
-private extension WorkspaceSearchSidebarContent {
-    func handleFocusRequestChange(_: UInt64) {
-        // ⌘⇧F always targets the query field, not the results list.
-        setResultsToQueryHandoffPending(false)
-        lowerResultsFocus()
-        scheduleFocusAttempt()
-    }
-
     /// Tab traversal is a newer focus intent than a pending results→query Escape. Invalidate and
     /// cancel that forced loop before AppKit chooses the adjacent key view, or its next retry can
     /// overwrite the traversal.
     func cancelResultsToQueryHandoffForTraversal() {
-        // Traversal is newer than either kind of Search-focus intent. Unlike generation changes,
-        // it must also retire a repeated/programmatic requested-focus retry.
-        appState.supersedeWorkspaceSearchFocusRequest(
-            appState.workspaceSearchUI.focusRequestID
-        )
+        appState.supersedeWorkspaceSearchFocusRequest(appState.windowState.workspaceSearchUI.focusRequestID)
         focusAttemptController.cancel()
         if isResultsToQueryHandoffPending {
             setResultsToQueryHandoffPending(false)
@@ -487,18 +364,7 @@ private extension WorkspaceSearchSidebarContent {
         #if DEBUG
             debugReducerSequence &+= 1
             WorkspaceSearchKeyboardSmokeProbe.recordReducer(action)
-            switch action {
-            case .selectFirst:
-                debugReducerEvent = "selectFirst"
-            case .selectLast:
-                debugReducerEvent = "selectLast"
-            case .moveUp:
-                debugReducerEvent = "moveUp"
-            case .moveDown:
-                debugReducerEvent = "moveDown"
-            case .clear:
-                debugReducerEvent = "clear"
-            }
+            debugReducerEvent = "\(action)"
         #endif
     }
 
@@ -519,25 +385,19 @@ private extension WorkspaceSearchSidebarContent {
             debugActivationSequence &+= 1
             debugActivationState = didActivate ? "restoring" : "rejected"
         #endif
-
+        focusAttemptController.cancel()
+        resultsFocusIntentToken &+= 1
         // A rejected authority/fingerprint/read never transfers focus to the editor. Reassert
         // the current results route in this event turn, but never schedule a delayed fallback
         // that could steal later clicks.
         guard didActivate else {
-            focusAttemptController.cancel()
             resultsFocusRestorationController.cancel()
-            resultsFocusIntentToken &+= 1
             isResultsFocused = true
             isResultsRoutingReady = resultsKeyRouter.requestFocus()
             publishKeyboardSmokeProbe()
             refreshDebugFocusSurface()
             return
         }
-
-        // Invalidate the pre-Return routing claim immediately. The acceptance probe may only
-        // publish a new "results" state after this activation's editor handoff completes.
-        focusAttemptController.cancel()
-        resultsFocusIntentToken &+= 1
         let intentToken = resultsFocusIntentToken
         let lifecycleEpoch = resultsFocusLifecycleEpoch
         isResultsRoutingReady = false
@@ -546,117 +406,23 @@ private extension WorkspaceSearchSidebarContent {
         refreshDebugFocusSurface()
         let tracker = windowKeyState
         resultsFocusRestorationController.replace {
-            guard !Task.isCancelled,
-                  resultsFocusIntentToken == intentToken,
-                  resultsFocusLifecycleEpoch == lifecycleEpoch
-            else {
-                return
-            }
-            if tracker.window?.containsMarkdownEditor != true {
-                await restoreHostedResultsFocus(
-                    intentToken: intentToken,
-                    lifecycleEpoch: lifecycleEpoch
-                )
-                return
-            }
-
-            for _ in 0 ..< 180 {
-                guard !Task.isCancelled,
-                      resultsFocusIntentToken == intentToken,
-                      resultsFocusLifecycleEpoch == lifecycleEpoch
-                else {
-                    return
-                }
-                if tracker.window?.isMarkdownEditorFirstResponder == true {
-                    await restoreResultsFocusAfterEditorHandoff(
-                        tracker: tracker,
-                        intentToken: intentToken,
-                        lifecycleEpoch: lifecycleEpoch
-                    )
-                    return
-                }
-                do {
-                    try await Task.sleep(nanoseconds: 16_000_000)
-                } catch {
-                    return
-                }
+            let didRestore = await WorkspaceSearchFocusAttemptLoop.restoreResultsAfterActivation(
+                tracker: tracker, keyRouter: resultsKeyRouter,
+                isCurrent: {
+                    !Task.isCancelled && resultsFocusIntentToken == intentToken
+                        && resultsFocusLifecycleEpoch == lifecycleEpoch
+                },
+                onClaimResultsFocus: { isResultsFocused = true }
+            )
+            if didRestore {
+                isResultsRoutingReady = true
+                #if DEBUG
+                    debugActivationState = "results"
+                #endif
+                publishKeyboardSmokeProbe()
+                refreshDebugFocusSurface()
             }
         }
-    }
-
-    func restoreHostedResultsFocus(
-        intentToken: UInt64,
-        lifecycleEpoch: UInt64
-    ) async {
-        // Hosted sidebar tests have no editor responder to hand off through. Claim the same
-        // concrete results responder without fabricating editor focus.
-        await Task.yield()
-        guard isCurrentResultsFocusIntent(intentToken, lifecycleEpoch: lifecycleEpoch) else {
-            return
-        }
-        isResultsFocused = true
-        guard resultsKeyRouter.requestFocus() else {
-            return
-        }
-        publishCompletedActivationResultsFocus()
-    }
-
-    func restoreResultsFocusAfterEditorHandoff(
-        tracker: WindowKeyStateTracker,
-        intentToken: UInt64,
-        lifecycleEpoch: UInt64
-    ) async {
-        await Task.yield()
-        guard isCurrentResultsFocusIntent(intentToken, lifecycleEpoch: lifecycleEpoch),
-              tracker.window?.isMarkdownEditorFirstResponder == true
-        else {
-            return
-        }
-        isResultsFocused = true
-        guard resultsKeyRouter.requestFocus() else {
-            return
-        }
-
-        // Require consecutive observations of the exact router, not merely "not editor", so a
-        // click into another control can never produce a restoration false-green.
-        var consecutiveResultsConfirmations = 0
-        for _ in 0 ..< 180 {
-            guard isCurrentResultsFocusIntent(intentToken, lifecycleEpoch: lifecycleEpoch) else {
-                return
-            }
-            if resultsKeyRouter.isFirstResponder {
-                consecutiveResultsConfirmations += 1
-                if consecutiveResultsConfirmations >= 2 {
-                    publishCompletedActivationResultsFocus()
-                    return
-                }
-            } else {
-                consecutiveResultsConfirmations = 0
-            }
-            do {
-                try await Task.sleep(nanoseconds: 16_000_000)
-            } catch {
-                return
-            }
-        }
-    }
-
-    func isCurrentResultsFocusIntent(
-        _ intentToken: UInt64,
-        lifecycleEpoch: UInt64
-    ) -> Bool {
-        !Task.isCancelled
-            && resultsFocusIntentToken == intentToken
-            && resultsFocusLifecycleEpoch == lifecycleEpoch
-    }
-
-    func publishCompletedActivationResultsFocus() {
-        isResultsRoutingReady = true
-        #if DEBUG
-            debugActivationState = "results"
-        #endif
-        publishKeyboardSmokeProbe()
-        refreshDebugFocusSurface()
     }
 
     /// Starts or replaces a cancelable, request-scoped focus attempt for this window.
@@ -664,139 +430,34 @@ private extension WorkspaceSearchSidebarContent {
     ///
     /// - Parameter forceQueryField: When true (Escape from results), focus the owned Search field
     ///   even when the global `focusRequestID` was already marked applied (⌘⇧F receipt).
-    private func scheduleFocusAttempt(forceQueryField: Bool = false) {
+    func scheduleFocusAttempt(forceQueryField: Bool = false) {
         let tracker = windowKeyState
         let appState = appState
-        let requestID = appState.workspaceSearchUI.focusRequestID
-        let appliedID = appState.workspaceSearchUI.focusAppliedID
-
-        if !forceQueryField {
-            guard WorkspaceSearchFocusArbitration.shouldApplyFocus(
-                requestID: requestID,
-                appliedID: appliedID,
-                supersededID: appState.workspaceSearchUI.focusSupersededID,
-                isKeyWindow: true
-            ) else {
-                focusAttemptController.cancel(kind: .requestedFocus)
-                return
-            }
+        let requestID = appState.windowState.workspaceSearchUI.focusRequestID
+        if !forceQueryField, !WorkspaceSearchFocusArbitration.shouldApplyFocus(
+            requestID: requestID, appliedID: appState.windowState.workspaceSearchUI.focusAppliedID,
+            supersededID: appState.windowState.workspaceSearchUI.focusSupersededID, isKeyWindow: true
+        ) {
+            focusAttemptController.cancel(kind: .requestedFocus)
+            return
         }
-
-        let force = forceQueryField
         let handoffIntentToken = resultsFocusIntentToken
-        let attemptKind: WorkspaceSearchFocusAttemptController.AttemptKind =
-            force ? .forcedHandoff : .requestedFocus
-        let attemptToken = force ? handoffIntentToken : requestID
+        let kind: WorkspaceSearchFocusAttemptController.AttemptKind = forceQueryField ? .forcedHandoff : .requestedFocus
         let didInstall = focusAttemptController.replace(
-            kind: attemptKind,
-            token: attemptToken
+            kind: kind, token: forceQueryField ? handoffIntentToken : requestID
         ) {
             await WorkspaceSearchFocusAttemptLoop.run(
-                appState: appState,
-                tracker: tracker,
-                attemptID: requestID,
-                force: force
+                appState: appState, tracker: tracker, attemptID: requestID, force: forceQueryField
             )
-            // Pending describes only this live forced attempt. Clear it for every terminal path
-            // (success, cancellation, or exhausted retries) while protecting a newer intent.
-            if force, resultsFocusIntentToken == handoffIntentToken {
+            if forceQueryField, resultsFocusIntentToken == handoffIntentToken {
                 setResultsToQueryHandoffPending(false)
             }
             refreshDebugFocusSurface()
         }
         #if DEBUG
-            if didInstall, attemptKind == .requestedFocus {
-                WorkspaceSearchKeyboardSmokeProbe.recordRequestedFocusAttempt(
-                    requestID: requestID
-                )
+            if didInstall, kind == .requestedFocus {
+                WorkspaceSearchKeyboardSmokeProbe.recordRequestedFocusAttempt(requestID: requestID)
             }
         #endif
-    }
-}
-
-private extension NSWindow {
-    /// The hosted keyboard smoke mounts only the Search sidebar. In the real app, an editor
-    /// text view is already present and navigation must be observed claiming it before results
-    /// focus is restored; without an editor surface there is no later responder handoff to wait for.
-    var containsMarkdownEditor: Bool {
-        func containsEditor(_ root: NSView?) -> Bool {
-            guard let root else { return false }
-            if root.accessibilityIdentifier() == EditorAccessibility.textViewIdentifier {
-                return true
-            }
-            return root.subviews.contains(where: containsEditor)
-        }
-
-        return containsEditor(contentView)
-    }
-
-    var isMarkdownEditorFirstResponder: Bool {
-        guard var view = firstResponder as? NSView else { return false }
-        while true {
-            if view.accessibilityIdentifier() == EditorAccessibility.textViewIdentifier {
-                return true
-            }
-            guard let parent = view.superview else { return false }
-            view = parent
-        }
-    }
-}
-
-@MainActor
-private final class WorkspaceSearchFocusAttemptController: ObservableObject {
-    enum AttemptKind: Equatable {
-        case requestedFocus
-        case forcedHandoff
-    }
-
-    private var task: Task<Void, Never>?
-    private var kind: AttemptKind?
-    private var token: UInt64?
-    private var installationSequence: UInt64 = 0
-    private var activeInstallation: UInt64?
-
-    @discardableResult
-    func replace(
-        kind: AttemptKind? = nil,
-        token: UInt64? = nil,
-        operation: @escaping @MainActor () async -> Void
-    ) -> Bool {
-        if kind != nil, self.kind == kind, self.token == token, task != nil {
-            return false
-        }
-        task?.cancel()
-        self.kind = kind
-        self.token = token
-        installationSequence &+= 1
-        let installation = installationSequence
-        activeInstallation = installation
-        task = Task { @MainActor in
-            await operation()
-            finish(installation: installation)
-        }
-        return true
-    }
-
-    func cancel(kind expectedKind: AttemptKind? = nil) {
-        if let expectedKind, kind != expectedKind {
-            return
-        }
-        task?.cancel()
-        task = nil
-        kind = nil
-        token = nil
-        activeInstallation = nil
-    }
-
-    private func finish(installation: UInt64) {
-        guard activeInstallation == installation else { return }
-        task = nil
-        kind = nil
-        token = nil
-        activeInstallation = nil
-    }
-
-    deinit {
-        task?.cancel()
     }
 }

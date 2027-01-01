@@ -73,7 +73,7 @@ const markdownBlocks = [
   "10) ten",
   "Hard break  \nnext line",
   "Text with \\* escaped star",
-  "![image](./img.png \"title\")",
+  '![image](./img.png "title")',
   "Autolink https://example.com and <https://example.org>",
   "Heading text again\n\n# Intro",
   "﻿bom line",
@@ -83,24 +83,24 @@ const markdownBlocks = [
   "Reference [ref] and [text][ref].",
 ];
 
-const definitionBlocks = ["[ref]: https://example.com \"Title\"", "[^1]: The footnote.\n\n    Continued."];
+const definitionBlocks = ['[ref]: https://example.com "Title"', "[^1]: The footnote.\n\n    Continued."];
 
 const mdxBlocks = [
-  "import Button from \"./Button\"",
-  "export const meta = {\n  title: \"x\",\n\n  tags: [\"a\"],\n}",
+  'import Button from "./Button"',
+  'export const meta = {\n  title: "x",\n\n  tags: ["a"],\n}',
   "export const one = 1",
-  "<Card tone=\"info\">\n\n# Inside card\n\nText in card.\n\n</Card>",
+  '<Card tone="info">\n\n# Inside card\n\nText in card.\n\n</Card>',
   "<Card>\n  **inline child**\n</Card>",
   "<Hr />",
-  "<div className=\"note\" data-line=\"99\">\n  <span data-line=\"7\">user line</span>\n</div>",
+  '<div className="note" data-line="99">\n  <span data-line="7">user line</span>\n</div>',
   "Inline <Badge>new</Badge> and {readingTime}.",
   "{1 + 1}",
   "{\n  multiLine,\n\n  expression\n}",
   // Dropped after remark-rehype joined the root's nodes: a segment can render to nothing.
-  "<iframe src=\"https://example.com/embed\" />",
-  "<svg><path d=\"M0\" /></svg>",
-  "<script>{\"run()\"}</script>",
-  "<style>{\"p { color: red }\"}</style>",
+  '<iframe src="https://example.com/embed" />',
+  '<svg><path d="M0" /></svg>',
+  '<script>{"run()"}</script>',
+  '<style>{"p { color: red }"}</style>',
   "<foo />",
 ];
 
@@ -108,9 +108,49 @@ const mdxBlocks = [
 const mdxErrorBlocks = ["<Unclosed>", "</Stray>", "{ unbalanced", "<https://example.org>"];
 
 const insertions = [
-  "\n", "\n\n", "\n\n\n", " ", "x", "`", "```", "~~~", "$", "$$", "-", "- ", "* ", "+ ", "1. ",
-  "#", "# ", "> ", "<", ">", "|", "[", "]", "(", ")", "{", "}", "---", "===", "\t", "    ",
-  "[ref]", "[^1]", "<!--", "-->", "<div>", "</div>", "\\", "*", "_", "1)", "\r\n", "﻿",
+  "\n",
+  "\n\n",
+  "\n\n\n",
+  " ",
+  "x",
+  "`",
+  "```",
+  "~~~",
+  "$",
+  "$$",
+  "-",
+  "- ",
+  "* ",
+  "+ ",
+  "1. ",
+  "#",
+  "# ",
+  "> ",
+  "<",
+  ">",
+  "|",
+  "[",
+  "]",
+  "(",
+  ")",
+  "{",
+  "}",
+  "---",
+  "===",
+  "\t",
+  "    ",
+  "[ref]",
+  "[^1]",
+  "<!--",
+  "-->",
+  "<div>",
+  "</div>",
+  "\\",
+  "*",
+  "_",
+  "1)",
+  "\r\n",
+  "﻿",
 ];
 
 // Markdown blocks that are also valid MDX (MDX reads `<` and `{` as JSX and expressions).
@@ -118,23 +158,24 @@ const mdxSafeMarkdownBlocks = markdownBlocks.filter((block) => !/[<{]/u.test(blo
 
 function generateDocument(next: () => number, kind: PreviewFileKind, seed: number): string {
   const withDefinitions = seed % 4 === 0;
-  const pool = kind === "md"
-    ? markdownBlocks
-    : [...mdxSafeMarkdownBlocks, ...mdxBlocks, ...(seed % 6 === 0 ? mdxErrorBlocks : [])];
+  const pool =
+    kind === "md"
+      ? markdownBlocks
+      : [...mdxSafeMarkdownBlocks, ...mdxBlocks, ...(seed % 6 === 0 ? mdxErrorBlocks : [])];
   const blocks: string[] = [];
   if (next() < 0.2) blocks.push("---\ntitle: Front\n\ntags: [a]\n---");
   const count = 4 + Math.floor(next() * 14);
   for (let index = 0; index < count; index += 1) {
     if (withDefinitions && next() < 0.15) {
-      blocks.push(definitionBlocks[Math.floor(next() * definitionBlocks.length)]);
+      blocks.push(definitionBlocks[Math.floor(next() * definitionBlocks.length)]!);
     } else {
-      blocks.push(pool[Math.floor(next() * pool.length)]);
+      blocks.push(pool[Math.floor(next() * pool.length)]!);
     }
   }
   const separators = ["\n\n", "\n\n", "\n\n", "\n", "\n\n\n", "\n  \n"];
-  let text = blocks[0];
+  let text = blocks[0]!;
   for (const block of blocks.slice(1)) {
-    text += separators[Math.floor(next() * separators.length)] + block;
+    text += separators[Math.floor(next() * separators.length)]! + block;
   }
   if (next() < 0.7) text += "\n";
   if (next() < 0.1) text = text.replace(/\n/gu, "\r\n");
@@ -179,17 +220,26 @@ describe("segmented preview render", () => {
   });
 
   it("matches the whole render of the large fixtures with default limits", { timeout: 60_000 }, async () => {
-    for (const [name, text] of [["perf-100kb.md", perf100], ["math-dense-100kb.md", mathDense]] as const) {
+    for (const [name, text] of [
+      ["perf-100kb.md", perf100],
+      ["math-dense-100kb.md", mathDense],
+    ] as const) {
       const renderer = new SegmentedRenderer("md");
       await expectEquivalent(renderer, "md", text, name);
       const middle = text.indexOf("\n", text.length / 2);
-      await expectEquivalent(renderer, "md", `${text.slice(0, middle)}\n\n# Intro\n${text.slice(middle)}`, `${name} edited`);
+      await expectEquivalent(
+        renderer,
+        "md",
+        `${text.slice(0, middle)}\n\n# Intro\n${text.slice(middle)}`,
+        `${name} edited`,
+      );
     }
   });
 
   it.each(["md", "mdx"] as const)("segments %s with an unclosed frontmatter opener", async (kind) => {
     const renderer = new SegmentedRenderer(kind, finest);
-    const text = "---\n# Title\n\n- a\n- b\n\n> quote\n\n" +
+    const text =
+      "---\n# Title\n\n- a\n- b\n\n> quote\n\n" +
       Array.from({ length: 20 }, (_, index) => `## Section ${index}\n\nParagraph ${index}.`).join("\n\n");
     const html = await renderer.render(text);
     expect(html).toBe(await (kind === "md" ? renderMarkdown(text) : renderMdx(text)));
@@ -249,30 +299,39 @@ describe("segmented preview render", () => {
   });
 
   for (const kind of ["md", "mdx"] as const) {
-    for (const [label, limits, floor] of [["finest", finest, 0.3], ["coarse", coarse, 0.1]] as const) {
-      it(`matches the whole render through random ${kind} edits (${label} cuts)`, { timeout: 120_000 }, async () => {
-        const documents = 24 * soak;
-        let renders = 0;
-        let segmented = 0;
-        let segments = 0;
-        for (let seed = 1; seed <= documents; seed += 1) {
-          const next = random(seed * 7_919 + (kind === "mdx" ? 1 : 0) + (label === "coarse" ? 2 : 0));
-          const renderer = new SegmentedRenderer(kind, limits);
-          let text = generateDocument(next, kind, seed);
-          await expectEquivalent(renderer, kind, text, `seed ${seed} initial`);
-          for (let step = 1; step <= 24; step += 1) {
-            text = edit(next, text, kind);
-            // A document that does not parse always renders whole, so only parsed ones count.
-            if (!(await expectEquivalent(renderer, kind, text, `seed ${seed} step ${step}`))) continue;
-            renders += 1;
-            segmented += renderer.assembledSegmentCount > 0 ? 1 : 0;
-            segments += renderer.assembledSegmentCount;
+    for (const [label, limits, floor] of [
+      ["finest", finest, 0.3],
+      ["coarse", coarse, 0.1],
+    ] as const) {
+      it(
+        `matches the whole render through random ${kind} edits (${label} cuts)`,
+        { timeout: 120_000 },
+        async () => {
+          const documents = 24 * soak;
+          let renders = 0;
+          let segmented = 0;
+          let segments = 0;
+          for (let seed = 1; seed <= documents; seed += 1) {
+            const next = random(seed * 7_919 + (kind === "mdx" ? 1 : 0) + (label === "coarse" ? 2 : 0));
+            const renderer = new SegmentedRenderer(kind, limits);
+            let text = generateDocument(next, kind, seed);
+            await expectEquivalent(renderer, kind, text, `seed ${seed} initial`);
+            for (let step = 1; step <= 24; step += 1) {
+              text = edit(next, text, kind);
+              // A document that does not parse always renders whole, so only parsed ones count.
+              if (!(await expectEquivalent(renderer, kind, text, `seed ${seed} step ${step}`))) continue;
+              renders += 1;
+              segmented += renderer.assembledSegmentCount > 0 ? 1 : 0;
+              segments += renderer.assembledSegmentCount;
+            }
           }
-        }
-        console.log(`${kind} ${label}: ${segmented}/${renders} parsed renders segmented, ${(segments / Math.max(segmented, 1)).toFixed(1)} segments each`);
-        // Guard against the comparison passing only because everything fell back.
-        expect(segmented / renders).toBeGreaterThan(floor);
-      });
+          console.log(
+            `${kind} ${label}: ${segmented}/${renders} parsed renders segmented, ${(segments / Math.max(segmented, 1)).toFixed(1)} segments each`,
+          );
+          // Guard against the comparison passing only because everything fell back.
+          expect(segmented / renders).toBeGreaterThan(floor);
+        },
+      );
     }
   }
 

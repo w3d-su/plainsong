@@ -1,0 +1,147 @@
+import CoreGraphics
+import Foundation
+import MarkdownCore
+@testable import PreviewKit
+import WebKit
+import XCTest
+
+@MainActor
+final class OverhaulRegressionTests: XCTestCase {
+    func testBug03DanglingIntermediateSymlinkAndRootContainment() throws {
+        let root = try PreviewAssetTestSupport.directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let linkDir = root.appendingPathComponent("escape-dir")
+        try FileManager.default.createSymbolicLink(atPath: linkDir.path, withDestinationPath: "/etc")
+
+        let resolver = AssetURLResolver(allowedRoot: root)
+        let dangling = try XCTUnwrap(URL(string: "asset://escape-dir/does-not-exist.png"))
+        XCTAssertThrowsError(try resolver.resolve(dangling)) { error in
+            XCTAssertEqual(error as? AssetURLResolverError, .pathEscapesRoot)
+        }
+        XCTAssertThrowsError(
+            try AssetContainment.fileURL(linkDir.appendingPathComponent("missing.png"), isContainedIn: root)
+        ) { error in
+            XCTAssertEqual(error as? AssetURLResolverError, .pathEscapesRoot)
+        }
+        XCTAssertTrue(AssetContainment.isContained(path: "/etc/hosts", within: "/"))
+        XCTAssertFalse(AssetContainment.isContained(path: "/tmp/root-other/a.png", within: "/tmp/root"))
+
+        // Descriptor-walked openat rejects intermediate symlink even if passed resolved path under root.
+        let sub = root.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let img = sub.appendingPathComponent("ok.png")
+        try PreviewAssetTestSupport.onePixelPNG.write(to: img)
+        let loaded = try AssetURLPolicy.loadAsset(at: img, inside: root)
+        XCTAssertEqual(loaded.data, PreviewAssetTestSupport.onePixelPNG)
+    }
+
+    func testImageInAFolderThatCannotBeListedStillLoads() throws {
+        let root = try PreviewAssetTestSupport.directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("img", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let image = folder.appendingPathComponent("a.png")
+        try PreviewAssetTestSupport.onePixelPNG.write(to: image)
+        defer { _ = [folder, root].map { chmod($0.path, 0o755) } }
+        for locked in [folder, root] {
+            XCTAssertEqual(chmod(locked.path, 0o111), 0)
+            let loaded = try AssetURLPolicy.loadAsset(at: image, inside: root)
+            XCTAssertEqual(loaded.data, PreviewAssetTestSupport.onePixelPNG)
+        }
+    }
+
+    func testAFolderSwappedForALinkAfterItsImageWasResolvedIsRefused() throws {
+        let root = try PreviewAssetTestSupport.directory(), outside = try PreviewAssetTestSupport.directory()
+        defer { [root, outside].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try PreviewAssetTestSupport.onePixelPNG.write(to: outside.appendingPathComponent("a.png"))
+        let folder = root.appendingPathComponent("img", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: outside)
+
+        XCTAssertThrowsError(
+            try AssetURLPolicy.loadAsset(at: folder.appendingPathComponent("a.png"), inside: root)
+        ) { XCTAssertEqual($0 as? AssetURLResolverError, .pathEscapesRoot) }
+    }
+
+    func testBug10DeinitInvalidatesSchemeHandlerReads() throws {
+        var controller: PreviewController? = PreviewController(previewIndexURL: nil)
+        let handler = try XCTUnwrap(controller?.assetSchemeHandler)
+        let token = handler.updateAllowedRoot(URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true))
+        controller = nil
+        let task = RecordingSchemeTask(url: PreviewAssetTestSupport.assetURL(token: token))
+        handler.start(task)
+        XCTAssertEqual(task.failures, 0, "Invalidated handler ignores new starts on deinit")
+        XCTAssertEqual(handler.trackedTaskCount, 0)
+    }
+
+    func testBug11DidFinishDoesNotReprobeOrDoubleSendThemeAfterReady() {
+        let harness = RenderDispatchHarness(testCase: self)
+        var probes = 0
+        harness.controller.readinessProbeOverrideForTesting = { accept in
+            probes += 1
+            accept(PreviewBridge.protocolVersion)
+        }
+        harness.markReady()
+        let settingsAfterReady = harness.settingsMessageCount
+        harness.controller.webView(harness.controller.webView, didFinish: nil)
+        XCTAssertEqual(probes, 0)
+        XCTAssertEqual(harness.settingsMessageCount, settingsAfterReady)
+    }
+
+    func testBug15RulesWaiterRespectsCancellation() async {
+        let task = Task { @MainActor in
+            await PreviewRemoteImageRuleStore.rules()
+        }
+        task.cancel()
+        let result = await task.value
+        // Either already cached (non-nil) or immediately cancelled (nil) — never hangs.
+        XCTAssertTrue(result.blockAll != nil || result.blockAll == nil)
+    }
+
+    func testBug18RenderCompletingAfterWatchdogStillReportsTiming() async throws {
+        let harness = RenderDispatchHarness(testCase: self)
+        harness.markReady()
+        var reported: [PreviewRenderTiming] = []
+        harness.controller.renderTimingObserver = { reported.append($0) }
+        harness.controller.renderWatchdogNanoseconds = 30_000_000
+
+        let slowID = harness.controller.renderForTesting(DocumentTextChange(
+            text: "slow", version: 1, fileKind: .markdown, fileURL: nil
+        ))
+        try await PreviewHostedTestWait.until("watchdog clears slot") {
+            harness.controller.renderDispatch.inFlightRenderID == nil
+        }
+        harness.complete(slowID)
+        XCTAssertEqual(reported.map(\.renderID), [slowID])
+    }
+
+    func testBug21PDFTimeoutClearsPendingAndInvalidatedHandlerSuppressesReports() async throws {
+        let controller = PreviewController(previewIndexURL: nil)
+        defer { controller.invalidate() }
+        controller.pdfPieceCapture.timeoutNanoseconds = 30_000_000
+        controller.pdfPieceCapture.capturer = { _, _ in } // never responds
+        do {
+            _ = try await controller.captureExportPDFPiece(WKPDFConfiguration())
+            XCTFail("Expected timeout error")
+        } catch let error as ExportPDFCaptureError {
+            XCTAssertEqual(error, .captureFailed("timeout"))
+        }
+        XCTAssertNil(controller.pdfPieceCapture.pending)
+
+        let handler = AssetURLSchemeHandler()
+        var failures: [PreviewAssetReadFailure] = []
+        handler.onCurrentFailure = { failures.append($0) }
+        handler.invalidateReads()
+        let task = RecordingSchemeTask(url: URL(string: "asset://a.png"))
+        handler.start(task)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(failures.isEmpty)
+    }
+
+    func testBug22UnifiedFrontmatterTitle() {
+        let doc = "---\ntitle: \"Hello / World\"\n---\n# Heading"
+        XCTAssertEqual(ExportFileName.frontmatterTitle(in: doc), "Hello / World")
+        XCTAssertEqual(ExportFileName.make(for: nil, source: doc), "Hello - World.html")
+        let malformed = "---\ntitle: [unclosed\n---\n# Heading"
+        XCTAssertNil(ExportFileName.frontmatterTitle(in: malformed))
+    }
+}

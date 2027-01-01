@@ -166,4 +166,18 @@ describe("preview scroll geometry index", () => {
     expect(index.lineAtTop(1310)).toBe(82);
     expect(reads - before).toBe(2);
   });
+
+  it("measures each edited anchor once, however many edits came before the lookup", () => {
+    anchor(1, 0);
+    const edited = anchor(2, 100);
+    anchor(3, 200);
+    expect(index.lineAtTop(250)).toBe(3);
+    for (let edit = 0; edit < 50; edit += 1) {
+      index.applyIncrementalPatch(2, 3, [edited], true, 0);
+    }
+    reads = 0;
+    expect(index.lineAtTop(150)).toBe(2);
+    expect(reads).toBeLessThan(6);
+    expect(index.positionAtTop(150)).toBe(2.5);
+  });
 });

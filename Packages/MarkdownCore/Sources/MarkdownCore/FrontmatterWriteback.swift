@@ -1,14 +1,11 @@
+import CYaml
 import Foundation
 import Yams
 
-/// Inspector writeback: one key of a closed YAML block is rewritten as text, then the new
-/// block is parsed again and accepted only if it still reads back as the requested value.
+/// Frontmatter AST line spans, comment preservation, and verified writeback.
 extension Frontmatter {
     enum ParseError: Error, CustomStringConvertible {
-        case notMapping
-        case unsupportedKey
-        case unreadableTokens
-
+        case notMapping, unsupportedKey, unreadableTokens
         var description: String {
             switch self {
             case .notMapping: "Frontmatter must be a YAML mapping."
@@ -19,19 +16,28 @@ extension Frontmatter {
     }
 
     struct ParsedMapping {
-        let root: Node?
-        let values: [String: Any]
+        let root: Node?, values: [String: Any]
 
         init(yaml: String) throws {
-            if yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard !yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
                 root = nil
                 values = [:]
-            } else {
-                guard let node = try Yams.compose(yaml: yaml), node.mapping != nil else { throw ParseError.notMapping }
-                try Self.validateMappingKeys(in: node)
-                root = node
-                values = try Frontmatter.mappingValues(from: node.any)
+                return
             }
+            guard let node = try Yams.compose(yaml: yaml), node.mapping != nil else { throw ParseError.notMapping }
+            try Self.validateMappingKeys(in: node)
+            root = node
+            if let mapping = node.any as? [String: Any] {
+                values = mapping
+            } else if let raw = node.any as? [AnyHashable: Any] {
+                var out: [String: Any] = [:]
+                for (rawKey, rawVal) in raw {
+                    guard let key = rawKey as? String else { throw ParseError.notMapping }
+                    out[key] = rawVal
+                }
+                values = out
+            } else { throw ParseError.notMapping }
         }
 
         private static func validateMappingKeys(in node: Node) throws {
@@ -41,162 +47,234 @@ extension Frontmatter {
                     guard String.construct(from: key) != nil else { throw ParseError.unsupportedKey }
                     try validateMappingKeys(in: value)
                 }
-            case let .sequence(sequence):
-                for item in sequence {
+            case let .sequence(seq): for item in seq {
                     try validateMappingKeys(in: item)
                 }
-            case .scalar, .alias:
-                break
+            case .scalar, .alias: break
             }
         }
     }
 
-    private static func mappingValues(from loaded: Any?) throws -> [String: Any] {
-        if let mapping = loaded as? [String: Any] {
-            return mapping
-        }
+    struct TopLevelEntry {
+        let key: String
+        /// From the line of the key to the line after the last one of its value.
+        let lines: Range<Int>
+        let span: TopLevelKeySpan
+        let valueNode: Node
+    }
 
-        if let mapping = loaded as? [AnyHashable: Any] {
-            var stringMapping: [String: Any] = [:]
-            for (key, value) in mapping {
-                guard let stringKey = key as? String else {
-                    throw ParseError.notMapping
-                }
-                stringMapping[stringKey] = value
+    /// One top-level `key: value` line of a block mapping.
+    struct TopLevelKeySpan {
+        /// The key as YAML loads it: `"title"` and `'title'` are both `title`.
+        let key: String
+        /// The key as the source spells it, quotes included.
+        let keyToken: String
+        /// The text after the `:` indicator, trimmed of spaces and tabs.
+        let inlineValue: String
+    }
+
+    static func topLevelEntries(in parsed: ParsedMapping, lines: [String]) -> [TopLevelEntry] {
+        guard let entries = parsed.root?.mapping else { return [] }
+        // Every key ends the value above it, also one in a spelling that `topLevelKeySpan` does not read.
+        let keyLines = entries.compactMap { $0.key.mark.map { $0.line - 1 } }.sorted()
+        return entries.compactMap { entry -> TopLevelEntry? in
+            guard let key = entry.key.scalar?.string, let mark = entry.key.mark, mark.column == 1,
+                  lines.indices.contains(mark.line - 1),
+                  let span = topLevelKeySpan(in: lines[mark.line - 1]), span.key == key else { return nil }
+            let start = mark.line - 1
+            var end = min(keyLines.first { $0 > start } ?? lines.count, lines.count)
+            while end > start + 1,
+                  lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty || lines[end - 1].first == "#"
+            {
+                end -= 1
             }
-            return stringMapping
+            return TopLevelEntry(key: key, lines: start ..< end, span: span, valueNode: entry.value)
         }
-
-        throw ParseError.notMapping
     }
 
     static func replacing(
-        rawYAML: String,
-        original: ParsedMapping,
-        key: String,
-        value: FrontmatterValue,
-        lineEnding: String
+        rawYAML: String, original: ParsedMapping, key: String, value: FrontmatterValue, lineEnding: String
     ) throws -> String? {
-        let sourceLines = yamlSourceLines(in: rawYAML)
-        let lines = sourceLines.map(String.init)
+        let sourceLines = yamlSourceLines(in: rawYAML), lines = sourceLines.map(String.init)
         if original.values[key] != nil {
-            // A line resembling a key can itself be part of a multiline scalar.
-            guard let mark = original.root?.mapping?.first(where: { $0.key.scalar?.string == key })?.key.mark,
-                  mark.column == 1, lines.indices.contains(mark.line - 1),
-                  let span = topLevelKeySpan(in: lines[mark.line - 1]), span.key == key else { return nil }
-            let startIndex = mark.line - 1
-            // Keep the source's spelling of the key (`"title"`, `'title'`), so the edit
-            // replaces that entry instead of appending a second, duplicate `title`.
-            let endIndex = valueSpanEndIndex(startingAt: startIndex, in: lines)
-            var replacementLines = try formattedLines(
-                keyToken: span.keyToken,
-                value: value,
-                quotesDate: span.hasQuotedInlineValue
+            guard let entry = topLevelEntries(in: original, lines: lines).first(where: { $0.key == key })
+            else { return nil }
+            let quoted = entry.span.inlineValue.hasPrefix("\"") || entry.span.inlineValue.hasPrefix("'")
+            var replacement = try formattedLines(keyToken: entry.span.keyToken, value: value, quotesDate: quoted)
+            try preserveComments(in: lines[entry.lines], rawYAML: rawYAML, replacement: &replacement)
+            return rawYAML.replacingCharacters(
+                in: sourceLines[entry.lines.lowerBound].startIndex ..< sourceLines[entry.lines.upperBound - 1].endIndex,
+                with: replacement.joined(separator: lineEnding)
             )
-            try preserveComments(
-                in: lines[startIndex ..< endIndex], rawYAML: rawYAML, replacement: &replacementLines
-            )
-            let range = sourceLines[startIndex].startIndex ..< sourceLines[endIndex - 1].endIndex
-            return rawYAML.replacingCharacters(in: range, with: replacementLines.joined(separator: lineEnding))
         }
-
         let added = try formattedLines(keyToken: formattedKey(key), value: value, quotesDate: false)
-        let separator = rawYAML.isEmpty || sourceLines.last?.isEmpty == true ? "" : lineEnding
-        return rawYAML + separator + added.joined(separator: lineEnding) + lineEnding
+        let sep = rawYAML.isEmpty || sourceLines.last?.isEmpty == true ? "" : lineEnding
+        return rawYAML + sep + added.joined(separator: lineEnding) + lineEnding
     }
 
     /// Whether `updatedYAML` still parses, has exactly the original keys (plus `key` when it
     /// was appended), and loads `key` as `value`. This refuses writebacks the line-based
     /// rewrite cannot express, such as a key spelling it does not recognize.
-    static func writebackReadsBack(
-        _ updatedYAML: String,
-        original: ParsedMapping,
-        key: String,
-        value: FrontmatterValue
-    ) -> Bool {
+    static func writebackReadsBack(_ updatedYAML: String, original: ParsedMapping, key: String,
+                                   value: FrontmatterValue) -> Bool
+    {
         guard let updated = try? ParsedMapping(yaml: updatedYAML),
               Set(updated.values.keys) == Set(original.values.keys).union([key]),
-              let written = updated.values[key]
-        else {
-            return false
-        }
-
-        switch value {
-        case let .string(expected):
-            return (written as? String) == expected
-        case let .bool(expected):
-            return (written as? Bool) == expected
-        case let .stringList(expected):
-            guard let items = written as? [Any] else { return false }
-            return items.compactMap { $0 as? String } == expected && items.count == expected.count
-        case let .date(expected):
-            return updated.root?[key]?.scalar?.string == expected && !(written is NSNull)
-        case .raw:
-            return true
+              let written = updated.values[key] else { return false }
+        return switch value {
+        case let .string(exp): (written as? String) == exp
+        case let .bool(exp): (written as? Bool) == exp
+        case let .stringList(exp): (written as? [Any])
+            .map { $0.compactMap { $0 as? String } == exp && $0.count == exp.count } ?? false
+        case let .date(exp): updated.root?[key]?.scalar?.string == exp && !(written is NSNull)
+        case .raw: true
         }
     }
 
-    static func formattedLines(
-        keyToken: String,
-        value: FrontmatterValue,
-        quotesDate: Bool
-    ) throws -> [String] {
+    /// LibYAML counts these five line breaks and treats CRLF as one break. Substrings
+    /// keep the original indices so editing a field preserves every surrounding separator.
+    static func yamlSourceLines(in yaml: String) -> [Substring] {
+        yaml.split(omittingEmptySubsequences: false) {
+            $0 == "\n" || $0 == "\r" || $0 == "\r\n" || $0 == "\u{85}" || $0 == "\u{2028}" || $0 == "\u{2029}"
+        }
+    }
+
+    private static func formattedLines(keyToken: String, value: FrontmatterValue, quotesDate: Bool) throws -> [String] {
         switch value {
-        case let .bool(value):
-            return ["\(keyToken): \(value ? "true" : "false")"]
-        case let .date(value):
-            // A date stays plain only when YAML reads it back as exactly this plain scalar
-            // (`2026-06-16`, `2026-06-16T08:30:00Z`), so it keeps its type. Anything else,
-            // and any date the source had quoted, is written as a quoted string.
-            if !quotesDate, isPlainScalarRoundTrip(value) {
-                return ["\(keyToken): \(value)"]
-            }
-            return try ["\(keyToken): \(formattedScalar(value))"]
-        case let .string(value):
-            return try ["\(keyToken): \(formattedScalar(value))"]
-        case let .raw(value):
-            return ["\(keyToken): \(value)"]
-        case let .stringList(values):
-            if values.isEmpty {
-                return ["\(keyToken): []"]
-            }
-            return try ["\(keyToken):"] + values.map { try "  - \(formattedScalar($0))" }
+        case let .bool(flag): ["\(keyToken): \(flag ? "true" : "false")"]
+        case let .date(text):
+            !quotesDate && isPlainRoundTrip(text)
+                ? ["\(keyToken): \(text)"]
+                : try ["\(keyToken): \(formattedScalar(text))"]
+        case let .string(text): try ["\(keyToken): \(formattedScalar(text))"]
+        case let .raw(text): ["\(keyToken): \(text)"]
+        case let .stringList(vals):
+            vals.isEmpty
+                ? ["\(keyToken): []"]
+                : try ["\(keyToken):"] + vals.map { try "  - \(formattedScalar($0))" }
         }
     }
 
     /// A key appended to the block: plain when it is an ordinary identifier, else quoted.
-    static func formattedKey(_ key: String) throws -> String {
-        let isPlainIdentifier = key.range(
-            of: #"^[A-Za-z_][A-Za-z0-9_-]*$"#,
-            options: .regularExpression
-        ) != nil
-        return isPlainIdentifier ? key : try formattedScalar(key)
+    private static func formattedKey(_ key: String) throws -> String {
+        let units = Array(key.utf16)
+        let plain = units.first.map { $0.isASCIILetter || $0 == 0x5F } == true
+            && units.dropFirst().allSatisfy { $0.isASCIILetter || $0.isASCIIDigit || $0 == 0x5F || $0 == 0x2D }
+        return plain ? key : try formattedScalar(key)
     }
 
-    static func formattedScalar(_ value: String) throws -> String {
-        // Quote strings explicitly so YAML implicit typing cannot turn form input into
-        // booleans/numbers. LibYAML owns escaping, including newlines and control scalars.
-        // Disable line wrapping to keep each localized field/list item on one source line.
-        let node = Node.scalar(Node.Scalar(value, Tag(.str), .doubleQuoted))
-        let yaml = try Yams.serialize(node: node, width: -1)
+    private static func formattedScalar(_ value: String) throws -> String {
+        let yaml = try Yams.serialize(node: .scalar(.init(value, Tag(.str), .doubleQuoted)), width: -1)
         return yaml.hasSuffix("\n") ? String(yaml.dropLast()) : yaml
     }
 
-    /// Whether `key: value` composes to a single plain scalar whose text is `value`, so
-    /// writing it unquoted cannot introduce a mapping, a sequence, a comment, an alias, a
-    /// tag or a second line.
-    static func isPlainScalarRoundTrip(_ value: String) -> Bool {
-        guard !value.isEmpty,
-              !value.contains(where: \.isNewline),
-              value.trimmingCharacters(in: .whitespaces) == value,
-              let node = try? Yams.compose(yaml: "key: \(value)\n"),
-              let mapping = node.mapping,
-              mapping.count == 1,
-              let scalar = mapping.first?.value.scalar,
-              scalar.style == .plain
-        else {
-            return false
-        }
+    private static func isPlainRoundTrip(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.contains(where: \.isNewline), value.trimmingCharacters(in: .whitespaces) == value,
+              let map = (try? Yams.compose(yaml: "key: \(value)\n"))?.mapping, map.count == 1,
+              let scalar = map.first?.value.scalar, scalar.style == .plain else { return false }
         return scalar.string == value
+    }
+
+    /// Reads the key of a top-level mapping line. A plain key ends at the first `:` that is
+    /// followed by a space, a tab or the end of the line (`url: https://…` and `a:b: c` keep
+    /// their colons); a quoted key ends at its closing quote and is unescaped by YAML itself.
+    private static func topLevelKeySpan(in line: String) -> TopLevelKeySpan? {
+        guard let first = line.first, !first.isWhitespace, first != "#" else { return nil }
+        func isIndicator(_ idx: String.Index) -> Bool {
+            let next = line.index(after: idx)
+            return next == line.endIndex || line[next] == " " || line[next] == "\t"
+        }
+        let colonIdx: String.Index, keyToken: String, key: String
+        if first == "\"" || first == "'" {
+            guard let close = closingQuoteIndex(in: line, quote: first) else { return nil }
+            let idx = line[line.index(after: close)...].firstIndex { $0 != " " && $0 != "\t" } ?? line.endIndex
+            guard idx < line.endIndex, line[idx] == ":", isIndicator(idx) else { return nil }
+            colonIdx = idx
+            keyToken = String(line[...close])
+            guard let unquoted = try? Yams.load(yaml: keyToken) as? String else { return nil }
+            key = unquoted
+        } else {
+            guard let idx = line.indices.first(where: { line[$0] == ":" && isIndicator($0) }) else { return nil }
+            colonIdx = idx
+            keyToken = String(line[..<idx]).trimmingCharacters(in: .whitespaces)
+            key = keyToken
+        }
+        guard !key.isEmpty else { return nil }
+        return TopLevelKeySpan(
+            key: key,
+            keyToken: keyToken,
+            inlineValue: String(line[line.index(after: colonIdx)...]).trimmingCharacters(in: .whitespaces)
+        )
+    }
+
+    /// The closing quote of a quoted scalar starting at the line's first character: `\`
+    /// escapes in double quotes, `''` stands for one quote in single quotes.
+    private static func closingQuoteIndex(in line: String, quote: Character) -> String.Index? {
+        var idx = line.index(after: line.startIndex)
+        while idx < line.endIndex {
+            let ch = line[idx]
+            if quote == "\"", ch == "\\" {
+                idx = line.index(after: idx)
+                if idx < line.endIndex { idx = line.index(after: idx) }
+                continue
+            }
+            if ch == quote {
+                let next = line.index(after: idx)
+                if quote == "'", next < line.endIndex, line[next] == "'" {
+                    idx = line.index(after: next)
+                    continue
+                }
+                return idx
+            }
+            idx = line.index(after: idx)
+        }
+        return nil
+    }
+
+    /// YAML discards comments on load. Use the same LibYAML scanner as Yams to
+    /// distinguish them from hashes inside quoted, plain, or block scalar values.
+    private static func preserveComments(
+        in replacedLines: ArraySlice<String>,
+        rawYAML: String,
+        replacement: inout [String]
+    ) throws {
+        guard replacedLines.contains(where: { $0.contains("#") }) else { return }
+        try Array(rawYAML.utf8).withUnsafeBufferPointer { bytes in
+            var parser = yaml_parser_t()
+            try withUnsafeMutablePointer(to: &parser) { parser in
+                guard yaml_parser_initialize(parser) != 0 else { throw ParseError.unreadableTokens }
+                defer { yaml_parser_delete(parser) }
+                // LibYAML retains both addresses until scanning finishes.
+                yaml_parser_set_input_string(parser, bytes.baseAddress, bytes.count)
+                var tok = yaml_token_t()
+                defer { yaml_token_delete(&tok) }
+                for lineIdx in replacedLines.indices {
+                    let scalars = replacedLines[lineIdx].unicodeScalars
+                    for (col, idx) in scalars.indices.enumerated() where scalars[idx] == "#" {
+                        let pos = (lineIdx, col)
+                        while (tok.end_mark.line, tok.end_mark.column) <= pos {
+                            guard tok.type != YAML_STREAM_END_TOKEN else { break }
+                            yaml_token_delete(&tok)
+                            guard yaml_parser_scan(parser, &tok) != 0 else { throw ParseError.unreadableTokens }
+                        }
+                        let isBlock = tok.type == YAML_SCALAR_TOKEN && tok.start_mark.line == lineIdx
+                            && (tok.data.scalar.style == YAML_LITERAL_SCALAR_STYLE
+                                || tok.data.scalar.style == YAML_FOLDED_SCALAR_STYLE)
+                        guard isBlock || pos < (tok.start_mark.line, tok.start_mark.column)
+                            || tok.type == YAML_STREAM_END_TOKEN else { continue }
+                        let before = scalars[..<idx], comment = String(scalars[idx...])
+                        if lineIdx == replacedLines.startIndex {
+                            let pad = String(String.UnicodeScalarView(
+                                before.reversed().prefix { $0 == " " || $0 == "\t" }.reversed()
+                            ))
+                            replacement[0] += (pad.isEmpty ? " " : pad) + comment
+                        } else {
+                            replacement.append(String(before.prefix { $0 == " " || $0 == "\t" }) + comment)
+                        }
+                        break
+                    }
+                }
+            }
+        }
     }
 }

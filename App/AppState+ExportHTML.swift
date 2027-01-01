@@ -5,14 +5,6 @@ import PreviewKit
 import WebKit
 import WorkspaceKit
 
-/// Export PR F (Phase B): File › Export as HTML…
-///
-/// One operation is: immutable snapshot at invocation → `NSSavePanel` window sheet →
-/// panel-approved destination inspection → dedicated offscreen `PreviewController` render
-/// (remote images forced off before the first render) → exact `renderComplete` →
-/// `exportHTML(matchingRenderID:)` → one-shot `writeExportArtifact`. Every suspension is
-/// followed by a fence, and there is no suspension between the last fence and the write.
-/// The visible preview, the document session, recents, and the workspace are never mutated.
 @MainActor
 extension AppState {
     /// Enabled only while a file-backed `.md`/`.mdx` document is current; untitled documents
@@ -22,7 +14,7 @@ extension AppState {
     }
 
     private var isExportHTMLFileBacked: Bool {
-        shownSession.fileURL.map { ["md", "mdx"].contains($0.pathExtension.lowercased()) } ?? false
+        shownSession.fileURL.flatMap(FileKind.init(url:)) != nil
     }
 
     static let exportHTMLWindowRegistered = Notification.Name("plainsong-export-document-window-registered")
@@ -30,22 +22,17 @@ extension AppState {
 
     /// An installed test provider, including nil, is authoritative.
     var exportHTMLDocumentWindow: NSWindow? {
-        if let provider = exportHTMLOperations.panelWindowProvider {
-            return provider()
+        if let provider = windowState.exportHTMLOperations.panelWindowProvider { return provider() }
+        if let attached = KeyWindowRouter.shared.attachedWindow(for: self) {
+            return attached === windowState.exportHTMLOperations.printHostWindow ? nil : attached
         }
         let window = Self.exportHTMLDocumentWindow(key: NSApp.keyWindow, main: NSApp.mainWindow)
-        // The window hosting the print sheet cannot parent a new export sheet.
-        guard window !== exportHTMLOperations.printHostWindow else { return nil }
-        return window
+        return window === windowState.exportHTMLOperations.printHostWindow ? nil : window
     }
 
     static func exportHTMLDocumentWindow(key: NSWindow?, main: NSWindow?) -> NSWindow? {
-        if let key, key.identifier == exportHTMLWorkspaceWindowIdentifier {
-            return key
-        }
-        if let main, main.identifier == exportHTMLWorkspaceWindowIdentifier {
-            return main
-        }
+        if let key, key.identifier == exportHTMLWorkspaceWindowIdentifier { return key }
+        if let main, main.identifier == exportHTMLWorkspaceWindowIdentifier { return main }
         return nil
     }
 
@@ -65,21 +52,19 @@ extension AppState {
         supersedeActiveExportHTMLOperation()
         let snapshot: ExportHTMLOperationSnapshot
         switch captureExportHTMLSnapshot(product: product) {
-        case let .success(captured):
-            snapshot = captured
+        case let .success(captured): snapshot = captured
         case let .failure(reason):
             presentExportHTMLResult(.stopped(reason))
             return nil
         }
-        exportHTMLOperations.activeOperationID = snapshot.operationID
-        exportHTMLOperations.contextStopReason = nil
+        windowState.exportHTMLOperations.activeOperationID = snapshot.operationID
+        windowState.exportHTMLOperations.contextStopReason = nil
         if let window = snapshot.window {
-            exportHTMLOperations.windowCloseObserver = NotificationCenter.default
+            windowState.exportHTMLOperations.windowCloseObserver = NotificationCenter.default
                 .publisher(for: NSWindow.willCloseNotification, object: window)
                 .sink { [weak self] _ in self?.noteExportHTMLContextChange(.documentChanged) }
         }
-
-        exportHTMLStatus = .exporting(
+        windowState.exportHTMLStatus = .exporting(
             operationID: snapshot.operationID, fileName: snapshot.defaultFileName, product: product
         )
         let task = Task { @MainActor [weak self] in
@@ -87,7 +72,7 @@ extension AppState {
             let result: ExportHTMLOperationResult
             do {
                 let controller = try await PreviewController.makeHTMLExportController(
-                    websiteDataStore: exportHTMLOperations.websiteDataStoreProvider?()
+                    websiteDataStore: windowState.exportHTMLOperations.websiteDataStoreProvider?()
                 )
                 defer { controller.invalidate() }
                 if let stop = exportHTMLStopReason(for: snapshot) {
@@ -102,7 +87,7 @@ extension AppState {
             }
             finishExportHTMLOperation(snapshot, result: result)
         }
-        exportHTMLOperations.activeTask = task
+        windowState.exportHTMLOperations.activeTask = task
         return task
     }
 
@@ -110,23 +95,17 @@ extension AppState {
         product: ExportCommandProduct = .html
     ) -> Result<ExportHTMLOperationSnapshot, ExportHTMLStopReason> {
         let session = shownSession
-        guard isExportHTMLFileBacked else {
-            return .failure(.untitledDocument)
-        }
+        guard isExportHTMLFileBacked else { return .failure(.untitledDocument) }
         guard let window = exportHTMLDocumentWindow else { return .failure(.documentChanged) }
-        if let reason = exportHTMLOwnershipStopReason() {
-            return .failure(reason)
-        }
-        guard !hasPendingEditorSource(for: session) else {
-            return .failure(.pendingEditorSource)
-        }
-        exportHTMLOperations.lastOperationID += 1
+        if let reason = exportHTMLOwnershipStopReason() { return .failure(reason) }
+        guard !hasPendingEditorSource(for: session) else { return .failure(.pendingEditorSource) }
+        windowState.exportHTMLOperations.lastOperationID += 1
         return .success(ExportHTMLOperationSnapshot(
-            operationID: exportHTMLOperations.lastOperationID,
+            operationID: windowState.exportHTMLOperations.lastOperationID,
             session: session,
             stateURL: sessionStateURL(for: session),
             workspaceRootURL: workspaceRootURL,
-            workspaceAccess: workspaceAccess,
+            workspaceAccess: workspaceRootContext.workspaceAccess,
             // B1: paper is white and dark backgrounds are not printed, so Print always
             // renders light. PDF keeps the invocation theme (E8 frozen-theme semantics).
             theme: product == .print
@@ -144,16 +123,10 @@ extension AppState {
     /// E1 fence: `nil` only while this exact operation is still the active one and its
     /// document, revision, URL, and workspace authority are unchanged.
     func exportHTMLStopReason(for snapshot: ExportHTMLOperationSnapshot) -> ExportHTMLStopReason? {
-        guard exportHTMLOperations.activeOperationID == snapshot.operationID else {
-            return .superseded
-        }
+        guard windowState.exportHTMLOperations.activeOperationID == snapshot.operationID else { return .superseded }
         guard !Task.isCancelled else { return .cancelled }
-        if let reason = exportHTMLOperations.contextStopReason {
-            return reason
-        }
-        if snapshot.requiresWindow, snapshot.window == nil {
-            return .documentChanged
-        }
+        if let reason = windowState.exportHTMLOperations.contextStopReason { return reason }
+        if snapshot.requiresWindow, snapshot.window == nil { return .documentChanged }
         guard let session = snapshot.session,
               session === shownSession,
               session.version == snapshot.textChange.version,
@@ -161,46 +134,38 @@ extension AppState {
               exportHTMLURLsMatch(session.fileURL, snapshot.textChange.fileURL),
               exportHTMLURLsMatch(sessionStateURL(for: session), snapshot.stateURL),
               !hasPendingEditorSource(for: session)
-        else {
-            return .documentChanged
-        }
+        else { return .documentChanged }
         guard exportHTMLURLsMatch(workspaceRootURL, snapshot.workspaceRootURL),
-              workspaceAccess === snapshot.workspaceAccess
-        else {
-            return .workspaceChanged
-        }
+              workspaceRootContext.workspaceAccess === snapshot.workspaceAccess
+        else { return .workspaceChanged }
         return exportHTMLOwnershipStopReason()
     }
 
     /// Records the first switch even when the owner switches back before the next await fence.
     func noteExportHTMLContextChange(_ reason: ExportHTMLStopReason) {
-        guard exportHTMLOperations.activeOperationID != nil else { return }
-        exportHTMLOperations.contextStopReason = exportHTMLOperations.contextStopReason ?? reason
+        guard windowState.exportHTMLOperations.activeOperationID != nil else { return }
+        windowState.exportHTMLOperations.contextStopReason = windowState.exportHTMLOperations.contextStopReason
+            ?? reason
     }
 
     func supersedeActiveExportHTMLOperation() {
-        exportHTMLOperations.activeOperationID = nil
-        exportHTMLOperations.windowCloseObserver = nil
-        exportHTMLOperations.activeTask?.cancel()
-        exportHTMLOperations.activeTask = nil
-        exportHTMLStatus = nil
-        exportHTMLOperations.offscreenController?.invalidate()
-        // Ends an older operation's sheet as a cancel; its fence then reports supersession.
-        exportHTMLOperations.presentedPanel?.cancel(nil)
+        windowState.exportHTMLOperations.activeOperationID = nil
+        windowState.exportHTMLOperations.windowCloseObserver = nil
+        windowState.exportHTMLOperations.activeTask?.cancel()
+        windowState.exportHTMLOperations.activeTask = nil
+        windowState.exportHTMLStatus = nil
+        windowState.exportHTMLOperations.offscreenController?.invalidate()
+        windowState.exportHTMLOperations.presentedPanel?.cancel(nil)
         dismissExportPrintSheet()
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func runExportHTMLOperation(
-        _ snapshot: ExportHTMLOperationSnapshot,
-        controller: PreviewController
+        _ snapshot: ExportHTMLOperationSnapshot, controller: PreviewController
     ) async -> ExportHTMLOperationResult {
-        if snapshot.product == .print {
-            return await runExportPrint(snapshot, controller: controller)
-        }
+        if snapshot.product == .print { return await runExportPrint(snapshot, controller: controller) }
         let destinationURL = await chooseExportHTMLDestination(for: snapshot)
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
         guard let destinationURL else { return .stopped(.cancelled) }
 
         // D5: the identity the panel approved is observed immediately after it returns and
@@ -208,57 +173,38 @@ extension AppState {
         let kind: ExportArtifactKind = snapshot.product == .pdf ? .pdf : .html
         let disposition: ExportArtifactDisposition
         switch ExportArtifactWriter.inspectDestination(at: destinationURL, kind: kind) {
-        case .newLeaf:
-            disposition = .createNew
-        case let .existingRegularFile(identity):
-            disposition = .replaceConfirmed(identity)
-        case let .refused(failure):
-            return .stopped(.destinationRefused(failure))
+        case .newLeaf: disposition = .createNew
+        case let .existingRegularFile(identity): disposition = .replaceConfirmed(identity)
+        case let .refused(failure): return .stopped(.destinationRefused(failure))
         }
-
-        if let pause = exportHTMLOperations.didInspectDestination {
-            await pause()
-        }
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
+        if let pause = windowState.exportHTMLOperations.didInspectDestination { await pause() }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
 
         let export: PreviewHTMLExportResult
         switch await renderStaticExportHTML(snapshot, controller: controller) {
-        case let .success(rendered):
-            export = rendered
-        case let .failure(stop):
-            return .stopped(stop)
+        case let .success(rendered): export = rendered
+        case let .failure(stop): return .stopped(stop)
         }
-
         if snapshot.product == .pdf {
             return await writeExportPDF(
                 snapshot, controller: controller, destinationURL: destinationURL,
                 disposition: disposition, export: export
             )
         }
-        if let pause = exportHTMLOperations.didPrepareArtifact {
-            await pause()
-        }
-
-        // Final fence: no suspension separates it from this synchronous one-shot write.
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .stopped(stop)
-        }
+        if let pause = windowState.exportHTMLOperations.didPrepareArtifact { await pause() }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .stopped(stop) }
         guard case let .ready(html, _, _) = export else {
             return .stopped(.renderFailed(reason: "missing-export-result"))
         }
         let request = ExportArtifactWriteRequest(
-            destinationURL: destinationURL,
-            kind: .html,
-            disposition: disposition,
-            bytes: Data(html.utf8)
+            destinationURL: destinationURL, kind: .html, disposition: disposition, bytes: Data(html.utf8)
         )
-        let outcome: ExportArtifactWriteOutcome = if let injected = exportHTMLOperations.injectedWriteOutcome {
-            injected
-        } else {
-            writeExportArtifact(request, exportSource: snapshot.session)
-        }
+        let outcome: ExportArtifactWriteOutcome =
+            if let injected = windowState.exportHTMLOperations.injectedWriteOutcome {
+                injected
+            } else {
+                writeExportArtifact(request, exportSource: snapshot.session)
+            }
         if case let .committed(commit) = outcome {
             return .exported(commit, omittedImageCount: export.omittedImageCount)
         }
@@ -268,36 +214,25 @@ extension AppState {
     /// Renders the snapshot on the dedicated controller, waits for that exact `renderComplete`,
     /// then runs the D2 barrier. Fences after each suspension; the last fence is the final one.
     func renderStaticExportHTML(
-        _ snapshot: ExportHTMLOperationSnapshot,
-        controller: PreviewController
+        _ snapshot: ExportHTMLOperationSnapshot, controller: PreviewController
     ) async -> Result<PreviewHTMLExportResult, ExportHTMLStopReason> {
         let render = await controller.renderForExport(snapshot.textChange)
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .failure(stop)
-        }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .failure(stop) }
         let renderID: Int
         switch render {
-        case let .completed(completedRenderID):
-            renderID = completedRenderID
-        case let .failed(reason, _):
-            return .failure(.renderFailed(reason: reason))
+        case let .completed(completedRenderID): renderID = completedRenderID
+        case let .failed(reason, _): return .failure(.renderFailed(reason: reason))
         }
-
         let export = await controller.exportHTML(matchingRenderID: renderID)
-        if let stop = exportHTMLStopReason(for: snapshot) {
-            return .failure(stop)
-        }
+        if let stop = exportHTMLStopReason(for: snapshot) { return .failure(stop) }
         switch export {
-        case .ready:
-            return .success(export)
-        case let .failed(reason, _, _):
-            return .failure(.renderFailed(reason: reason))
+        case .ready: return .success(export)
+        case let .failed(reason, _, _): return .failure(.renderFailed(reason: reason))
         }
     }
 
     private func configureExportHTMLOffscreenController(
-        _ controller: PreviewController,
-        for snapshot: ExportHTMLOperationSnapshot
+        _ controller: PreviewController, for snapshot: ExportHTMLOperationSnapshot
     ) {
         controller.webView.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         // D1: forced off before the first render, whatever the live-preview preference is.
@@ -305,7 +240,7 @@ extension AppState {
         controller.setTheme(snapshot.theme.rawValue)
         controller.setLineBreaks(snapshot.lineBreaks)
         controller.setWorkspaceAssetRoot(snapshot.workspaceRootURL)
-        exportHTMLOperations.offscreenController = controller
+        windowState.exportHTMLOperations.offscreenController = controller
     }
 
     private func chooseExportHTMLDestination(for snapshot: ExportHTMLOperationSnapshot) async -> URL? {
@@ -315,73 +250,63 @@ extension AppState {
         let filenameTask = Task.detached(priority: .userInitiated) {
             ExportFileName.make(for: sourceURL, source: source, pathExtension: pathExtension)
         }
-        let filename = await withTaskCancellationHandler {
-            await filenameTask.value
-        } onCancel: {
+        let filename = await withTaskCancellationHandler { await filenameTask.value } onCancel: {
             filenameTask.cancel()
         }
         guard exportHTMLStopReason(for: snapshot) == nil else { return nil }
-        exportHTMLStatus = .exporting(
+        windowState.exportHTMLStatus = .exporting(
             operationID: snapshot.operationID, fileName: filename, product: snapshot.product
         )
-        exportHTMLOperations.panelOperationID = snapshot.operationID
+        windowState.exportHTMLOperations.panelOperationID = snapshot.operationID
         defer {
-            if exportHTMLOperations.panelOperationID == snapshot.operationID {
-                exportHTMLOperations.panelOperationID = nil
+            if windowState.exportHTMLOperations.panelOperationID == snapshot.operationID {
+                windowState.exportHTMLOperations.panelOperationID = nil
             }
         }
         let request = ExportHTMLDestinationRequest(
-            defaultFileName: filename,
-            directoryURL: snapshot.defaultDirectoryURL,
+            defaultFileName: filename, directoryURL: snapshot.defaultDirectoryURL,
             allowedExtension: snapshot.product.pathExtension
         )
-        if let chooser = exportHTMLOperations.destinationChooser {
-            return await chooser(request)
-        }
+        if let chooser = windowState.exportHTMLOperations.destinationChooser { return await chooser(request) }
         return await presentExportHTMLSavePanel(request, window: snapshot.window)
     }
 
     private func finishExportHTMLOperation(
-        _ snapshot: ExportHTMLOperationSnapshot,
-        result: ExportHTMLOperationResult
+        _ snapshot: ExportHTMLOperationSnapshot, result: ExportHTMLOperationResult
     ) {
-        let isCurrent = exportHTMLOperations.activeOperationID == snapshot.operationID
-        if isCurrent {
-            exportHTMLOperations.activeOperationID = nil
-            exportHTMLOperations.activeTask = nil
-            exportHTMLOperations.offscreenController = nil
-            exportHTMLOperations.windowCloseObserver = nil
+        if windowState.exportHTMLOperations.activeOperationID == snapshot.operationID {
+            windowState.exportHTMLOperations.activeOperationID = nil
+            windowState.exportHTMLOperations.activeTask = nil
+            windowState.exportHTMLOperations.offscreenController = nil
+            windowState.exportHTMLOperations.windowCloseObserver = nil
             presentExportHTMLResult(result, operationID: snapshot.operationID, product: snapshot.product)
         }
-        exportHTMLOperations.didFinishOperation?(snapshot.operationID, result)
+        windowState.exportHTMLOperations.didFinishOperation?(snapshot.operationID, result)
     }
 
     func presentExportHTMLResult(
         _ result: ExportHTMLOperationResult, operationID: UInt64 = 0, product: ExportCommandProduct = .html
     ) {
-        exportHTMLStatus = ExportHTMLNoticeMapper.notice(
+        windowState.exportHTMLStatus = ExportHTMLNoticeMapper.notice(
             for: result, operationID: operationID, product: product
         ).map { .notice($0) }
     }
 
     func cancelExportHTML() {
-        exportHTMLOperations.activeTask?.cancel()
-        exportHTMLOperations.presentedPanel?.cancel(nil)
+        windowState.exportHTMLOperations.activeTask?.cancel()
+        windowState.exportHTMLOperations.presentedPanel?.cancel(nil)
         dismissExportPrintSheet()
-        exportHTMLOperations.offscreenController?.invalidate()
-        exportHTMLStatus = nil
+        windowState.exportHTMLOperations.offscreenController?.invalidate()
+        windowState.exportHTMLStatus = nil
     }
 
     /// The export sheet changing key windows must not act as Save. Timer/explicit/termination
     /// autosaves retain their existing behavior; only this export-induced focus flush is skipped.
     func flushAutosaveAfterWindowResignedKey() {
-        guard exportHTMLOperations.panelOperationID == nil else { return }
-        flushAutosaveIfNeeded()
+        if windowState.exportHTMLOperations.panelOperationID == nil { flushAutosaveIfNeeded() }
     }
 
     func dismissExportHTMLNotice() {
-        if case .notice = exportHTMLStatus {
-            exportHTMLStatus = nil
-        }
+        if case .notice = windowState.exportHTMLStatus { windowState.exportHTMLStatus = nil }
     }
 }

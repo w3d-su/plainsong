@@ -29,7 +29,9 @@ class ParallelTargetTests(unittest.TestCase):
                     parallel = self.plan(target + "-parallel", build).stdout
                     lane = "Scripts/run-test-lanes.py --jobs 1 test-packages-lane-"
                     self.assertEqual(original.count(lane), 1)
-                    expected = original.replace(lane, "Scripts/run-test-lanes.py --jobs 2 test-packages-lane-")
+                    expected = original.replace(
+                        lane, "Scripts/run-test-lanes.py --jobs 2 test-packages-lane-"
+                    )
                     self.assertEqual(parallel, expected)
 
     def test_command_line_job_count_wins_even_in_the_recursive_make(self):
@@ -44,3 +46,7 @@ class ParallelTargetTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("TEST_LANE_* must name package-test-<package>", result.stderr)
                 self.assertNotIn("package-build-", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,7 +19,9 @@ extension ExportArtifactWriterTests {
             Fault(step: .createStaged, code: EPERM, expected: .stagingNotPermitted(code: EPERM)),
             Fault(step: .createStaged, code: ENOSPC, expected: .stagingUnavailable(code: ENOSPC)),
             Fault(step: .writeStaged, code: EIO, expected: .writeFailed(.unreadable)),
-            Fault(step: .chmodStaged, code: EPERM, expected: .writeFailed(.unreadable)),
+            Fault(step: .writeStaged, code: ENOSPC, expected: .writeFailed(.insufficientSpace)),
+            Fault(step: .writeStaged, code: EROFS, expected: .writeFailed(.readOnlyVolume)),
+            Fault(step: .chmodStaged, code: EPERM, expected: .writeFailed(.writeNotPermitted)),
             Fault(step: .syncStaged, code: EIO, expected: .writeFailed(.durabilityFailed)),
         ]
         for fault in faults {

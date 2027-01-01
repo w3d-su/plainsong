@@ -16,6 +16,8 @@ final class CompletionWorkspaceFrontmatterKeyTests: XCTestCase {
             ("---\r\nkey: 1\r\n--- ", ["key"]),
             ("---\nkey: 1\n  ---\nmore: 2\n---\nbody: x", ["key", "more"]),
             ("---\n# note: 1\n\nkey: 1\n---\n", ["key"]),
+            ("---\ngallery:\n  - caption: |\n      Note: hello\n    alt: x\n---\n", ["gallery", "alt"]),
+            ("---\nnotes:\n  - |\n    Note: hello\n  - - >-\n      Also: this\ndraft: true\n---\n", ["notes", "draft"]),
             ("+++\nnote = \"a: b\"\n+++\nbody: x", []),
             ("  ---\nkey: 1\n---\nbody: x", []),
             ("\t---\nkey: 1\n---\nbody: x", []),
