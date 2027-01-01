@@ -387,7 +387,18 @@ App then checks what would make the final rename fail, because a refused rename 
 item and an uncertain operation behind. The parent must allow adding an item of that kind (an ACL
 can allow files and deny folders), its volume must be writable and advertise `RENAME_EXCL` (exFAT
 and FAT32 do not), and a lookup of the name must report it missing. Any other lookup result refuses
-the creation. A new or changed name has at most 255 UTF-16 units.
+the creation. A new or changed name has at most 255 UTF-16 units. For creation, the entire
+root-relative destination passed to `renameatx_np` must also fit in `PATH_MAX` bytes including
+separators and the terminating NUL.
+
+Even for a nested destination, the workspace root must allow staging that kind of item and
+removing its name for publication. An inherited `delete` grant on the child can supply the latter
+when the root denies `delete_child`. A cloned folder must also permit listing for the first
+read-only open and the emptiness check. These checks use the root's ordered ACL entries for
+the current user and groups, including inherit-only entries for the requested kind. Moving the
+item into a subfolder does not apply that subfolder's inheritance rules. App refuses before
+the recovery intent, and WorkspaceKit rechecks staging access and path length before creation.
+Changes after these checks still use the existing recovery protocol.
 
 Before the first creating syscall, App durably records the logical destination, a
 security-scoped bookmark for its exact parent plus the literal destination leaf, and one unique

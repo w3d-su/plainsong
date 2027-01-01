@@ -311,7 +311,11 @@ revision.
   The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
   skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
-  trash not hard delete). Move to Trash stages the item under its own name inside a hidden
+  trash not hard delete). Before journaling New File or New Folder, check that the
+  workspace root can stage and release the item, a cloned folder can be reopened and
+  listed, and the whole root-relative destination fits the rename call (at most
+  1,023 UTF-8 bytes). See [workspace item creation](docs/workspace-filesystem-contract.md#workspace-item-creation).
+  Move to Trash stages the item under its own name inside a hidden
   root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
   Trash under that name (Finder hides dot-prefixed names there); the manual
   `Scripts/check-trash-name-sandbox.sh` checks this against the real Trash in a signed

@@ -58,6 +58,7 @@ public enum WorkspaceFileOperationError: LocalizedError, Equatable {
     case emptyName
     case invalidName
     case nameTooLong
+    case pathTooLong
 
     public var errorDescription: String? {
         switch self {
@@ -67,6 +68,8 @@ public enum WorkspaceFileOperationError: LocalizedError, Equatable {
             "The item name must be one filename without path traversal."
         case .nameTooLong:
             "The item name is too long."
+        case .pathTooLong:
+            "The path from the workspace folder is too long. Shorten the name or choose a folder closer to the root."
         }
     }
 }

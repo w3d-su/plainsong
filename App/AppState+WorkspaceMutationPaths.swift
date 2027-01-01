@@ -166,7 +166,8 @@ enum WorkspaceMutationError: LocalizedError {
         case let .itemAlreadyExists(url):
             "\(url.lastPathComponent) already exists in this folder. Choose another name."
         case let .folderNotWritable(url):
-            "Items cannot be added to \(url.lastPathComponent). It or its disk may be locked or read-only."
+            "Cannot create an item in \(url.lastPathComponent). Check permissions on this folder and the workspace "
+                + "root, and make sure the disk is writable."
         case let .nameNotChecked(url):
             "Could not check whether \(url.lastPathComponent) already exists. Try a shorter name."
         case let .volumeCannotAddItems(url):
