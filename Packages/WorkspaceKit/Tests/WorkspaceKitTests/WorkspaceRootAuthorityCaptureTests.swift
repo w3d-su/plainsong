@@ -245,6 +245,25 @@ extension WorkspaceAnchoredFileSystemTests {
         )
         return try XCTUnwrap(String(data: result.data, encoding: .utf8))
     }
+
+    /// The system opens a file through at most `MAXSYMLINKS` symlinks.
+    func testCanonicalizedLocationFollowsTheLongestSymlinkChainThatOpens() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("a.md").path
+        try "text".write(toFile: file, atomically: true, encoding: .utf8)
+        var target = "a.md"
+        for index in 1 ... MAXSYMLINKS {
+            let name = "link-\(index).md"
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent(name).path, withDestinationPath: target
+            )
+            target = name
+        }
+
+        let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
+        XCTAssertEqual(try authority.canonicalizedLocation(relativePath: target).relativePath, "a.md")
+    }
 }
 
 /// Deterministic cancellation gate for authority capture tests — condition waits only, no

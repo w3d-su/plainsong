@@ -154,4 +154,13 @@ final class ExportHTMLFeedbackAppTests: XCTestCase {
         (.invalidDestinationURL, .invalidName), (.unsupportedExtension, .invalidName),
         (.stagingUnavailable(code: ENOSPC), .writeFailed), (.writeFailed(.durabilityFailed), .writeFailed),
     ]
+
+    func testInvalidNameNoticeUsesTheRightArticle() throws {
+        for (product, noun) in [(ExportCommandProduct.html, "an HTML file"), (.pdf, "a PDF file")] {
+            let notice = try XCTUnwrap(ExportHTMLNoticeMapper.notice(
+                for: .written(.notCommitted(.unsupportedExtension)), operationID: 1, product: product
+            ))
+            XCTAssertTrue(notice.message.contains("can’t be used for \(noun)."), notice.message)
+        }
+    }
 }

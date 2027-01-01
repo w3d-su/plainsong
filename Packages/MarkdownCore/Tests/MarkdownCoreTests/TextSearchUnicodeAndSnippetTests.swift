@@ -234,4 +234,39 @@ final class TextSearchUnicodeAndSnippetTests: XCTestCase {
         XCTAssertTrue(match.preview.contains(nfd))
         assertTextSearchHasNoTornSurrogates(match.preview)
     }
+
+    /// Combining marks follow the rules of Foundation.
+    func testCombiningMarksMatchAsInFoundation() {
+        let cases = [
+            // A Cyrillic combining mark belongs to the letter before it.
+            ("\u{413}", "\u{413}\u{483} \u{413}"),
+            // Two spellings of the same accent.
+            ("E\u{301}", "E\u{341}"),
+            ("3", "n3\u{365}"), ("n", "3n\u{365}"),
+        ]
+        for (pattern, text) in cases {
+            let source = text as NSString
+            var expected: [NSRange] = [], rest = NSRange(location: 0, length: source.length)
+            while true {
+                let match = source.range(of: pattern, options: [], range: rest)
+                guard match.location != NSNotFound else { break }
+                expected.append(match)
+                rest = NSRange(location: NSMaxRange(match), length: source.length - NSMaxRange(match))
+            }
+            let query = TextSearchQuery(pattern: pattern, caseSensitivity: .sensitive)
+            XCTAssertEqual(
+                TextSearchEngine.matches(in: text, query: query, limit: 9).map(\.range), expected,
+                "\(pattern) in \(text)"
+            )
+        }
+    }
+
+    /// 400,000 lines take about 0.1 s. Searching again for a line feed on every line would take minutes.
+    func testLinesThatEndInCarriageReturnsAreCountedInOnePass() {
+        let text = String(repeating: "x y z\r", count: 400_000) + "needle\nneedle"
+        let start = ContinuousClock.now
+        let session = EditorFindSession.search(in: text, query: TextSearchQuery(pattern: "needle"))
+        XCTAssertEqual(session.matches.map(\.line), [400_001, 400_002])
+        XCTAssertLessThan(start.duration(to: .now), .seconds(3))
+    }
 }
