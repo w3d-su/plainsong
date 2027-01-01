@@ -27,6 +27,16 @@ final class HeadingToggleSelectionTests: XCTestCase {
         XCTAssertEqual(result.selection, NSRange(location: 4, length: 5))
     }
 
+    func testHashesWithoutAFollowingSpaceArePlainText() throws {
+        for text in ["#", "   ###", "###title", "####### Title"] {
+            let caret = NSRange(location: text.utf16.count, length: 0)
+            XCTAssertNil(MarkdownEditing.apply(.format(.paragraph), to: text, selection: caret), text)
+            let result = try edit(.format(.heading(level: 2)), text, caret)
+            XCTAssertEqual(result.text, text.hasPrefix("   ") ? "   ## ###" : "## " + text)
+            XCTAssertEqual(result.selection, NSRange(location: caret.location + 3, length: 0))
+        }
+    }
+
     func testCaretInsideAReplacedPrefixMovesToItsEnd() throws {
         let result = try edit(.format(.heading(level: 1)), "### Title", NSRange(location: 1, length: 0))
         XCTAssertEqual(result.text, "# Title")

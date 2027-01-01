@@ -180,7 +180,8 @@ enum FormattingEditing {
 
     private static func headingPrefix(in line: String) -> (level: Int, range: NSRange)? {
         let units = Array(line.utf16), hashStart = min(3, units.prefix { $0 == 32 }.count)
-        let end = units[hashStart...].firstIndex { $0 != 35 } ?? units.count, level = end - hashStart
+        let end: Int = units[hashStart...].firstIndex(where: { $0 != 35 }) ?? units.count
+        let level = end - hashStart
         guard (1 ... 6).contains(level), end < units.count, units[end].isSpaceOrTab else { return nil }
         return (level, NSRange(hashStart, level + 1))
     }

@@ -39,7 +39,12 @@ enum EmphasisDelimiterRuns {
                 continue
             }
             let end = units.runEnd(from: index)
-            if end - index == 1, index > 0, end < units.count { return true }
+            if end - index == 1, index > 0, end < units.count,
+               let run = MarkdownDelimiterRun(in: units, from: index, to: end),
+               run.canOpen || run.canClose
+            {
+                return true
+            }
             index = end
         }
         return false

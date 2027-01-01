@@ -627,7 +627,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
-| Italic | ⌘I | `*…*`; a `*` that is half of a `**` pair is bold, so Italic on `**word**` gives `***word***` and on `***word***` gives `**word**` |
+| Italic | ⌘I | `*…*`. Italic on `**word**` gives `***word***` and on `***word***` gives `**word**`. A literal `*` between spaces, as in `2 * 3`, stays inside the selection when toggling italic off. |
 | Strikethrough | ⌃⌘X | `~~…~~` |
 | Inline code | (Format menu; ⌘E is Use Selection for Find) | `` `…` `` |
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |

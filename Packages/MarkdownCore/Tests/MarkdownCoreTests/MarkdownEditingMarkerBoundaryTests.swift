@@ -90,6 +90,14 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
         assertEdit(.format(.italic), from: #"\\*[[word]]*"#, to: #"\\[[word]]"#)
     }
 
+    func testItalicRoundTripsLiteralMultiplicationWithoutJoiningSeparateSpans() {
+        assertEdit(.format(.italic), from: "[[2 * 3]]", to: "*[[2 * 3]]*")
+        assertEdit(.format(.italic), from: "*[[2 * 3]]*", to: "[[2 * 3]]")
+        assertEdit(.format(.italic), from: "[[*2 * 3*]]", to: "[[2 * 3]]")
+        assertEdit(.format(.italic), from: "*[[甲　*　乙]]*", to: "[[甲　*　乙]]")
+        assertEdit(.format(.italic), from: "[[*a* and *b*]]", to: "*[[*a* and *b*]]*")
+    }
+
     func testItalicOnASelectionOfTwoDifferentPairsKeepsTheBoldPair() {
         assertEdit(.format(.italic), from: "[[*a* and **word**]]", to: "*[[*a* and **word**]]*")
     }
