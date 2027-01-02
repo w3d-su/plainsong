@@ -195,7 +195,6 @@ final class FrontmatterWritebackTests: XCTestCase {
         }
     }
 
-    /// The inspector shows these values and does not edit them.
     func testTheLineThatEndsTheYAMLDocumentIsNotPartOfTheLastValue() {
         for (value, end) in [("x", "..."), ("|\n  x\n  ...", "... # end"), ("x", "...\n\n# Heading\n")] {
             XCTAssertEqual(
@@ -205,6 +204,7 @@ final class FrontmatterWritebackTests: XCTestCase {
         }
     }
 
+    /// The inspector shows these values and does not edit them.
     func testAReadOnlyValueIsShownWithoutItsCommentOrAnchor() throws {
         let block = try XCTUnwrap(Frontmatter.parse("---\ncount: 3 # todo\nbase: &x 1\ncopy: *x\n---\n").block)
         XCTAssertEqual(block.fields.map(\.value), [.raw("3"), .raw("1"), .raw("1")])
