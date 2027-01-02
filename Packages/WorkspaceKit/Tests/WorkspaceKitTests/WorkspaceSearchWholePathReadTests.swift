@@ -164,8 +164,7 @@ private enum RootChange: CaseIterable {
         case .deleted:
             try FileManager.default.removeItem(atPath: tree.root)
         case .renamedCase:
-            guard access(tree.parent + "/WORKSPACE", F_OK) == 0 else { return false }
-            try WholePathTree.check(rename(tree.root, tree.parent + "/WORKSPACE"), "root")
+            return try tree.renameRootCase()
         case .movedAway, .replacedByFolder, .replacedByLink:
             try WholePathTree.check(rename(tree.root, moved), "root")
             if self == .replacedByFolder { try tree.write("impostor", to: "nested/post.md") }

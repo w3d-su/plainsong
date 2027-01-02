@@ -116,6 +116,35 @@ final class WorkspaceSearchFreshnessTests: XCTestCase {
         }
     }
 
+    /// The root is still the captured folder, so a search that starts after the rename finds the
+    /// files by their snapshot paths. Symlinks cannot be resolved then, so no file is read through one.
+    func testASearchAfterACaseOnlyRootRenameStillFindsTheFiles() async throws {
+        let tree = try makeWholePathTree()
+        for path in ["deleted.md", "nested/post.md", "post.md"] {
+            try tree.write("needle", to: path)
+        }
+        try WholePathTree.write("needle outside", toAbsolutePath: tree.parent + "/outside.md")
+        for (link, target) in ["link-in.md": "post.md", "link-out.md": "../outside.md"] {
+            try WholePathTree.check(symlink(target, tree.path(link)), link)
+        }
+        let request = try makeRequest(
+            tree, paths: ["deleted.md", "link-in.md", "link-out.md", "nested/post.md", "post.md"]
+        )
+        let before = await search(request)
+        XCTAssertEqual(before.found, ["deleted.md", "nested/post.md", "post.md"])
+        XCTAssertEqual(before.skipped, [.init(relativePath: "link-out.md", reason: .symlinkEscape)])
+
+        try WholePathTree.check(unlink(tree.path("deleted.md")), "deleted.md")
+        try XCTSkipUnless(tree.renameRootCase(), "Requires a case-insensitive volume")
+        let after = await search(request)
+        XCTAssertEqual(after.found, ["nested/post.md", "post.md"])
+        XCTAssertEqual(after.skipped, [
+            .init(relativePath: "deleted.md", reason: .disappeared),
+            .init(relativePath: "link-in.md", reason: .symlinkEscape),
+            .init(relativePath: "link-out.md", reason: .symlinkEscape),
+        ])
+    }
+
     func testAnUnreadableFileIsReportedOnceAndTheSearchCompletes() async throws {
         try XCTSkipIf(geteuid() == 0, "Permissions do not bind root")
         let tree = try makeWholePathTree()

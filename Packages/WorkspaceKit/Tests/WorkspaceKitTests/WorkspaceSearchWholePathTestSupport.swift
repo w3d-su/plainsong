@@ -68,6 +68,15 @@ struct WholePathTree {
         access(path(relativePath.uppercased()), F_OK) == 0
     }
 
+    /// Changes only the letter case of the root's name. Returns false, with nothing renamed, when
+    /// the volume is case-sensitive: the old spelling would not lead to the root any more.
+    func renameRootCase() throws -> Bool {
+        let renamed = parent + "/WORKSPACE"
+        guard access(renamed, F_OK) == 0 else { return false }
+        try Self.check(rename(root, renamed), "root")
+        return true
+    }
+
     /// What the workspace path names now, opened again from the root's name without any link.
     func current(_ relativePath: String, maximumByteCount: Int = .max) -> WholePathOutcome? {
         let descriptor = open(path(relativePath), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)

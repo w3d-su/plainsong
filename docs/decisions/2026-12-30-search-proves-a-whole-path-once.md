@@ -22,10 +22,15 @@ race tests exercise what ships. `WorkspaceSearchWholePathReadTests` and
 path and for a change at each step, and list every outcome that differs.
 
 Planning now asks the kernel for each file's type and full path without opening it. If the full
-path is the one planning already has, there is no alias to resolve. Anything else takes the
-previous route through `canonicalizedLocation`, with the previous errors. This also keeps two hard
-links to one file apart: when both were resolved at the same time, `canonicalizedLocation` could
-return the other link's name, and one of the two files could drop out of the results.
+path is the one planning already has, there is no alias to resolve. This also keeps two hard links
+to one file apart: when both were resolved at the same time, `canonicalizedLocation` could return
+the other link's name, and one of the two files could drop out of the results.
+
+Anything else takes the previous route through `canonicalizedLocation`, with the previous errors
+and one exception. If only the letter case or the Unicode normalization of the root's path changed
+since the folder was captured, in the root's own name or in a folder above it, that route fails with
+`namespaceChanged` for every path, although the root is still the captured folder. Planning then
+keeps the path from the snapshot, and the read proves it as usual.
 
 What differs from before:
 
@@ -35,8 +40,11 @@ What differs from before:
   unreadable.
 - The path is what counts, not the folders it passed through. If a folder is swapped during a read
   for another one that holds a hard link to the same file, the read now succeeds.
-- If only the letter case of the root's name changes during a search, the remaining reads now
-  succeed. The app cannot open those results until it has reloaded the folder under its new name.
+- If only the letter case or the normalization of the root's path changes during a search, the
+  remaining reads now succeed. A search that starts after such a rename also finds the files;
+  before, it skipped all of them as "symlink escape". It still skips a file named through a symlink
+  that way, also one that leads inside the root, because planning cannot resolve the link. The app
+  cannot open the results until it has reloaded the folder under its new name.
 - A file inside a folder that may be searched but not listed (mode `0111`) is now read. The chain
   needed to open the folder itself, and the app still does when it opens a result, so opening this
   one fails. The scanner cannot list such a folder, so this takes a snapshot from before the

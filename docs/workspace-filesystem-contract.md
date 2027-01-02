@@ -83,7 +83,9 @@ while a retry is pending
 
 Production workspace search first canonicalizes an initially present, in-root alias under its
 existing physical-target policy through the request's one captured authority, then builds the
-canonical location from that same request-owned root. Candidate planning, ignore files,
+canonical location from that same request-owned root. If only the letter case or the
+normalization of the root's path changed since capture, no path can be canonicalized: planning
+keeps the snapshot path, and the no-follow read rejects a symlink. Candidate planning, ignore files,
 overlays, reads, security-scoped access, and result authority cannot supply an independent root
 URL. Normalized candidate deduplication, dirty-overlay storage/lookup, ignore-file ancestor
 enumeration, and deterministic path ordering use UTF-8 byte keys; canonically equivalent NFC/NFD
