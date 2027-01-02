@@ -42,20 +42,11 @@ extension AppState {
             rootAuthority: capture.rootAuthority
         )
 
-        if selectFirstIfNeeded {
-            tree.selectNode(id: firstEditableNode(in: tree.root)?.id)
-        } else {
-            switch currentDocumentDisposition {
-            case let .present(nodeID):
-                tree.selectNode(id: nodeID)
-            case .missing:
-                tree.selectNode(id: nil)
-            case .unrelated:
-                if tree.selectedNode == nil, sharedWorkspaceFacades.count == 1 {
-                    tree.selectNode(id: firstEditableNode(in: tree.root)?.id)
-                }
-            }
-        }
+        selectWorkspaceReloadNode(
+            in: &tree,
+            disposition: currentDocumentDisposition,
+            selectFirstIfNeeded: selectFirstIfNeeded
+        )
 
         guard isCurrentWorkspaceReload(root: root, generation: generation) else {
             throw CancellationError()
@@ -92,13 +83,10 @@ extension AppState {
         // activation source now, then commit it without another suspension so a stale cached or
         // retired source can neither be resurrected nor trip a commit precondition.
         let preparedActivation = try preparedFile.map { preparedFile in
-            try prepareAnchoredFileSessionActivation(
-                file: preparedFile.file,
-                at: preparedFile.location,
-                metadata: preparedFile.metadata,
-                sha256Digest: preparedFile.sha256Digest,
-                preparedImageAssetAuthority: preparedFile.preparedImageAssetAuthority
-            )
+            if case let .present(_, movedTo: location?) = currentDocumentDisposition {
+                return try prepareMovedShownDocumentActivation(preparedFile, provenLocation: location)
+            }
+            return try prepareAnchoredFileSessionActivation(preparedFile)
         }
 
         // Every throwing filesystem and cache validation is complete. From here through capture
@@ -135,6 +123,38 @@ extension AppState {
             } catch {
                 peer.present(error, title: "Could Not Refresh Workspace")
             }
+        }
+    }
+
+    func prepareAnchoredFileSessionActivation(
+        _ file: PreparedWorkspaceReloadFile
+    ) throws -> PreparedAnchoredFileSessionActivation {
+        try prepareAnchoredFileSessionActivation(
+            file: file.file,
+            at: file.location,
+            metadata: file.metadata,
+            sha256Digest: file.sha256Digest,
+            preparedImageAssetAuthority: file.preparedImageAssetAuthority
+        )
+    }
+
+    private func selectWorkspaceReloadNode(
+        in tree: inout WorkspaceFileTree,
+        disposition: PreparedWorkspaceReloadCurrentDocumentDisposition,
+        selectFirstIfNeeded: Bool
+    ) {
+        switch disposition {
+        case let .present(nodeID, movedTo: location) where location != nil || !selectFirstIfNeeded:
+            // Opening the parent folder or a subfolder keeps the document that lies in both.
+            tree.selectNode(id: nodeID)
+        case .missing:
+            // The shown text is the only copy, so the first file must not take its place.
+            tree.selectNode(id: nil)
+        case .unrelated where !selectFirstIfNeeded
+            && (tree.selectedNode != nil || sharedWorkspaceFacades.count != 1):
+            break
+        case .present, .unrelated:
+            tree.selectNode(id: firstEditableNode(in: tree.root)?.id)
         }
     }
 
@@ -196,7 +216,9 @@ enum WorkspaceReloadRetry: Error {
 }
 
 enum PreparedWorkspaceReloadCurrentDocumentDisposition {
-    case present(nodeID: WorkspaceFileNode.ID)
+    /// `movedTo` is set when the document came from the parent folder or a subfolder of this
+    /// root: its proven location here, which its file proof does not name yet.
+    case present(nodeID: WorkspaceFileNode.ID, movedTo: WorkspaceFileSystemLocation?)
     case missing(session: DocumentSession, key: URL)
     case unrelated
 }

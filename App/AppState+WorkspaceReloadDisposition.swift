@@ -21,20 +21,31 @@ extension AppState {
             } else {
                 nil
             }
-        let retainedLocation = retainedAnchoredSessionLocation(for: session)
+        var retainedLocation = retainedAnchoredSessionLocation(for: session)
             ?? unanchoredWorkspaceLocation
-        if let retainedLocation, retainedLocation.rootAuthority != rootAuthority {
+        var movedLocation: WorkspaceFileSystemLocation?
+        if let outgoingLocation = retainedLocation, outgoingLocation.rootAuthority != rootAuthority {
             // A workspace-to-workspace switch deliberately retains the outgoing editor
             // session until its view is dismantled. If that exact A location is outside B,
             // it is unrelated to B's first snapshot and must not block selecting B's first
-            // editable file. A lexical collision inside B remains fail-closed: only the
-            // retained A authority may authorize I/O for that session URL.
+            // editable file. Inside B (A is B's parent or subfolder) the document moves to B
+            // only when both authorities prove the same physical file. Any other lexical
+            // collision remains fail-closed: only the retained A authority may authorize I/O
+            // for that session URL.
             guard (try? rootAuthority.relativePath(
-                forFileURL: retainedLocation.fileURL
+                forFileURL: outgoingLocation.fileURL
             )) != nil else {
                 return .unrelated
             }
-            throw AppStateError.invalidSessionIdentity(fileURL)
+            switch await proveDocument(session, at: outgoingLocation, under: rootAuthority) {
+            case let .sameFile(location):
+                retainedLocation = location
+                movedLocation = location
+            case .missing:
+                return .missing(session: session, key: fileURL)
+            case .unproven:
+                throw AppStateError.invalidSessionIdentity(fileURL)
+            }
         }
         let lexicalRelativePath: String
         if let retainedLocation {
@@ -53,7 +64,7 @@ extension AppState {
         if let exactNode = firstNode(in: tree.root, relativePath: lexicalRelativePath),
            exactNode.isEditableMarkdown
         {
-            return .present(nodeID: exactNode.id)
+            return .present(nodeID: exactNode.id, movedTo: movedLocation)
         }
 
         let editableNodes = editableWorkspaceNodes(in: tree.root)
@@ -86,7 +97,7 @@ extension AppState {
         }.value
 
         if let matchingNodeID {
-            return .present(nodeID: matchingNodeID)
+            return .present(nodeID: matchingNodeID, movedTo: movedLocation)
         }
         guard let currentLocation else {
             return .unrelated

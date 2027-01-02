@@ -32,8 +32,12 @@ extension AppState {
                   showAllFiles == filter, workspaceTree == previousTree
             else { continue }
             switch disposition {
-            case let .present(nodeID):
+            case .present(nodeID: let nodeID, movedTo: nil):
                 tree.selectNode(id: nodeID)
+            case let .present(_, movedTo: location?):
+                // Overlapping roots are refused while another window has one open, so no
+                // participant of a shared root brings a document from its parent or subfolder.
+                throw AppStateError.invalidSessionIdentity(location.fileURL)
             case let .missing(session, key):
                 markSessionDetachedFromMissingFile(session, url: key)
                 tree.selectNode(id: nil)
