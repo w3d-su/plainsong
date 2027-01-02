@@ -247,15 +247,20 @@ final class MarkdownTextViewCoordinator: @preconcurrency STTextViewDelegate {
             guard let storage = note.object as? NSTextStorage,
                   storage.editedMask.contains(.editedCharacters) else { return }
             let ed = storage.editedRange, delta = storage.changeInLength, len = storage.length
-            MainActor.assumeIsolated { [weak self] in
-                guard let self else { return }
-                let shift = { (range: NSRange) in
-                    EditorFindMatchHighlight.range(range, afterEditing: ed, changeInLength: delta, storageLength: len)
-                }
-                appliedFindMatchHighlightSpan = appliedFindMatchHighlightSpan.flatMap(shift)
-                appliedFindMatchHighlightMaterialisation = appliedFindMatchHighlightMaterialisation.flatMap(shift)
+            MainActor.assumeIsolated {
+                self?.shiftFindHighlights(afterEditing: ed, changeInLength: delta, storageLength: len)
             }
         })
+    }
+
+    private func shiftFindHighlights(afterEditing edited: NSRange, changeInLength delta: Int, storageLength: Int) {
+        let shift = { (range: NSRange) in
+            EditorFindMatchHighlight.range(
+                range, afterEditing: edited, changeInLength: delta, storageLength: storageLength
+            )
+        }
+        appliedFindMatchHighlightSpan = appliedFindMatchHighlightSpan.flatMap(shift)
+        appliedFindMatchHighlightMaterialisation = appliedFindMatchHighlightMaterialisation.flatMap(shift)
     }
 
     func attachFocusHandler(to textView: MarkdownSTTextView) {

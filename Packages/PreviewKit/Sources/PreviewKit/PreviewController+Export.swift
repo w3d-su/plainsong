@@ -103,14 +103,22 @@ extension PreviewController {
                 // Unlike the file name, the document title keeps a value YAML reads as a date or a number.
                 let title = parsed.isMalformed ? nil : parsed.block?.fieldValues["title"]?.stringValue
                 guard !Task.isCancelled else { return }
-                await MainActor.run { [weak self] in
-                    guard let self, pendingHTMLExport?.exportID == eid else { return }
-                    pendingHTMLExport?.documentTitle = title
-                    if let cur = pendingHTMLExport { sendExportRequest(cur, phase: .discovery) }
-                }
+                await self?.beginHTMLExport(exportID: eid, title: title)
             }
             pendingHTMLExport = .init(exportID: eid, renderID: renderID, waiter: waiter, preparationTask: prep)
         })
+    }
+
+    private func beginHTMLExport(exportID: Int, title: String?) {
+        guard pendingHTMLExport?.exportID == exportID else { return }
+        pendingHTMLExport?.documentTitle = title
+        if let pending = pendingHTMLExport { sendExportRequest(pending, phase: .discovery) }
+    }
+
+    private func finishResourceResolution(exportID: Int, outcomes: [ExportResourceOutcome]) {
+        guard let pending = pendingHTMLExport,
+              pending.exportID == exportID, pending.phase == .finalization else { return }
+        sendExportRequest(pending, phase: .finalization, outcomes: outcomes)
     }
 
     private func sendExportRequest(
@@ -150,11 +158,7 @@ extension PreviewController {
                     resources, assetRoot: root, previewDirectory: dir, loadAsset: loader
                 )
                 guard !Task.isCancelled else { return }
-                await MainActor.run { [weak self] in
-                    guard let self, let cur = pendingHTMLExport,
-                          cur.exportID == eid, cur.phase == .finalization else { return }
-                    sendExportRequest(cur, phase: .finalization, outcomes: outs)
-                }
+                await self?.finishResourceResolution(exportID: eid, outcomes: outs)
             }
         case let .ready(html):
             guard pending.phase == .finalization else {
