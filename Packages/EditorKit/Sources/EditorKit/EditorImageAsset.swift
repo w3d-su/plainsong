@@ -221,8 +221,10 @@ final class WYSIWYGImagePresentationController {
         let src = source as NSString, len = src.length
         var seen: Set<RegionKey> = []
         let regions: [Region] = foldPlan.imageRegions.compactMap { reg in
+            // An image over two lines stays raw text, so it gets no marker and clicks inside it stay put.
             guard reg.sourceRange.length > 0, reg.sourceRange.fits(inUTF16Length: len),
-                  NSMaxRange(reg.altTextRange) <= len, NSMaxRange(reg.sourcePathRange) <= len else { return nil }
+                  NSMaxRange(reg.altTextRange) <= len, NSMaxRange(reg.sourcePathRange) <= len,
+                  !WYSIWYGLineEndHangingSpace.containsLineTerminator(reg.sourceRange, in: src) else { return nil }
             let imgSrc = src.substring(with: reg.sourcePathRange), rng = reg.sourceRange
             let key = RegionKey(location: rng.location, length: rng.length, source: imgSrc)
             guard seen.insert(key).inserted else { return nil }

@@ -238,7 +238,7 @@ private struct LineBreakPlanner {
             skipped.append(.init(location: line.end, reason: .inlineSyntax))
             return
         }
-        let editStart = hardSpacesStart(base, line.contentStart)
+        let editStart: Int = hardSpacesStart(base, line.contentStart)
             .map { $0 + slashCount($0, line.contentStart) % 2 } ?? base
         if breakKind == .backslash,
            MarkdownParagraphScanner.startsBlockOnItsOwn(
@@ -259,7 +259,7 @@ private struct LineBreakPlanner {
 
     /// A single tab anywhere in the trailing whitespace makes the break soft.
     private func hardSpacesStart(_ end: Int, _ lineStart: Int) -> Int? {
-        let start = units[lineStart ..< end].lastIndex { $0 != 0x20 }.map { $0 + 1 } ?? lineStart
+        let start: Int = units[lineStart ..< end].lastIndex { $0 != 0x20 }.map { $0 + 1 } ?? lineStart
         return end - start >= 2 && (start == lineStart || units[start - 1] != 0x09) ? start : nil
     }
 
@@ -287,7 +287,7 @@ private struct LineBreakPlanner {
 
     private func opensDelimiter(_ end: Int, _ lineStart: Int) -> Bool {
         guard end > lineStart, [0x2A, 0x5F, 0x7E].contains(units[end - 1]) else { return false }
-        let start = units[lineStart ..< end].lastIndex { $0 != units[end - 1] }.map { $0 + 1 } ?? lineStart
+        let start: Int = units[lineStart ..< end].lastIndex { $0 != units[end - 1] }.map { $0 + 1 } ?? lineStart
         return start == lineStart || MarkdownCharacterGroup(in: units, at: start, backward: true) != .other
     }
 

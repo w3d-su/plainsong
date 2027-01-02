@@ -77,6 +77,10 @@ enum WYSIWYGLineEndHangingSpace {
         unit == 0x000A || unit == 0x000D || unit == 0x0085 || unit == 0x2028 || unit == 0x2029
     }
 
+    static func containsLineTerminator(_ range: NSRange, in text: NSString) -> Bool {
+        (range.location ..< NSMaxRange(range)).contains { isLineTerminator(text.character(at: $0)) }
+    }
+
     /// Replaces the last unit of each projected run that ends a line in `paragraph` with a
     /// hanging space. Only projected U+200B units change; one UTF-16 unit becomes one, so
     /// the paragraph keeps every raw offset. `projectedRanges` are paragraph-relative.
@@ -164,8 +168,8 @@ final class WYSIWYGZeroWidthTextContentStorageDelegate: NSObject, NSTextContentS
     ) -> [NSRange] {
         var projected: [NSRange] = []
         let str = para.mutableString
-        for entry in imageMarkers where entry.range.length > 0 && !(entry.range.location ..< NSMaxRange(entry.range))
-            .contains(where: { WYSIWYGLineEndHangingSpace.isLineTerminator(str.character(at: $0)) })
+        for entry in imageMarkers
+            where entry.range.length > 0 && !WYSIWYGLineEndHangingSpace.containsLineTerminator(entry.range, in: str)
         {
             let rep = "\u{FFFC}" + String(repeating: "\u{200B}", count: entry.range.length - 1)
             str.replaceCharacters(in: entry.range, with: rep)

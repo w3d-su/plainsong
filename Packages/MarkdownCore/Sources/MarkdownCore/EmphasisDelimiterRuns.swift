@@ -20,32 +20,40 @@ enum EmphasisDelimiterRuns {
     }
 
     /// For a selection with `delimiter` directly before and after it: whether those are a
-    /// pair the command may remove.
-    static func isOwnPair(_ delimiter: String, around selection: NSRange, in text: String) -> Bool {
+    /// pair the command may remove. Around separate spans (`**a* and *b**`) a single `*` is a pair
+    /// of its own, although it forms one run with the `*` of the span next to it.
+    static func isOwnPair(
+        _ delimiter: String, around selection: NSRange, in text: String, holdsSeparateSpans: Bool
+    ) -> Bool {
         guard delimiter == "*" else { return true }
-        return carriesItalic(run(in: text, at: selection.location - 1), run(in: text, at: NSMaxRange(selection)))
+        let storage = text as NSString, before = selection.location - 1, after = NSMaxRange(selection)
+        if holdsSeparateSpans, isDelimiter(in: storage, at: before), !isDelimiter(in: storage, at: before - 1),
+           isDelimiter(in: storage, at: after), !isDelimiter(in: storage, at: after + 1) { return true }
+        return carriesItalic(run(in: text, at: before), run(in: text, at: after))
     }
 
-    /// Whether text between two delimiters closes one span and opens another (`a** and **b`), so
-    /// removing the outer pair would leave malformed text. A run touching either edge belongs to
-    /// the outer delimiters, and a longer asterisk run is bold rather than an italic boundary.
+    /// Whether `content`, the text between two delimiters, closes the first one and opens the last
+    /// one (`a** and **b`). Those are then no pair, and removing them would leave malformed text.
+    /// A span nested in `content` separates nothing, a run touching either edge belongs to the
+    /// outer delimiters, and a longer asterisk run is bold rather than an italic boundary.
     static func separatesSpans(_ delimiter: String, in content: String) -> Bool {
-        guard delimiter == "*" else { return content.contains(delimiter) }
         let units = Array(content.utf16)
-        var index = 0
-        while index < units.count {
-            guard units[index] == 0x2A else {
-                index += units[index] == 0x5C ? 2 : 1
-                continue
+        if delimiter == "`" {
+            return units.indices.dropFirst().dropLast().contains {
+                units[$0] == 0x60 && units[$0 - 1] != 0x60 && units[$0 + 1] != 0x60
             }
-            let end = units.runEnd(from: index)
-            if end - index == 1, index > 0, end < units.count,
-               let run = MarkdownDelimiterRun(in: units, from: index, to: end),
-               run.canOpen || run.canClose
-            {
-                return true
+        }
+        var scan = MarkdownInlineScan(text: units, breaks: [], fileKind: .markdown), openSpans = 0
+        scan.run()
+        for run in scan.runs where run.marker == delimiter.utf16.first && run.position > 0
+            && run.position + run.length < units.count && (run.length > 1) == (delimiter.utf16.count > 1)
+        {
+            if run.canClose {
+                if openSpans == 0 { return true }
+                openSpans -= 1
+            } else if run.canOpen {
+                openSpans += 1
             }
-            index = end
         }
         return false
     }

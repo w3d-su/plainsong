@@ -168,7 +168,9 @@ public enum CustomThemeValidation {
 
 private enum StrictJSONValue { case object([String: Self]), array([Self]), string(String), integer(Int), other }
 
-/// Single-pass strict RFC 8259 parser: depth <= 32, unique object keys, exact integer syntax.
+/// Single-pass strict RFC 8259 parser: depth <= 32, unique object keys, exact integer syntax. Like
+/// `JSONSerialization`, which read the themes stored so far, it accepts a byte order mark and one
+/// comma after the last member.
 private struct StrictJSONParser {
     private static let escapeMap: [Unicode.Scalar: Unicode.Scalar] = [
         "\"": "\"", "\\": "\\", "/": "/", "b": "\u{08}", "f": "\u{0C}", "n": "\n", "r": "\r", "t": "\t",
@@ -178,6 +180,7 @@ private struct StrictJSONParser {
 
     static func parseObject(_ text: String) -> [String: StrictJSONValue]? {
         var parser = Self(scalars: Array(text.unicodeScalars))
+        _ = parser.consume("\u{FEFF}")
         parser.skipWS()
         guard case let .object(root)? = parser.parseValue(depth: 0) else { return nil }
         parser.skipWS()
@@ -210,9 +213,10 @@ private struct StrictJSONParser {
             guard consume(":"), let val = parseValue(depth: depth) else { return nil }
             dict[key] = val
             skipWS()
-            if consume("}") { return .object(dict) }
-            guard consume(",") else { return nil }
+            let hasComma = consume(",")
             skipWS()
+            if consume("}") { return .object(dict) }
+            guard hasComma else { return nil }
         }
     }
 
@@ -225,9 +229,10 @@ private struct StrictJSONParser {
             guard let val = parseValue(depth: depth) else { return nil }
             items.append(val)
             skipWS()
-            if consume("]") { return .array(items) }
-            guard consume(",") else { return nil }
+            let hasComma = consume(",")
             skipWS()
+            if consume("]") { return .array(items) }
+            guard hasComma else { return nil }
         }
     }
 

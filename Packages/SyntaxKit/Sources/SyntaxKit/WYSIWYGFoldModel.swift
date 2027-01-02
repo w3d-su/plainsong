@@ -145,13 +145,16 @@ extension MarkdownSyntaxParser {
     func inlineCandidate(from node: Node, inlineNS: NSString, baseLocation: Int) -> WYSIWYGFoldCandidate? {
         guard let type = node.nodeType else { return nil }
         if let (kind, markers) = Self.inlineDelimiterSpecs[type] {
-            if type == "strikethrough", node.parent?.nodeType == "strikethrough" { return nil }
             let local = nsRange(for: node)
             guard NSMaxRange(local) <= inlineNS.length else { return nil }
             let text = inlineNS.substring(with: local)
             guard let marker = markers.first(where: {
                 text.hasPrefix($0) && text.hasSuffix($0) && local.length > $0.utf16.count * 2
             }) else { return nil }
+            // GFM pairs only `~` runs of the same length, so in `~~a~ b` a `~` next to another one is text.
+            if marker == "~", [local.location - 1, local.location + 1, NSMaxRange(local) - 2, NSMaxRange(local)]
+                .contains(where: { $0 >= 0 && $0 < inlineNS.length && inlineNS.character(at: $0) == 0x7E })
+            { return nil }
             let len = marker.utf16.count
             return delimitedCandidate(
                 kind: kind, source: local, open: NSRange(local.location, len),

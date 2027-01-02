@@ -82,14 +82,36 @@ extension Frontmatter {
                   lines.indices.contains(mark.line - 1),
                   let span = topLevelKeySpan(in: lines[mark.line - 1]), span.key == key else { return nil }
             let start = mark.line - 1
-            var end = min(keyLines.first { $0 > start } ?? lines.count, lines.count)
-            while end > start + 1,
-                  lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty || lines[end - 1].first == "#"
-            {
+            let nextKey: Int = keyLines.first { $0 > start } ?? lines.count
+            var end = min(nextKey, lines.count)
+            let textIndent = blockScalarIndent(of: entry.value, span: span, below: lines[(start + 1) ..< end])
+            while end > start + 1, isBlankOrComment(lines[end - 1], outdentedFrom: textIndent) {
                 end -= 1
             }
             return TopLevelEntry(key: key, lines: start ..< end, span: span, valueNode: entry.value)
         }
+    }
+
+    /// The indentation from which a line that starts with `#` is text of the block scalar ending
+    /// `value`, or `nil` when such a line can only be a comment.
+    private static func blockScalarIndent(
+        of value: Node, span: TopLevelKeySpan, below lines: ArraySlice<String>
+    ) -> Int? {
+        var last = value
+        while let child = last.mapping?.map(\.value).last ?? last.sequence?.last {
+            last = child
+        }
+        guard let style = last.scalar?.style, style == .literal || style == .folded else { return nil }
+        // `|2` states the indentation. Otherwise the first line of the text sets it.
+        if let stated = span.inlineValue.prefix(3).compactMap(\.wholeNumberValue).first { return stated }
+        let first = lines.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return first.map { $0.prefix { $0 == " " }.count } ?? 0
+    }
+
+    private static func isBlankOrComment(_ line: String, outdentedFrom textIndent: Int?) -> Bool {
+        let content = line.drop { $0 == " " || $0 == "\t" }
+        guard content.first == "#" else { return line.trimmingCharacters(in: .whitespaces).isEmpty }
+        return textIndent.map { line.count - content.count < $0 } ?? true
     }
 
     static func replacing(

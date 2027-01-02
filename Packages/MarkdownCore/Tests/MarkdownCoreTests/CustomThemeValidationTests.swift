@@ -293,6 +293,20 @@ final class CustomThemeValidationTests: XCTestCase {
         }
     }
 
+    /// Themes stored before the strict parser may have one. Refusing it now would drop the theme.
+    func testATrailingCommaOrByteOrderMarkIsStillAccepted() throws {
+        let members = "\"schemaVersion\":1,\"id\":\"ink\",\"name\":\"Ink\""
+        let plain = "{\(members),\"light\":{\"editor\":{\"heading\":\"#010203\"}}}"
+        let commas = "{\(members),\"light\":{\"editor\":{\"heading\":\"#010203\" , },},\n}"
+        let expected = try CustomThemeValidation.validate(Data(plain.utf8)).get()
+        for text in [commas, "\u{FEFF}" + plain] {
+            XCTAssertEqual(try CustomThemeValidation.validate(Data(text.utf8)).get(), expected)
+        }
+        for text in ["{\(members),\"light\":{},,}", "{\(members),\"light\":{,}}"] {
+            XCTAssertEqual(CustomThemeValidation.validate(Data(text.utf8)), .failure(.invalidJSON), text)
+        }
+    }
+
     private struct RawRejection {
         var label: String
         var payload: Data

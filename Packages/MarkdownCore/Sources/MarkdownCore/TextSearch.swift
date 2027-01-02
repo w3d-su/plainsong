@@ -330,7 +330,7 @@ private struct TextSearchLineCursor {
                 nextLineFeed = memchr(base + pos, 10, bytes.count - pos)
                     .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? bytes.count
             }
-            let term = memchr(base + pos, 13, nextLineFeed - pos)
+            let term: Int = memchr(base + pos, 13, nextLineFeed - pos)
                 .map { base.distance(to: $0.assumingMemoryBound(to: UInt8.self)) } ?? nextLineFeed
             lineNumber += 1
             let next = term < bytes.count

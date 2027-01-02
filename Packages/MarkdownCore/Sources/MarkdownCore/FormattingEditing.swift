@@ -16,9 +16,10 @@ enum FormattingEditing {
         case let .heading(level): return (1 ... 6).contains(level) ? editHeadings(
                 level: level,
                 in: text,
-                selection: selection
+                selection: selection,
+                fileKind: fileKind
             ) : nil
-        case .paragraph: return editHeadings(level: nil, in: text, selection: selection)
+        case .paragraph: return editHeadings(level: nil, in: text, selection: selection, fileKind: fileKind)
         case .quote: return toggleQuote(in: text, selection: selection)
         case .codeFence: return toggleCodeFence(in: text, selection: selection)
         case .insertInlineMath: return MathEditing.insertInlineMath(in: text, selection: selection, fileKind: fileKind)
@@ -37,11 +38,11 @@ enum FormattingEditing {
             return MarkdownEditResult(selection, delim + delim, sel: NSRange(selection.location + dLen, 0))
         }
         let storage = text as NSString, selected = storage.substring(with: selection)
-        if selection.length >= dLen * 2, selected.hasPrefix(delim), selected.hasSuffix(delim),
-           EmphasisDelimiterRuns.isOwnPair(delim, inside: selection, in: text)
-        {
+        var holdsSeparateSpans = false
+        if selection.length >= dLen * 2, selected.hasPrefix(delim), selected.hasSuffix(delim) {
             let inner = storage.slice(selection.location + dLen, selection.length - dLen * 2)
-            if !EmphasisDelimiterRuns.separatesSpans(delim, in: inner) {
+            holdsSeparateSpans = EmphasisDelimiterRuns.separatesSpans(delim, in: inner)
+            if !holdsSeparateSpans, EmphasisDelimiterRuns.isOwnPair(delim, inside: selection, in: text) {
                 return MarkdownEditResult(
                     selection,
                     inner,
@@ -52,8 +53,9 @@ enum FormattingEditing {
         let before = selection.location - dLen
         if before >= 0, Edit.hasString(delim, at: before, in: storage),
            Edit.hasString(delim, at: NSMaxRange(selection), in: storage),
-           EmphasisDelimiterRuns.isOwnPair(delim, around: selection, in: text),
-           !EmphasisDelimiterRuns.separatesSpans(delim, in: selected)
+           EmphasisDelimiterRuns.isOwnPair(
+               delim, around: selection, in: text, holdsSeparateSpans: holdsSeparateSpans
+           )
         {
             return MarkdownEditResult(before, selection.length + dLen * 2, selected, sel: before, selection.length)
         }
@@ -79,7 +81,9 @@ enum FormattingEditing {
         )
     }
 
-    private static func editHeadings(level: Int?, in text: String, selection: NSRange) -> MarkdownEditResult? {
+    private static func editHeadings(
+        level: Int?, in text: String, selection: NSRange, fileKind: FileKind
+    ) -> MarkdownEditResult? {
         let lines = Edit.lines(overlapping: selection, in: text as NSString)
         let desired = level.map { String(repeating: "#", count: $0) + " " } ?? ""
         if lines.count == 1 {
@@ -92,11 +96,21 @@ enum FormattingEditing {
             return MarkdownEditResult(range, prefix, sel: mapped(selection, replacing: range, withLength: newLen))
         }
         guard let range = Edit.replacementRange(covering: lines) else { return nil }
+        // `# install` in a code block or in the frontmatter is a comment, not a heading.
+        let units = Array(text.utf16), textStart = MarkdownFenceScanner.frontmatterRange(in: text)?.length ?? 0
+        let codeLineEnds = MarkdownParagraphScanner.codeLineEnds(
+            in: units, from: max(textStart, units.first == 0xFEFF ? 1 : 0), fileKind: fileKind,
+            stopAfterUTF16: NSMaxRange(range)
+        )
+        let isText = { (line: MarkdownLine) -> Bool in
+            line.range.location >= textStart && !codeLineEnds.contains(line.endLocation)
+        }
         let stripAll = level == nil || lines.allSatisfy {
-            headingPrefix(in: $0.text)?.level == level || Edit.isBlank($0.text)
+            headingPrefix(in: $0.text)?.level == level || Edit.isBlank($0.text) || !isText($0)
         }
         var changed = false
         let transformed = Edit.joinedLineText(lines, in: text) { line in
+            guard isText(line) else { return line.text }
             let storage = line.text as NSString
             if let existing = headingPrefix(in: line.text) {
                 changed = true
@@ -108,7 +122,7 @@ enum FormattingEditing {
             let indent = Edit.leadingWhitespaceLength(in: line.text)
             return storage.substring(to: indent) + desired + storage.substring(from: indent)
         }
-        guard changed || level != nil else { return nil }
+        guard changed else { return nil }
         return MarkdownEditResult(range, transformed, sel: NSRange(range.location, (transformed as NSString).length))
     }
 

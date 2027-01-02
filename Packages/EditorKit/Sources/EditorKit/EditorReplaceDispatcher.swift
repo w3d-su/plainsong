@@ -192,7 +192,10 @@ public enum EditorReplaceCommandDispatcher {
     /// `EditorSelectionProbe.keyWindowOverrideForTesting`, the same seam every other
     /// EditorKit key-window entry point uses; the window must still report `isKeyWindow`.
     static var keyWindow: NSWindow? {
-        let cand = EditorSelectionProbe.keyWindowOverrideForTesting?() ?? NSApplication.shared.keyWindow
+        // An override that designates no window is final. Falling back would reach the test host's own key window.
+        let cand: NSWindow? = if let override = EditorSelectionProbe.keyWindowOverrideForTesting {
+            override()
+        } else { NSApplication.shared.keyWindow }
         return cand?.isKeyWindow == true ? cand : nil
     }
 

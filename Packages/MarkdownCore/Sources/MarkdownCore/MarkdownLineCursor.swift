@@ -173,7 +173,7 @@ enum MarkdownHTMLScanner {
     ) -> Int? {
         let first = units[start]
         guard first.isASCIILetter || first == 0x5F || first == 0x3A else { return nil }
-        let cur = units[(start + 1) ..< end].firstIndex {
+        let cur: Int = units[(start + 1) ..< end].firstIndex {
             !($0.isASCIILetter || $0.isASCIIDigit || $0 == 0x2D || $0 == 0x5F || $0 == 0x2E || $0 == 0x3A)
         } ?? end
         var valStart = units.skipSpaces(from: cur, to: end, includeLF: allowsNewline)
@@ -182,7 +182,7 @@ enum MarkdownHTMLScanner {
         guard valStart < end else { return nil }
         let quote = units[valStart]
         if quote == 0x22 || quote == 0x27 { return findQuote(quote, valStart + 1).map { $0 + 1 } }
-        let valEnd = units[valStart ..< end].firstIndex {
+        let valEnd: Int = units[valStart ..< end].firstIndex {
             $0
                 .isSpaceOrTab || $0 == 0x0A || $0 == 0x22 || $0 == 0x27 || $0 == 0x3D || $0 == 0x3C || $0 == 0x3E ||
                 $0 ==

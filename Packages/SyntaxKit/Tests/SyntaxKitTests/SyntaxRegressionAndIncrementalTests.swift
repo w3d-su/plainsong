@@ -80,6 +80,22 @@ final class SyntaxRegressionAndIncrementalTests: XCTestCase {
         XCTAssertEqual(strikes.map { ns.substring(with: $0.contentRange) }, ["strike", "double"])
     }
 
+    /// The preview pairs only `~` runs of the same length and shows the others as text.
+    func testUnequalTildeRunsAreNotAStrikethrough() throws {
+        let parser = try MarkdownSyntaxParser()
+        for (source, struck) in [
+            ("~~a~ b", []), ("a ~b~~ c", []), ("~5 and ~6", []), ("~~a ~b~ c~~", ["a ~b~ c", "b"]),
+        ] as [(String, [String])] {
+            let length = source.utf16.count
+            let plan = parser.foldPlan(
+                in: source, fileKind: .markdown, visibleRange: NSRange(location: 0, length: length),
+                selection: NSRange(location: length, length: 0)
+            )
+            let strikes = plan.regions.filter { $0.kind == .strikethrough }
+            XCTAssertEqual(strikes.map { (source as NSString).substring(with: $0.contentRange) }, struck, source)
+        }
+    }
+
     func testIncrementalReparseMatchesFreshParseExactly() throws {
         let incrementalParser = try MarkdownSyntaxParser()
         let freshParser = try MarkdownSyntaxParser()

@@ -281,7 +281,7 @@ extension MarkdownParagraphScanner {
         if cells.first?.allSatisfy(\.isSpaceOrTab) == true { cells.removeFirst() }
         if cells.last?.allSatisfy(\.isSpaceOrTab) == true { cells.removeLast() }
         let ok = !cells.isEmpty && cells.allSatisfy { cell in
-            let tEnd = cell.lastIndex { !$0.isSpaceOrTab }.map { $0 + 1 } ?? cell.startIndex
+            let tEnd: Int = cell.lastIndex { !$0.isSpaceOrTab }.map { $0 + 1 } ?? cell.startIndex
             var trim = cell[cell.startIndex ..< tEnd].drop(while: \.isSpaceOrTab)
             if trim.first == 0x3A { trim = trim.dropFirst() }
             if trim.last == 0x3A { trim = trim.dropLast() }
@@ -321,7 +321,7 @@ extension MarkdownParagraphScanner {
             }
             idx += 1
         }
-        let trimEnd = units[start ..< end].lastIndex { !$0.isSpaceOrTab }.map { $0 + 1 } ?? start
+        let trimEnd: Int = units[start ..< end].lastIndex { !$0.isSpaceOrTab }.map { $0 + 1 } ?? start
         guard trimEnd > start else { return nil }
         var count = pipeCount + 1 - (firstPipe == start ? 1 : 0)
         if !appendingBackslash, lastPipe == trimEnd - 1, lastPipe != start || pipeCount > 1 { count -= 1 }

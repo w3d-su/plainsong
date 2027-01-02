@@ -41,6 +41,12 @@ struct MarkdownParagraphScanner {
     enum OpenLeaf: Equatable {
         case none, paragraph, indentedCode, table
         case fence(marker: UInt16, length: Int), html(MarkdownHTMLBlockEnd), mdx(MarkdownMDXBalance)
+
+        /// Fenced and indented code, and `$$` math, which opens and closes like a fence.
+        var isCode: Bool {
+            if case .fence = self { return true }
+            return self == .indentedCode
+        }
     }
 
     private struct OpenContainer {
@@ -56,7 +62,7 @@ struct MarkdownParagraphScanner {
     /// End of the last multiline MDX probe rejected because prose followed it.
     var mdxLookaheadEnd = 0
     private var stack: [OpenContainer] = [], leaf = OpenLeaf.none, draft = ParagraphDraft()
-    private var paragraphs: [MarkdownParagraph] = []
+    private var paragraphs: [MarkdownParagraph] = [], codeLineEnds: Set<Int> = []
     private var isTrusted = true, staysUntrusted = false, previousLineWasBlank = true
 
     init(units: [UInt16], fileKind: FileKind, followsMDXAcrossLines: Bool = true) {
@@ -77,6 +83,20 @@ struct MarkdownParagraphScanner {
     static func paragraphs(
         in units: [UInt16], from start: Int, fileKind: FileKind, stopAfterUTF16: Int? = nil
     ) -> [MarkdownParagraph] {
+        scanned(units, from: start, fileKind: fileKind, stopAfterUTF16: stopAfterUTF16).paragraphs
+    }
+
+    /// The ends, before the terminator, of the lines up to `limit` that code and math blocks take,
+    /// fence lines included.
+    static func codeLineEnds(
+        in units: [UInt16], from start: Int, fileKind: FileKind, stopAfterUTF16 limit: Int
+    ) -> Set<Int> {
+        scanned(units, from: start, fileKind: fileKind, stopAfterUTF16: limit).codeLineEnds
+    }
+
+    private static func scanned(
+        _ units: [UInt16], from start: Int, fileKind: FileKind, stopAfterUTF16: Int?
+    ) -> MarkdownParagraphScanner {
         var scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind)
         var lineStart = start
         while lineStart < units.count {
@@ -88,7 +108,7 @@ struct MarkdownParagraphScanner {
             lineStart = termEnd
         }
         scanner.closeLeaf()
-        return scanner.paragraphs
+        return scanner
     }
 
     private mutating func process(start: Int, end: Int, termEnd: Int) {
@@ -104,8 +124,11 @@ struct MarkdownParagraphScanner {
             if !isTrusted, !staysUntrusted, mayOpenBlockAcrossBlankLines(from: start, to: end) { staysUntrusted = true }
         }
         var depth = matchContainers(&cur)
-        let allMatched = depth == stack.count
-        if allMatched, continueLeaf(&cur) || endParagraphAsHeadingOrTable(at: cur) { return }
+        let allMatched = depth == stack.count, wasCode = leaf.isCode
+        if allMatched, continueLeaf(&cur) || endParagraphAsHeadingOrTable(at: cur) {
+            if wasCode { codeLineEnds.insert(end) }
+            return
+        }
         let paragraphIsOpen = leaf == .paragraph
         let opened = openContainers(&cur, depth: &depth, paragraphIsOpen: paragraphIsOpen && allMatched)
         if !opened, paragraphIsOpen, continueParagraph(
@@ -123,6 +146,7 @@ struct MarkdownParagraphScanner {
         }
         closeLeaf()
         openLeaf(at: cur, start: start, end: end, termEnd: termEnd)
+        if leaf.isCode { codeLineEnds.insert(end) }
     }
 
     /// The number of open containers, outermost first, that the line continues.

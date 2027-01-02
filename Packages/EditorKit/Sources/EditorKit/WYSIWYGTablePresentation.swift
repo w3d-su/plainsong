@@ -192,8 +192,9 @@ enum WYSIWYGTableRowCaretSnap {
             case .forward: return after.location
             case .backward: return NSMaxRange(before)
             case .nearest:
-                let div = tabOffsets.first { $0 >= NSMaxRange(before) && $0 < after.location } ?? NSMaxRange(before)
-                return offset <= div ? NSMaxRange(before) : after.location
+                let end = NSMaxRange(before)
+                let div: Int = tabOffsets.first { $0 >= end && $0 < after.location } ?? end
+                return offset <= div ? end : after.location
             }
         }
         return offset

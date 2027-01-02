@@ -59,6 +59,32 @@ final class EditorKitAuditRegressionTests: XCTestCase {
         XCTAssertEqual(imageParagraph.attributedString.string, "![alt\nline](a.png)")
     }
 
+    /// The image stays visible as text, so a click in it must leave the caret where it lands.
+    func testACaretInAnImageOverTwoLinesStaysInPlace() throws {
+        let source = "![one](a.png)\n\n![two\nlines](b.png)\n"
+        let textView = MarkdownSTTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        _ = textView.setWYSIWYGZeroWidthFoldingEnabled(true)
+        textView.text = source
+        let controller = WYSIWYGImagePresentationController(), end = NSRange(location: source.utf16.count, length: 0)
+        let config = EditorImageThumbnailConfiguration(
+            loader: DummyThumbnailLoader(), rootURL: URL(fileURLWithPath: "/tmp"), documentDirectoryRelativePath: ""
+        )
+        controller.updateConfiguration(
+            config, documentIdentity: EditorDocumentIdentity(rawValue: "doc"),
+            isPresentationEnabled: true, in: textView
+        )
+        let plan = try MarkdownSyntaxParser().foldPlan(
+            in: source, fileKind: .markdown, visibleRange: NSRange(location: 0, length: end.location), selection: end
+        )
+        XCTAssertEqual(plan.imageRegions.count, 2)
+        controller.apply(foldPlan: plan, source: source, selection: end, forceReapply: false, in: textView)
+
+        XCTAssertEqual(textView.wysiwygSnappedCaretOffset(4, preferring: .nearest), 0)
+        for offset in [18, 24] {
+            XCTAssertEqual(textView.wysiwygSnappedCaretOffset(offset, preferring: .nearest), offset)
+        }
+    }
+
     // MARK: - Bug 3 [HIGH]: Same-length middle edit with identical 64-char ends invalidates image generation
 
     func testSameLengthMiddleEditInvalidatesImageGeneration() throws {

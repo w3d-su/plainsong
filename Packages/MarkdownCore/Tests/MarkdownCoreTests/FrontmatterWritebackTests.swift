@@ -150,6 +150,31 @@ final class FrontmatterWritebackTests: XCTestCase {
         }
     }
 
+    func testBlankLinesBeforeAnIndentedCommentSurviveAnEdit() throws {
+        for (value, edited) in [("x", "\"y\""), ("x # why", "\"y\" # why"), ("|\n    x", "\"y\"")] {
+            let rest = "\n\n  # about tags\n\n  # more\ntags: []\n---\n"
+            let text = "---\ntitle: \(value)\(rest)"
+            XCTAssertEqual(
+                Frontmatter.updating(text, key: "title", value: .string("y")), "---\ntitle: \(edited)\(rest)"
+            )
+            let title = try XCTUnwrap(Frontmatter.parse(text).block?.fields.first { $0.key == "title" })
+            XCTAssertEqual(title.rawValue?.contains("about tags"), false)
+        }
+    }
+
+    /// In a block scalar such a line is text, so it goes with the value.
+    func testAnIndentedHashLineOfABlockScalarIsReplacedWithIt() {
+        for header in ["|", ">-", "|2"] {
+            let first = header == "|2" ? "    one" : "  one"
+            XCTAssertEqual(
+                Frontmatter.updating(
+                    "---\ntitle: \(header)\n\(first)\n\n  # two\ntags: []\n---\n", key: "title", value: .string("y")
+                ),
+                "---\ntitle: \"y\"\ntags: []\n---\n"
+            )
+        }
+    }
+
     /// The inspector shows these values and does not edit them.
     func testAReadOnlyValueIsShownWithoutItsCommentOrAnchor() throws {
         let block = try XCTUnwrap(Frontmatter.parse("---\ncount: 3 # todo\nbase: &x 1\ncopy: *x\n---\n").block)

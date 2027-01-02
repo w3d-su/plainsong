@@ -203,7 +203,7 @@ struct MarkdownMDXBalance: Equatable {
 
     /// Reads a full JS identifier including ASCII digits, `_`, and `$` (BUG-08).
     private mutating func readWord(_ units: [UInt16], at index: Int, end: Int) -> Int {
-        let cur = units[(index + 1) ..< end].firstIndex {
+        let cur: Int = units[(index + 1) ..< end].firstIndex {
             !($0.isASCIILetter || $0.isASCIIDigit || $0 == 0x5F || $0 == 0x24)
         } ?? end
         let word = String(decoding: units[index ..< cur], as: UTF16.self)

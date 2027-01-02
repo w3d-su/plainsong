@@ -37,6 +37,33 @@ final class HeadingToggleSelectionTests: XCTestCase {
         }
     }
 
+    func testSeveralLinesLeaveCodeMathAndFrontmatterAlone() throws {
+        for block in [
+            "```sh\n# install\n```", "- ~~~\n  # install\n  ~~~", "> ```\n> # install\n> ```", "$$\n# x\n$$",
+            "text:\n\n    # install",
+        ] {
+            let heading = "## One\n\n\(block)\n\ntwo", whole = NSRange(location: 0, length: heading.utf16.count)
+            let text = block.hasPrefix("text") ? block.replacingOccurrences(of: "text", with: "# text") : block
+            XCTAssertEqual(try edit(.format(.paragraph), heading, whole).text, "One\n\n\(block)\n\ntwo")
+            XCTAssertEqual(try edit(.format(.heading(level: 1)), heading, whole).text, "# One\n\n\(text)\n\n# two")
+        }
+        // A heading outside the code still decides whether the command switches off.
+        let marked = "# One\n```\nls\n```\n# Two"
+        XCTAssertEqual(
+            try edit(.format(.heading(level: 1)), marked, NSRange(location: 0, length: marked.utf16.count)).text,
+            "One\n```\nls\n```\nTwo"
+        )
+        let commented = "---\n# comment\ntitle: x\n---\n\u{FEFF}text", code = "```\n# a\n# b\n```"
+        XCTAssertEqual(
+            try edit(.format(.heading(level: 1)), commented, NSRange(location: 0, length: commented.utf16.count)).text,
+            "---\n# comment\ntitle: x\n---\n# \u{FEFF}text"
+        )
+        for command in [MarkdownFormattingCommand.paragraph, .heading(level: 1)] {
+            let inside = NSRange(location: 4, length: 7)
+            XCTAssertNil(MarkdownEditing.apply(.format(command), to: code, selection: inside))
+        }
+    }
+
     func testCaretInsideAReplacedPrefixMovesToItsEnd() throws {
         let result = try edit(.format(.heading(level: 1)), "### Title", NSRange(location: 1, length: 0))
         XCTAssertEqual(result.text, "# Title")
