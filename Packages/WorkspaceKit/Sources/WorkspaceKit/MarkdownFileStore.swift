@@ -158,8 +158,9 @@ private struct WriteRefusal {
             nextStep = "Copy the file to a folder you can write to and edit it there."
         case .writeNotPermitted:
             cause = "writing to it is not permitted"
-            nextStep = "The file may be locked, its permissions may have changed, or access to its " +
-                "folder may have been revoked. Check the file with Get Info in the Finder, or open it again."
+            nextStep = "The file may be locked, its permissions may not allow replacing or deleting it, " +
+                "or access to its folder may have been revoked. Check the file with Get Info in the " +
+                "Finder, or open it again."
         default:
             return nil
         }

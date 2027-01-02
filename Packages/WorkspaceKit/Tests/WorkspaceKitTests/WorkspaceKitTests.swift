@@ -179,8 +179,8 @@ final class WorkspaceKitTests: XCTestCase {
         XCTAssertEqual(
             MarkdownFileStoreError.writeNotPermitted(url).localizedDescription,
             "Could not save changes to post.md because writing to it is not permitted. The file may " +
-                "be locked, its permissions may have changed, or access to its folder may have been " +
-                "revoked. Check the file with Get Info in the Finder, or open it again."
+                "be locked, its permissions may not allow replacing or deleting it, or access to its " +
+                "folder may have been revoked. Check the file with Get Info in the Finder, or open it again."
         )
     }
 

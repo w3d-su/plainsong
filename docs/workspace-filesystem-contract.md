@@ -158,8 +158,15 @@ extended attributes (Finder tags and colors, `kMDItemWhereFroms`, quarantine), i
 and its creation date onto the prepared file before the swap. The copy is best effort and never
 fails the write: the sandbox or the volume may refuse an attribute, and the system-owned
 `com.apple.macl`, `com.apple.provenance`, `com.apple.decmpfs` and `com.apple.system.*` attributes
-are never copied. Hard links cannot survive any rename-based publication: other names keep the
-displaced inode and its old bytes.
+are never copied. An original without an ACL clears the entries the prepared file inherited from
+its folder, so they neither block the swap nor stay on the saved file. Hard links cannot survive
+any rename-based publication: other names keep the displaced inode and its old bytes.
+
+The swap needs `delete` permission on both files. When the original's ACL, its own entry or an
+inherited one, or the folder's `delete_child` entry denies that to this user, the write is refused
+as `writeNotPermitted` with no artifact, and the original keeps its bytes, identity and ACL. The
+same holds for a new file that would inherit such an entry. The writer never changes the
+original's ACL to get past the refusal and never falls back to writing in place.
 
 The expected byte count and digest stay in `PreparedWrite`; descriptor content and the temporary
 name's identity are revalidated after preparation, immediately before rename, after rename,
@@ -201,6 +208,11 @@ original destination after a separate identity check. Cleanup binds the artifact
 already-open writer descriptor when one is available; otherwise identity inspection opens it
 with `O_EVTONLY | O_NOFOLLOW`, not `O_RDONLY`, so write-only or no-access destination modes do not
 turn a proven rollback into a false cleanup failure.
+
+The writer's own temporary file can carry a copied or inherited ACL entry that denies `delete`, so
+cleanup first puts an entry on that inode that allows this user to delete it, through the
+descriptor that created it. The other entries stay. A displaced original never gets such an entry,
+because its other hard links share the ACL.
 
 The macOS primitives used here are name-based. `renameatx_np` and `unlinkat` accept no expected
 `(device, inode)` or source-descriptor operand, and macOS exposes no regular-file `funlinkat`.

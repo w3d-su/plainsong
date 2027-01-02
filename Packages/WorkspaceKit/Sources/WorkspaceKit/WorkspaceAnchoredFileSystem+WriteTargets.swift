@@ -42,6 +42,9 @@ extension WorkspaceAnchoredFileSystem {
         let context: ArtifactRemovalContext
         let unlinkCall: InjectedCall
         let syncCall: InjectedCall
+        /// The writer created this inode, so its access list may be changed to allow removal. A
+        /// displaced original may have other hard links, which share the list.
+        let isTemporaryFile: Bool
     }
 
     struct QuarantinedArtifact {

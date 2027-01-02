@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
+    /// Removes the writer's own temporary file, which `borrowedDescriptor` still has open.
     static func removeArtifact(
         named name: String,
         location: WorkspaceFileSystemLocation,
@@ -17,7 +18,8 @@ extension WorkspaceAnchoredFileSystem {
             borrowedDescriptor: borrowedDescriptor,
             context: context,
             unlinkCall: unlinkCall,
-            syncCall: .syncCleanupDirectory
+            syncCall: .syncCleanupDirectory,
+            isTemporaryFile: true
         ).state
     }
 
@@ -28,7 +30,8 @@ extension WorkspaceAnchoredFileSystem {
         borrowedDescriptor: Int32?,
         context: ArtifactRemovalContext,
         unlinkCall: InjectedCall,
-        syncCall: InjectedCall
+        syncCall: InjectedCall,
+        isTemporaryFile: Bool = false
     ) -> ArtifactRemovalResult {
         guard let expectedIdentity else {
             return ArtifactRemovalResult(
@@ -44,7 +47,8 @@ extension WorkspaceAnchoredFileSystem {
             borrowedDescriptor: borrowedDescriptor,
             context: context,
             unlinkCall: unlinkCall,
-            syncCall: syncCall
+            syncCall: syncCall,
+            isTemporaryFile: isTemporaryFile
         )
         switch quarantineArtifact(request) {
         case let .quarantined(artifact):
@@ -69,6 +73,9 @@ extension WorkspaceAnchoredFileSystem {
                 state: .removalIndeterminate(request.location),
                 failureReason: normalizedError(error)
             ))
+        }
+        if request.isTemporaryFile, let descriptor = request.borrowedDescriptor {
+            grantRemoval(ofTemporaryFile: descriptor)
         }
 
         let quarantineName = ".plainsong-cleanup-\(UUID().uuidString).tmp"
