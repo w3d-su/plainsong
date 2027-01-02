@@ -28,8 +28,11 @@ Created 2026-10-01 against `origin/main` at `e95ac36` (#132, Export PR E2, which
 export's ownership check to leaf-path inspection while keeping the Save Copy and mutation
 inventories). Windows PR B1 re-verified every `path:line` citation against `282a798`. Moved,
 relocated, and changed ones now cite the B1 head, where `AppState`'s storage is split
-(§3.2); the rest were unchanged. References: `project-reference.md` §4, §5, §6.4, §12, §13,
-§16, §17; the 2026-06-15 Decision Log row "Defer independent multi-window document state"
+(§3.2); the rest were unchanged. A line number holds at the commit that wrote it, most often
+the B1 head `a210f85b`, and not in the present file. The overhaul of 2027-01-01 merged many
+files. A citation of one of them names the file that has its code now, without a line number.
+References: `project-reference.md` §4, §5, §6.4, §12, §13, §16, §17; the 2026-06-15
+Decision Log row "Defer independent multi-window document state"
 (`docs/decision-log.md:51`); `docs/editor-find-gates.md` F7 (dual-window note at
 `docs/editor-find-gates.md:814-819`); `docs/editor-replace-gates.md` §5.1 (key-window-only
 delivery); `docs/export-gates.md` D5 (ownership inventory).
@@ -67,12 +70,12 @@ in two editors (§4.1 b), or bridge changes (`PROTOCOL_VERSION` stays unchanged)
 | Each window's content flushes autosave on `willTerminate`. The app also flushes on any non-active `scenePhase`. | `App/PlainsongApp.swift:55-57`, `:65-68` | N windows mean N flushes at quit. |
 | `PlainsongCommands(appState:menuBarState:)` captures the one `AppState`. | `App/PlainsongApp.swift:60-64`, `App/PlainsongCommands.swift:13` | Menu actions have no target window. |
 | The `Settings` scene receives the same `AppState`; its panes read `appState.preferences`. | `App/PlainsongApp.swift:70-74`, `App/Views/SettingsView.swift:12-27` | Preferences are app-global. |
-| `PlainsongAppServices.appState` is a weak static. | `App/PlainsongAppServices.swift:7-10` | A process-wide singleton. |
-| The Carbon ⇧⌘F hot key registers while the app is active. Its action reads `PlainsongAppServices.appState`. | `App/PlainsongApplication.swift:57-75`, `:103-108`, `:142-150` | It toggles search in "the" state, not the key window's. |
-| The delegate republishes `appState` and runs the Debug fixture entry points from its `didSet`. Termination asks that one state. | `App/PlainsongApplicationDelegate.swift:13-20`, `:42-54`, `:56-95` | Termination checks cover one state only. |
-| The Find hooks are static closures that call `PlainsongAppServices`. The editor selectors call them with no window argument. | `App/EditorFindCommandDelivery.swift:17-33`, `Packages/EditorKit/Sources/EditorKit/EditorFindActionHooks.swift:6-14`, `Packages/EditorKit/Sources/EditorKit/EditorFindSpike.swift:31-46` | A responder-chain Find command cannot name its window. |
+| `PlainsongAppServices.appState` is a weak static. | `App/PlainsongAppServices.swift:7-10` at `a210f85b`; PR C removed it | A process-wide singleton. |
+| The Carbon ⇧⌘F hot key registers while the app is active. Its action reads `PlainsongAppServices.appState`. | `App/PlainsongApp.swift` | It toggles search in "the" state, not the key window's. |
+| The delegate republishes `appState` and runs the Debug fixture entry points from its `didSet`. Termination asks that one state. | `App/PlainsongApp.swift` | Termination checks cover one state only. |
+| The Find hooks are static closures that call `PlainsongAppServices`. The editor selectors call them with no window argument. | `App/EditorFindCommandDelivery.swift:17-33`, `Packages/EditorKit/Sources/EditorKit/EditorFindMatchHighlight.swift` | A responder-chain Find command cannot name its window. |
 | The Find menu falls back to `PlainsongAppServices`. | `App/EditorFindCommandDelivery.swift:36-48` | Same. |
-| Format and Find dispatch with `sendAction(_:to: nil, from: nil)`. | `Packages/EditorKit/Sources/EditorKit/EditingBehaviorsSupport.swift:60-62`, `Packages/EditorKit/Sources/EditorKit/EditorFindCommandDispatcher.swift:27-38` | AppKit falls back from the key window to the main window. This is safe only while menu enablement excludes non-workspace key windows (§5.1). |
+| Format and Find dispatch with `sendAction(_:to: nil, from: nil)`. | `Packages/EditorKit/Sources/EditorKit/EditingBehaviorsSupport.swift:60-62`, `Packages/EditorKit/Sources/EditorKit/EditorFindMatchHighlight.swift` | AppKit falls back from the key window to the main window. This is safe only while menu enablement excludes non-workspace key windows (§5.1). |
 | `MenuBarState` observes one `AppState` and republishes a deduplicated seven-fact snapshot (Replace and Export added `canReplace` and `canExportHTML` after `e95ac36`). | `App/MenuBarState.swift:10-33`, `:35-43`, `:50-68` | §5.1 keeps this contract and retargets it. |
 | `CommandGroup(replacing: .newItem)` holds New File ⌘N, Open… ⌘O, and Open Recent. | `App/PlainsongCommands.swift:21-45` | There is no New Window command (§5.3). |
 | View menu: layout cycle ⇧⌘P and Toggle Workspace Search ⇧⌘F. | `App/PlainsongCommands.swift:137-151` | Both must target the key window. |
@@ -82,12 +85,12 @@ in two editors (§4.1 b), or bridge changes (`PROTOCOL_VERSION` stays unchanged)
 
 | Precedent | Evidence | Reuse |
 |---|---|---|
-| Find chrome focus is stored per window number, with a seam that stubs only which window is key. | `App/EditorFindHost.swift:40-54`, `App/AppState+EditorFindChromeFocus.swift:20-28`, `:37-43` | It becomes a per-window scalar. The seam pattern carries forward. |
-| Find focus and select-all receipts are App-owned because `AppState` is shared. | `App/EditorFindUIState.swift:18-32`, `:176-187` | Keep the receipts per window. They still stop a remounted bar from replaying a token. |
-| Responder probes are window-scoped. | `App/EditorFindResponderSupport.swift:43-47`, `:65-71`, `App/AppState+EditorReplaceFocus.swift:23-26` | Reuse unchanged. |
+| Find chrome focus is stored per window number, with a seam that stubs only which window is key. | `App/EditorFindHost.swift:40-54`, `App/AppState+EditorFindLifecycle.swift` | It becomes a per-window scalar. The seam pattern carries forward. |
+| Find focus and select-all receipts are App-owned because `AppState` is shared. | `App/EditorFindHost.swift` | Keep the receipts per window. They still stop a remounted bar from replaying a token. |
+| Responder probes are window-scoped. | `App/EditorFindCommandDelivery.swift`, `App/AppState+EditorFindLifecycle.swift` | Reuse unchanged. |
 | Replace advances its authority generation on every window's key change (`object: nil`). | `App/AppState+EditorReplaceAuthority.swift:41-48`, `:52-71` | Keep one app-global generation (§3.2). A key change supersedes every window's plan. |
-| The Replace dispatcher reaches only the key window's editor and never falls through to the main window. | `Packages/EditorKit/Sources/EditorKit/EditorReplaceCommandDispatcher.swift:66-72`, `:113-126` | The model for every document command. |
-| `WindowKeyStateTracker` observes key changes of its own window only. | `App/Views/WindowKeyStateTracker.swift:13-28`, `:43-60` | The base for a window-to-state registry. |
+| The Replace dispatcher reaches only the key window's editor and never falls through to the main window. | `Packages/EditorKit/Sources/EditorKit/EditorReplaceDispatcher.swift` | The model for every document command. |
+| `WindowKeyStateTracker` observes key changes of its own window only. | `App/Views/WorkspaceSearchControls.swift` | The base for a window-to-state registry. |
 | Workspace Search re-reads key status live and has a key epoch. | `App/AppState+WorkspaceSearchUI.swift:122-134` | Reuse. |
 | Hosted tests designate the key window. | `AppTests/EditorFindHostedFocusGateTestSupport.swift:22`, `Packages/EditorKit/Sources/EditorKit/EditorSelectionProbe.swift:113-124` | The test pattern for W2–W5. |
 | Retired workspace authority is already reference-counted by dependent sessions. | `App/AppStateSupportingTypes.swift:143-218` | The precedent for a reference-counted root security scope. |
@@ -102,23 +105,23 @@ in two editors (§4.1 b), or bridge changes (`PROTOCOL_VERSION` stays unchanged)
 | Reload and Keep Mine synchronize every live installation before finalizing. | `App/AppState+ExternalChanges.swift:147-160` | Already multi-installation. |
 | Undo is per text view. | `Packages/EditorKit/Package.swift:13` pins STTextView 2.4.1. That version's initializer gives each view its own `CoalescingUndoManager`, and `STTextView+Undo.swift` returns it unless a delegate supplies one (dependency source, not in this repository). No `undoManager(for:)` exists in `Packages`. | Two editors on one session would hold two undo stacks. |
 | One global LRU, limit 8, plus every installed document. Installed documents do not count and cannot be evicted. Other protected URLs still count and cannot be evicted. | `App/AppDocumentRegistry.swift:113-118`, `Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSessionLRUPolicy.swift:98-134`, `App/AppState+WorkspaceSessions.swift:391-430` | D1a (§7.1). N shown documents no longer consume the 8 warm slots. |
-| Autosave: a foreground task bound to `currentDocument`, background tasks per session, a flush over all sessions. | `App/AppState+Autosave.swift:6-21`, `:23-44`, `:64-93`, `:131-153` | The foreground/background split assumes one current document. |
+| Autosave: a foreground task bound to `currentDocument`, background tasks per session, a flush over all sessions. | `App/AppState+WorkspaceSave.swift` | The foreground/background split assumes one current document. |
 | Every `WorkspaceWindow` flushes when **any** window resigns key (no `object:` filter). | `App/Views/WorkspaceWindow.swift` (`WorkspaceWindowContent.onReceive`) | N windows mean N flushes per resign. |
 | The external-change and missing-file prompts are single values for the current document. Switching clears them. | `App/WindowState.swift:66-75`, `App/AppState+ExternalChanges.swift:42-55`, `App/AppState+Workspace.swift:496-499` | They are per-window projections of per-file state. |
 | Indeterminate-write quarantine is per session and blocks `canSave`. | `App/AppDocumentRegistry.swift:146-152`, `App/AppState+DocumentCommands.swift:124-139` | Per file. |
 | A namespace mutation sets depth 1, fences the supplied relocation-record sessions, and its end clears **all** fences. | `App/AppState+WorkspaceMutationTransaction.swift:24-48`, `:55-60` | Two concurrent root transactions would clear each other's fences (§3.4 I4). |
-| The recovery stores load once, in `init`, from one Application Support directory. A load failure fences file access. Restore is skipped while recovery is pending. | `App/AppDocumentRegistry.swift:227-243`, `App/AppState+DocumentCommands.swift:16-26`, `App/WorkspaceMutationOperationRecoveryStore.swift:786-805`, `App/AppState+WorkspaceMutationRecoveryLoadFailure.swift:5-13`, `:39-51` | Two loaders would read and rewrite the same durable files. |
-| "Destination ownership is App-global". | `App/AppState+WorkspaceMutationPreflight.swift:111-113` | The rule this spec keeps. |
-| Export checks a leaf-path destination against the Save Copy owner walk and the mutation inventory (`workspaceMutationManagedSessions()` plus owned state URLs). | `App/AppState+MissingFile.swift:374-481`, `App/AppState+ExportDestinationOwnership.swift:37-97` | Export inherits both inventories, so it spans windows once they do. |
+| The recovery stores load once, in `init`, from one Application Support directory. A load failure fences file access. Restore is skipped while recovery is pending. | `App/AppDocumentRegistry.swift:227-243`, `App/AppState+DocumentCommands.swift:16-26`, `App/WorkspaceMutationRecoveryStores.swift`, `App/AppState+WorkspaceMutationRecovery.swift` | Two loaders would read and rewrite the same durable files. |
+| "Destination ownership is App-global". | `App/AppState+WorkspaceMutationPlanning.swift` | The rule this spec keeps. |
+| Export checks a leaf-path destination against the Save Copy owner walk and the mutation inventory (`workspaceMutationManagedSessions()` plus owned state URLs). | `App/AppState+MissingFile.swift:374-481`, `App/AppState+ExportPDF.swift` | Export inherits both inventories, so it spans windows once they do. |
 | Export's app-private staging root comes from the process environment and home directory. | `App/AppState+ExportAppPrivateRoot.swift:9-26` | App-global, with no window coupling. |
-| Known hand-built session lists read one `AppState`: autosave flush, retained-authority collision, physical duplicate, LRU protection, workspace closure, Save Copy candidates, mutation-managed sessions, termination sessions. | `App/AppState+Autosave.swift:7`, `App/AppState+WorkspaceSessions.swift:239-241`, `:298-300`, `:404-406`, `App/AppState+WorkspaceRetirement.swift:115-127`, `App/AppState+MissingFile.swift:483-487`, `App/AppState+WorkspaceMutationPreflight.swift:22-26`, `App/AppState+WorkspaceMutationTextRecovery.swift:442-447` | These are examples, not an exhaustive inventory; I2 defines the migration rule. |
+| Known hand-built session lists read one `AppState`: autosave flush, retained-authority collision, physical duplicate, LRU protection, workspace closure, Save Copy candidates, mutation-managed sessions, termination sessions. | `App/AppState+WorkspaceSave.swift`, `App/AppState+WorkspaceSessions.swift:239-241`, `:298-300`, `:404-406`, `App/AppState+WorkspaceRetirement.swift:115-127`, `App/AppState+MissingFile.swift:483-487`, `App/AppState+WorkspaceMutationPlanning.swift`, `App/AppState+WorkspaceMutationTextRecovery.swift:442-447` | These are examples, not an exhaustive inventory; I2 defines the migration rule. |
 | Hard links and case aliases are detected by physical identity. | `App/AppState+WorkspaceSessions.swift:294-315` | The basis for "same file" (§4.1). |
-| Opening a workspace closes the previous one, starts one security scope, and starts one watcher. | `App/AppState+WorkspaceOpen.swift:7`, `App/AppState+WorkspaceWatcher.swift:11` | Per root. D1c starts the scope and watcher once, then attaches another window to that context. |
+| Opening a workspace closes the previous one, starts one security scope, and starts one watcher. | `App/AppState+WorkspaceOpen.swift:7`, `App/AppState+SharedWorkspaceRoot.swift` | Per root. D1c starts the scope and watcher once, then attaches another window to that context. |
 | Opening a single file closes the workspace. | `App/AppState+Workspace.swift:271-273` | Must become "this window's root". |
-| Closing one root releases only sessions whose retained authority or installed membership belongs to that root. | `workspaceSessionsForRootPreflight` and `clearClosedWorkspaceState` in `App/AppState+WorkspaceRetirement.swift`; `pruneMetadataAfterRootRelease` in `App/AppState+WorkspaceRootReleasePruning.swift` | Another root, a standalone warm session, and a session another window shows or installs stay warm, with their tasks, metadata, and LRU recency (D1b, §6.2). |
-| A watcher event inspects only sessions of that root authority. An unanchored session records membership in at most one installed root. | `App/AppState+WorkspaceWatcher.swift:15-32`, `App/AppState+Workspace.swift:87`, `App/AppState+SessionOwnership.swift:503-550` (early return at `:508`) | Overlapping roots are unsafe (§4.3). |
+| Closing one root releases only sessions whose retained authority or installed membership belongs to that root. | `workspaceSessionsForRootPreflight` and `clearClosedWorkspaceState` in `App/AppState+WorkspaceRetirement.swift`; `pruneMetadataAfterRootRelease` in `App/AppState+SharedWorkspaceRoot.swift` | Another root, a standalone warm session, and a session another window shows or installs stay warm, with their tasks, metadata, and LRU recency (D1b, §6.2). |
+| A watcher event inspects only sessions of that root authority. An unanchored session records membership in at most one installed root. | `App/AppState+SharedWorkspaceRoot.swift`, `App/AppState+Workspace.swift:87`, `App/AppState+SessionOwnership.swift:503-550` (early return at `:508`) | Overlapping roots are unsafe (§4.3). |
 | `WorkspaceFileTree` bundles the scanned root with `expandedNodeIDs` and `selectedNodeID`. | `Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceFileTree.swift:89-100` | Share the snapshot only. Each window owns its entire filtered tree and reload disposition (`App/AppState+WorkspaceReload.swift:284-302`, `Packages/WorkspaceCore/Sources/WorkspaceCore/WorkspacePureTree.swift:155-158`). |
-| One last-opened bookmark key and ten recents. Restore runs once per `AppState` and re-saves stale bookmarks. A restored workspace selects its first file, not the last document. | `Packages/WorkspaceKit/Sources/WorkspaceKit/LastOpenedFileStore.swift:4`, `:25-43`, `Packages/WorkspaceKit/Sources/WorkspaceKit/RecentItemStore.swift:4`, `:12-20`, `App/AppState+DocumentCommands.swift:9-37`, `App/AppState+Workspace.swift:389-393` | Per-window restoration needs a list (§6.4). |
+| One last-opened bookmark key and ten recents. Restore runs once per `AppState` and re-saves stale bookmarks. A restored workspace selects its first file, not the last document. | `Packages/WorkspaceKit/Sources/WorkspaceKit/SecurityScopedAccess.swift`, `App/AppState+DocumentCommands.swift:9-37`, `App/AppState+Workspace.swift:389-393` | Per-window restoration needs a list (§6.4). |
 | Restoration starts from every window's `.task`, guarded only per `AppState`. | `App/Views/WorkspaceWindow.swift` (`WorkspaceWindowContent.task`), `App/AppState+DocumentCommands.swift:10-11` | Per-window state would restore into every new window. |
 | Workspace Search requires a root. Its UI, task, and generation live on `AppState`. | `App/AppState+WorkspaceSearchUI.swift:8-10`, `:57-64`, `App/WindowState.swift:43-51`, `:83-87` | Per window, bound to a per-root generation. |
 | One cached `PlainsongPreferences` per `AppState`, with one `onChange` callback. | `App/AppState.swift:94`, `:125-127`, `App/PlainsongPreferences.swift:63`, `:67` | Two instances would not see each other's changes. |
@@ -129,10 +132,10 @@ Additional consumers of `currentDocument` / `sessionCache` that I2 must migrate:
 
 | Consumer | Evidence | Migration obligation |
 |---|---|---|
-| `pruneMetadataAfterRootRelease(releasing:)` | `App/AppState+WorkspaceRootReleasePruning.swift`. Root release passes the sessions leaving the root. | Preserve fences, bindings, proofs, quarantine and detached URLs for other sessions. Retired sessions, mutation recovery and documents still shown in another window can retain metadata even when included in the release set. |
+| `pruneMetadataAfterRootRelease(releasing:)` | `App/AppState+SharedWorkspaceRoot.swift`. Root release passes the sessions leaving the root. | Preserve fences, bindings, proofs, quarantine and detached URLs for other sessions. Retired sessions, mutation recovery and documents still shown in another window can retain metadata even when included in the release set. |
 | `firstUnretirableExternalConflict` | `App/AppState+WorkspaceSessions.swift:155-173` | Enumerate globally, or only the release set when closing one root (`among:`). |
 | `isAddressableExternalResolutionSession` | `App/AppState+ExternalChanges.swift:958-972` | Accept registry-owned sessions, including another window's current session. |
-| `canAutosave` membership | `App/AppState+Autosave.swift:141-143` | Registry membership; never one window's cache/current document. |
+| `canAutosave` membership | `App/AppState+WorkspaceSave.swift` | Registry membership; never one window's cache/current document. |
 | `releaseUnreferencedSessionOwnership` | `App/AppState+SessionOwnership.swift:96-120` | Check all windows and retained owners before releasing proof. |
 | Search dirty overlays and relevant-edit membership | `App/AppState+CompletionWorkspace.swift:172-180`, `App/AppState+WorkspaceReload.swift:62` | Registry candidates filtered to the query's root; refresh each affected window's search. |
 
@@ -145,9 +148,9 @@ the release set by root and prunes only those sessions. Per-window search refres
 
 | Package | Single-window assumption | Evidence |
 |---|---|---|
-| WorkspaceKit | None. The LRU policy is a value type. The clone-source registry is process-wide but lock-protected. | `Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSessionLRUPolicy.swift:18`, `Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceItemCreationTypes.swift:24-28` |
-| PreviewKit | None. Each controller owns its WKWebView, `asset://` handler, render-ID counter, and `invalidate()`. Since #208 a window creates its controller (and WKWebView) the first time it shows the preview pane and keeps it while hidden. | `Packages/PreviewKit/Sources/PreviewKit/PreviewController.swift:45`, `:77-130`, `:249-271`, `App/Views/WorkspaceDetail.swift:10`, `:57-65`, `App/Views/LazyPreviewController.swift:15-27` |
-| EditorKit | The Find hooks are static and carry no window. The thumbnail refresh proxy fans out by workspace-relative path, so it belongs to one root. Command routes are keyed per text view, which is safe. | `Packages/EditorKit/Sources/EditorKit/EditorFindActionHooks.swift:6-14`, `Packages/EditorKit/Sources/EditorKit/EditorImageThumbnailLoading.swift:82-85`, `Packages/EditorKit/Sources/EditorKit/EditingBehaviorsSupport.swift:120` |
+| WorkspaceKit | None. The LRU policy is a value type. The clone-source registry is process-wide but lock-protected. | `Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceSessionLRUPolicy.swift:18`, `Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceDirectoryCloneSource.swift` |
+| PreviewKit | None. Each controller owns its WKWebView, `asset://` handler, render-ID counter, and `invalidate()`. Since #208 a window creates its controller (and WKWebView) the first time it shows the preview pane and keeps it while hidden. | `Packages/PreviewKit/Sources/PreviewKit/PreviewController.swift:45`, `:77-130`, `:249-271`, `App/Views/WorkspaceDetail.swift:10`, `:57-65`, `App/Views/WorkspaceChromeViews.swift` |
+| EditorKit | The Find hooks are static and carry no window. The thumbnail refresh proxy fans out by workspace-relative path, so it belongs to one root. Command routes are keyed per text view, which is safe. | `Packages/EditorKit/Sources/EditorKit/EditorFindMatchHighlight.swift`, `Packages/EditorKit/Sources/EditorKit/EditorImageAsset.swift`, `Packages/EditorKit/Sources/EditorKit/EditingBehaviorsSupport.swift:120` |
 
 ### 2.5 Tests and evidence infrastructure
 
@@ -202,15 +205,15 @@ background statistics slots are now one task on each `DocumentSession`.
 | `presentedError` | Window | Operation failures go to their initiating window; background failures follow the notice routing below. |
 | `externalChangePrompt`, `missingFilePrompt`, `indeterminateFileWriteReconciliationPrompt` | Window projection of per-file state | Shown for the window's own document. The maps behind them are per file. |
 | `isSaving` | File | A save belongs to its session. Windows project it. Unpublished since #207. |
-| `autosaveTask`, `statisticsTask`, `sessionAutosaveTasks`, `sessionStatisticsTasks` | File | The foreground split assumes one current document (`App/AppState+Autosave.swift:23-62`). Merge into per-session tasks. |
+| `autosaveTask`, `statisticsTask`, `sessionAutosaveTasks`, `sessionStatisticsTasks` | File | The foreground split assumes one current document (`App/AppState+WorkspaceSave.swift`). Merge into per-session tasks. |
 | `editorDocumentBindingIDs`, `editorDocumentBindingSessions`, `editorBindingInstallations`, `editorWriterInstallations`, `pendingEditorSourceInstallations`, `editorDocumentSourceSynchronizers`, `editorDocumentSourceFullComparisonCounts` | File | WS3B one-writer authority must see every installation in every window. |
 | `retiredEditorDocumentSessions`, `sessionLifecycleGenerations` | File | Retirement outlives windows. |
 | `deferredExternalChangeResolutions`, `externalResolutionIntentCaptures`, `externalReloadTasks`, `externalDiskInspectionTasks`, `pendingExternalReloadApplications`, `nextExternalReloadGeneration`, `externalDiskEventGenerations`, `lastKnownDiskHashes`, `lastKnownDiskModificationDates`, `pendingExternalTexts`, `pendingExternalFileVersions`, `detachedSessionURLs` (and, added after B1, `cleanDetachedSessionRecords`) | File | One disk truth per file. |
 | `anchoredSessionFileBindings`, `unanchoredManagedSessionOwnershipProofs`, `editorImageAssetDocumentAuthorities`, `indeterminateSessionWrites`, `indeterminateSessionWriteContexts` | File | Authority and quarantine belong to the file. |
 | `sessionCache`, `sessionPolicy` | App-global | One warm set and one LRU (WD6). |
 | `workspaceMutationWriteFences`, `workspaceMutationNamespaceDepth` | App-global | One namespace transaction app-wide in v1; the registry holds its affected-session fences and root identity. It fences relocation records, not every session under a root (`App/AppState+WorkspaceMutationPlanning.swift:190-206`). |
-| `workspaceMutationRefreshPending`, `workspaceMutationExternalRefreshPending`, `workspaceMutationRefreshRootAuthority` | Root | Each root retains its own deferred watcher/refresh intent, even while another root's transaction runs. Drain all queued roots (`App/AppState+WorkspaceNamespace.swift:64`). D1c services every pending root when the transaction ends. |
-| `workspaceImageAssetInsertionCount`, `editorImageAssetDiscardEventHandler` | Root | Root-owned image-placement fence/callback; namespace begin checks the root's count under the app-wide transaction lock (`App/AppState+WorkspaceNamespace.swift`). Quit tracks active placements in the registry until commit or discard finishes, including after the last window leaves the root. |
+| `workspaceMutationRefreshPending`, `workspaceMutationExternalRefreshPending`, `workspaceMutationRefreshRootAuthority` | Root | Each root retains its own deferred watcher/refresh intent, even while another root's transaction runs. Drain all queued roots (`App/AppState+WorkspaceMutations.swift`). D1c services every pending root when the transaction ends. |
+| `workspaceImageAssetInsertionCount`, `editorImageAssetDiscardEventHandler` | Root | Root-owned image-placement fence/callback; namespace begin checks the root's count under the app-wide transaction lock (`App/AppState+WorkspaceMutations.swift`). Quit tracks active placements in the registry until commit or discard finishes, including after the last window leaves the root. |
 | `indeterminateWorkspaceMutationSessions`, `workspaceMutationRecoveries`, `workspaceMutationOperationRecoveryRecords`, `workspaceMutationOperationRecoveryIDsWithUnpromotedText`, `workspaceMutationRecoveryIDBySession`, `workspaceMutationTextRecoveryContexts`, `workspaceMutationTextRecoverySessions`, `workspaceMutationTextRecoveryTasks`, `pendingWorkspaceMutationTextRecoveryRecords`, `pendingWorkspaceMutationOperationRecoveryRecords`, `workspaceMutationRecoveryLoadErrors`, `workspaceMutationOperationRecoveryLoadError`, `workspaceMutationTextRecoveryLoadError`, `workspaceMutationOperationRecoveryLoadFailed`, `workspaceMutationTextRecoveryLoadFailed`, `workspaceMutationReconciliationPrompt` | App-global | The durable stores are single files. One loader, one fence, one prompt. |
 | `fileWriteArtifactNotices`, `workspaceTrashCleanupNotices`, `recentItemURLs` | App-global | Registry stores notices with an initiating/home window ID and affected session/root. Show them there, else in a window showing that session/root, else the frontmost workspace window; queue if none. Recents are shared. |
 | `shouldRestoreLastOpenedFile`, `didAttemptRestore` | App-global | Restoration runs once per launch, not once per window (§6.4). |
@@ -223,7 +226,7 @@ background statistics slots are now one task on each `DocumentSession`.
 | `saveAsPanelSessions` (Save As) | App-global | Sessions whose File › Save As panel is open. `canAutosave` refuses them in every window, so the focus-loss flush the panel triggers cannot write unsaved text over the original. Held only while the app-modal panel runs. |
 | `exportHTMLStatus`, `exportHTMLOperations` | Window | The Export as HTML…/Print banner and operation bookkeeping belong to the origin window, which fences publication when it closes. C decides whether `exportHTMLOperations.lastPrintInfo` (paper settings) stays per window. |
 
-Recovery-banner placement (`App/AppState+WorkspaceMutationRecoveryLoadFailure.swift:5-13`)
+Recovery-banner placement (`App/AppState+WorkspaceMutationRecovery.swift`)
 has one home workspace window, initially the launch window; the registry retains the global
 fence and retargets presentation if that window closes. Background autosave failures use the
 same notice routing, preserving their session identity even when it is warm and unseen.
@@ -233,18 +236,18 @@ same notice routing, preserving their session identity even when it is warm and 
 | Static | Evidence | Target |
 |---|---|---|
 | `PlainsongAppServices.appState` | `App/PlainsongAppServices.swift:7-10` | Removed. `KeyWindowRouter` resolves the key window's `WindowState`; the registry serves app-global needs. |
-| Hot-key handler and registration | `App/PlainsongApplication.swift:12-18` | Stays app-global. Its action resolves the key window (§5.1). |
-| `EditorFindActionHooks` | `Packages/EditorKit/Sources/EditorKit/EditorFindActionHooks.swift:6-14` | The hooks receive the originating text view's window (an EditorKit API change). |
-| `WorkspaceSearchKeyboardSmokeProbe` | `App/WorkspaceSearchSelection.swift:27-38` | Key observations by window; hosted multi-window tests cannot read a last-writer-wins static. |
-| `EditorPreviewScrollCoordinator.latestDebugInstance` | `App/Views/EditorScrollBridge.swift:33` | Resolve a designated window's coordinator in hosted tests. |
-| `EditorNavigationDebugProbe.shared` | `Packages/EditorKit/Sources/EditorKit/MarkdownTextViewCoordinator+Navigation.swift:301` | Key observations by window/installation in hosted tests. |
-| `EditorFindSpike.fireCount`, `lastFireDate` | `Packages/EditorKit/Sources/EditorKit/EditorFindSpike.swift:10-13` | Keep aggregate diagnostics; add originating-window evidence for routing tests. |
-| Delegate Debug fixture state | `App/PlainsongApplicationDelegate.swift:5-11`, `:56-95` | App-global creation/cleanup once; explicitly bind fixture actions to the first test window. |
+| Hot-key handler and registration | `App/PlainsongApp.swift` | Stays app-global. Its action resolves the key window (§5.1). |
+| `EditorFindActionHooks` | `Packages/EditorKit/Sources/EditorKit/EditorFindMatchHighlight.swift` | The hooks receive the originating text view's window (an EditorKit API change). |
+| `WorkspaceSearchKeyboardSmokeProbe` | `App/WorkspaceSearchModels.swift` | Key observations by window; hosted multi-window tests cannot read a last-writer-wins static. |
+| `EditorPreviewScrollCoordinator.latestDebugInstance` | `App/Views/WorkspaceDetail.swift` | Resolve a designated window's coordinator in hosted tests. |
+| `EditorNavigationDebugProbe.shared` | `Packages/EditorKit/Sources/EditorKit/EditorNavigation.swift` | Key observations by window/installation in hosted tests. |
+| `EditorFindSpike.fireCount`, `lastFireDate` | `Packages/EditorKit/Sources/EditorKit/EditorFindMatchHighlight.swift` | Keep aggregate diagnostics; add originating-window evidence for routing tests. |
+| Delegate Debug fixture state | `App/PlainsongApp.swift` | App-global creation/cleanup once; explicitly bind fixture actions to the first test window. |
 
 Unchanged: `EditorSelectionProbe.keyWindowOverrideForTesting`
 (`Packages/EditorKit/Sources/EditorKit/EditorSelectionProbe.swift:120`), per-view responder
 routes (`Packages/EditorKit/Sources/EditorKit/EditingBehaviorsSupport.swift:120`), the locked
-clone registry (`Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceItemCreationTypes.swift:24-28`),
+clone registry (`Packages/WorkspaceKit/Sources/WorkspaceKit/WorkspaceDirectoryCloneSource.swift`),
 and pure `exportAppPrivateRoot` (`App/AppState+ExportAppPrivateRoot.swift:9-26`).
 
 D1b adds registry-owned `editorInstallationWindows` (weak window identity per live
@@ -257,7 +260,7 @@ by another window). They supplement the historical 121-property inventory above.
 |---|---|---|
 | I1 | One writer per file. | At most one `editorWriterInstallations` entry per session across all windows (`App/AppState+EditorBinding.swift:444-450`). Under WD1, one window owns the file; asynchronous installation teardown obeys W4. |
 | I2 | Every ownership inventory spans all windows. | After B2, nothing outside the registry reads `sessionCache`. Every inventory and membership consumer in §2.3 uses the one registry enumerator (`AppDocumentRegistry.sessions(from:)`) or its window and warm-cache predicates, with explicit operation filters and recovery extras. No `currentDocument` read builds or checks an inventory. Save Copy, export, and mutations refuse any window's owner. The remaining `currentDocument` reads are window-scoped: they read the shared window's own document. After C, nothing outside `WindowState` reads `currentDocument`. Both are grep gates, not counts of lists (W1 bullet 2 for B2, W2's last bullet for C). A façade forwards APIs without reading either store. |
-| I3 | Recovery and quarantine fences are global. | Each store loads once; load failure fences every window, pending recovery blocks restoration, and quarantine refuses writes. The per-file save/autosave gate also consults that file's showing-window prompts, or equivalent per-file flags, even for background saves (`App/AppState+DocumentCommands.swift:138`, `App/AppState+Autosave.swift:152`, `:157-161`). |
+| I3 | Recovery and quarantine fences are global. | Each store loads once; load failure fences every window, pending recovery blocks restoration, and quarantine refuses writes. The per-file save/autosave gate also consults that file's showing-window prompts, or equivalent per-file flags, even for background saves (`App/AppState+DocumentCommands.swift:138`, `App/AppState+WorkspaceSave.swift`). |
 | I4 | The workspace write fence spans windows that share a root. | The global enumerator supplies affected relocation-record sessions from every window (`App/AppState+WorkspaceMutationPlanning.swift:190-206`); begin fences those sessions (`App/AppState+WorkspaceMutationTransaction.swift:40-48`). One app-global transaction excludes a second (`:24-26`). Root-owned image placement and deferred refresh stay per root (§3.2). |
 | I5 | One termination check. | `prepareForTermination` covers the registry, including warm sessions no window shows. |
 | I6 | One writer for app-wide bookmarks. | Recents, the restoration store, and the legacy last-opened key. |
@@ -276,7 +279,7 @@ may adopt one when no other window shows it.
 | Option | Behavior | What it needs | Risks |
 |---|---|---|---|
 | **(a) Focus the existing window — recommended** | A request that would make file F current in window B while window A shows F brings A (and its tab) to the front. B is unchanged. No error. | A registry lookup from installed file to window, and `makeKeyAndOrderFront` or tab selection. | A sidebar click in B jumps to another window. Every entry point must be routed (W4). |
-| (b) Share one `DocumentSession` | B installs a second editor for the session, with its own selection and scroll. | Live per-keystroke propagation to the other installation (today a non-writer converges only at its next activation, `App/AppState+EditorBinding.swift:433-441`). A shared undo model (today each view has its own `CoalescingUndoManager`). IME: marked text in A while B publishes. Per-view WYSIWYG fold and thumbnail presentation over shifting ranges. Find/Replace authority per window over one session (the editor stamp includes window and selection, `Packages/EditorKit/Sources/EditorKit/EditorReplaceCommandDispatcher.swift:10-17`). One external-change prompt resolved from two banners. One autosave. | Cross-window work on every keystroke (§12 typing gate), undo corruption, and the highest review cost. Not for v1. |
+| (b) Share one `DocumentSession` | B installs a second editor for the session, with its own selection and scroll. | Live per-keystroke propagation to the other installation (today a non-writer converges only at its next activation, `App/AppState+EditorBinding.swift:433-441`). A shared undo model (today each view has its own `CoalescingUndoManager`). IME: marked text in A while B publishes. Per-view WYSIWYG fold and thumbnail presentation over shifting ranges. Find/Replace authority per window over one session (the editor stamp includes window and selection, `Packages/EditorKit/Sources/EditorKit/EditorReplaceDispatcher.swift`). One external-change prompt resolved from two banners. One autosave. | Cross-window work on every keystroke (§12 typing gate), undo corruption, and the highest review cost. Not for v1. |
 | (c) Refuse | An error: "already open in another window". | Least code. | Hostile: the user must find the window. Kept only as the fail-closed fallback when focusing is impossible (the target window is mid-close or has a sheet). |
 
 **Recommendation: (a).** One writer always, one installation once teardown settles (W4);
@@ -326,12 +329,12 @@ single-file session records membership in at most one installed root
 ### 5.1 Key-window resolution and menu enablement
 
 - **`KeyWindowRouter`** (app-global, main actor) maps each window to its `WindowState`. A
-  per-window bridge like `WindowKeyStateTracker` (`App/Views/WindowKeyStateTracker.swift:30-63`)
+  per-window bridge like `WindowKeyStateTracker` (`App/Views/WorkspaceSearchControls.swift`)
   registers it. The router publishes `activeWindowState` only on
   `NSWindow.didBecomeKeyNotification`, `didResignKeyNotification`, or window close. When a
   non-workspace window is key (Settings, a panel, an alert), there is no active window:
   document commands disable and never fall back to the main window
-  (`Packages/EditorKit/Sources/EditorKit/EditorReplaceCommandDispatcher.swift:66-72`).
+  (`Packages/EditorKit/Sources/EditorKit/EditorReplaceDispatcher.swift`).
 - **`MenuBarState` keeps its contract** (`App/MenuBarState.swift:35-43`). It re-subscribes
   when `activeWindowState` changes. It observes the active window plus a deduplicated
   registry/recents signal for file-scoped saving, fences, and quarantine; it re-reads
@@ -354,13 +357,13 @@ single-file session records membership in at most one installed root
   Because enablement excludes non-workspace key windows, AppKit's main-window fallback
   cannot fire. The Find hooks and the App fallbacks
   (`App/EditorFindCommandDelivery.swift:17-48`) resolve the key window's state. The EditorKit
-  selectors (`Packages/EditorKit/Sources/EditorKit/EditorFindSpike.swift:31-46`), including
+  selectors (`Packages/EditorKit/Sources/EditorKit/EditorFindMatchHighlight.swift`), including
   Escape `cancelFind` (`Packages/EditorKit/Sources/EditorKit/MarkdownSTTextView.swift:103`),
   pass their own window, so a command reaches the window that owns the text view.
 - **Carbon ⇧⌘F** stays registered app-wide while active
-  (`App/PlainsongApplication.swift:57-85`). `PlainsongWorkspaceSearchKeyAction` toggles
+  (`App/PlainsongApp.swift`). `PlainsongWorkspaceSearchKeyAction` toggles
   search on `activeWindowState` only, and still consumes the event when there is none
-  (`App/PlainsongApplication.swift:103-108`).
+  (`App/PlainsongApp.swift`).
 
 ### 5.2 Entry-point routing
 
@@ -379,11 +382,11 @@ is left behind.
 | Sidebar click | `App/AppState+WorkspaceSelection.swift:35-110` (#201) | Same window. WD1 focus if the file is current elsewhere. |
 | Preview relative link | `App/AppState+DocumentEditing.swift:105-110` | A workspace link opens in the same window; an external file follows the Open rule. |
 | Workspace Search result | `App/AppState+DocumentEditing.swift:124` | Same window. WD1 applies. |
-| ⇧⌘F (hot key and View menu) | `App/PlainsongApplication.swift:142-150` | The active window only. |
-| ⌘N New File | `App/AppState+NewFile.swift:10-26` | The active window's root, or the save panel. With no active window, the save panel and then a new window. |
+| ⇧⌘F (hot key and View menu) | `App/PlainsongApp.swift` | The active window only. |
+| ⌘N New File | `App/AppState+DocumentCommands.swift` | The active window's root, or the save panel. With no active window, the save panel and then a new window. |
 | New Window, New Tab (WD3, WD4) | None | An empty window (§6.1). |
-| Debug UI-test fixtures | `App/PlainsongApplicationDelegate.swift:56-95` | The first window. |
-| Quit | `App/PlainsongApplicationDelegate.swift:42-54` | App-global (§6.3). |
+| Debug UI-test fixtures | `App/PlainsongApp.swift` | The first window. |
+| Quit | `App/PlainsongApp.swift` | App-global (§6.3). |
 
 ### 5.3 ⌘N versus New Window (WD3)
 
@@ -420,7 +423,7 @@ In order (closing a tab is closing a window):
    (`App/AppState+WorkspaceRetirement.swift:16-106`,
    `App/AppState+WorkspaceMutationTextRecovery.swift:300-400`).
 2. **Flush:** save a dirty current document when `canAutosave`
-   (`App/AppState+Autosave.swift:131-153`). A failed save cancels close. A prompt-blocked
+   (`App/AppState+WorkspaceSave.swift`). A failed save cancels close. A prompt-blocked
    session is retained under step 1, never saved through that prompt. A saved session stays warm.
 3. **Revoke:** use the installation-release path (`App/AppState+EditorBinding.swift:361-405`)
    to release the writer and reconcile the LRU; validate all retention before committing close.
@@ -450,7 +453,7 @@ In order (closing a tab is closing a window):
    other roots' warm sessions, and standalone warm sessions. D1b does this in
    `workspaceSessionsForRootPreflight` and `clearClosedWorkspaceState` in
    `App/AppState+WorkspaceRetirement.swift`, and `pruneMetadataAfterRootRelease` in
-   `App/AppState+WorkspaceRootReleasePruning.swift`.
+   `App/AppState+SharedWorkspaceRoot.swift`.
    Release installed membership explicitly; retained authority/security-scope references
    remain alive until their sessions can safely retire (`App/AppStateSupportingTypes.swift:143-218`).
 5. **Cancel** window tasks and invalidate its preview
@@ -460,13 +463,13 @@ In order (closing a tab is closing a window):
 
 Failed or fenced eviction candidates remain protected for the pass; an over-limit cache
 is allowed (`App/AppState+WorkspaceSessions.swift:362-381`). New File creates a file first
-(`App/AppState+NewFile.swift:45-60`); untitled/recovery sessions still require
+(`App/AppState+DocumentCommands.swift`); untitled/recovery sessions still require
 retention proof. Closing the last window is expected to leave the app running (W7 smoke).
 
 ### 6.3 Quitting
 
 - `applicationShouldTerminate` calls one app-global `prepareForTermination()` over the
-  whole registry, including warm/protected sessions without a showing window (`App/PlainsongApplicationDelegate.swift:42-54`,
+  whole registry, including warm/protected sessions without a showing window (`App/PlainsongApp.swift`,
   `App/AppState+WorkspaceMutationTextRecovery.swift:442-447`). A refusal focuses the
   showing/home window; for an unseen warm session, show the retained prompt and error in
   the frontmost workspace window (create a recovery window if none).
@@ -480,7 +483,7 @@ retention proof. Closing the last window is expected to leave the app running (W
 
 **Today:** one last-opened bookmark, restored once per AppState after recovery, with stale
 bookmarks re-saved and first workspace file selected (`App/AppState+DocumentCommands.swift:9-37`,
-`Packages/WorkspaceKit/Sources/WorkspaceKit/LastOpenedFileStore.swift:38-40`,
+`Packages/WorkspaceKit/Sources/WorkspaceKit/SecurityScopedAccess.swift`,
 `App/AppState+Workspace.swift:389-393`).
 
 **Proposal:** an app-owned, schema-versioned `WindowRestorationStore` in UserDefaults. It
@@ -570,7 +573,7 @@ The registry publishes no text changes; menus observe deduplicated facts. W12 me
 - **Titles:** PR L (§10.1) moved the title to SwiftUI `navigationTitle` /
   `navigationSubtitle`: document name, else root, else Plainsong, with the root (or a single
   file's parent folder) as subtitle. `WindowMetadataAccessor` keeps the represented URL and
-  edited dot (`App/Views/WindowMetadataAccessor.swift`). `AppState.windowTitle` no longer
+  edited dot (`App/Views/WorkspaceWindow.swift`). `AppState.windowTitle` no longer
   drives the window; C removes it with the singleton. Still open for C/F: append the root
   name for duplicate filenames, and tab titles follow.
 - **Selectors:** identifiers stay stable but queries scope to a uniquely titled window.

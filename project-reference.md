@@ -1553,8 +1553,8 @@ make format           # swiftformat . && swiftlint --fix
   selection. `make test-plan` prints the selection without running it, while
   `make test-watch` repeats automatic checks after saves. `make test-fast` keeps the
   same selector and accepts `TEST_METHOD=Bundle/Class/method` for one hosted XCTest
-  method. A changed hosted test file with one unambiguous XCTest owner is narrowed
-  to its `test...` methods automatically, while shared helpers remain conservative.
+  method. A changed hosted test file is narrowed to its XCTest classes, never to
+  single methods, while shared helpers select the whole test bundle.
   `make test-method` validates and forwards that exact identifier to Xcode.
   `make test-parallel` and `make test-packages-parallel` set the package lane count
   to 2 for faster local feedback. A command-line `TEST_PACKAGES_JOBS` still takes

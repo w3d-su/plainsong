@@ -14,8 +14,8 @@ rules exist.
 - **Speed:** 100 times for the whole app is not possible. A plain system text view already needs
   most of the time that Plainsong needs to put a key on the screen. Single paths did gain that much:
   Find after a change of option, and preview edits in a document with link definitions.
-- **Size:** half of the code cannot go without losing features. The overhaul has 28% fewer lines of
-  source code than `main`, but only 3% less code.
+- **Size:** half of the code cannot go without losing features. The overhaul has 26% fewer lines of
+  source code than `main`, but only 2% less code.
 - **The overhaul:** do not merge it as one change. Move its measured gains and the fixes to `main` in
   small PRs.
 
@@ -40,16 +40,16 @@ Node, without the DOM patch and the 150 ms debounce.
 ## How much smaller the overhaul really is
 
 Swift sources of the app and packages, without tests, against `main` at
-`b66d5362`, counted again on 2027-01-01. A token is a name, number, string or sign, so it does not depend
-on the layout.
+`b66d5362`, counted again on 2027-01-02 at `0a467077`. A token is a name, number, string or sign, so
+it does not depend on the layout.
 
 | | `main` | Overhaul | Change |
 |---|---:|---:|---:|
-| Files | 676 | 329 | −51% |
-| Lines of code | 98,537 | 70,724 | −28% |
-| Tokens | 556,470 | 537,884 | −3% |
+| Files | 676 | 339 | −50% |
+| Lines of code | 98,537 | 73,061 | −26% |
+| Tokens | 556,552 | 547,646 | −2% |
 | Comment lines, as the overhaul left them | 8,218 | 1,450 | −82% |
-| Comment lines, after putting back those that still hold | | 5,429 | −34% |
+| Comment lines, after putting back those that still hold | | 5,478 | −33% |
 
 - Most of the smaller line count is denser layout: fewer line breaks, several names in one `let`, small
   files merged.
