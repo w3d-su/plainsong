@@ -114,7 +114,6 @@ extension AppState {
         _ destination: WorkspaceFileSystemLocation,
         kind: WorkspaceCreationKind
     ) throws {
-        try validateWorkspaceMutationDestinationOwnership(destination)
         let folder = destination.fileURL.deletingLastPathComponent()
         do {
             try WorkspaceNoFollowItemInspector.requireParentAccepts(
@@ -128,7 +127,8 @@ extension AppState {
         do {
             _ = try WorkspaceNoFollowItemInspector.inspect(at: destination)
         } catch WorkspaceAnchoredFileSystemError.missing {
-            return
+            // An open document or a recovery can still own a name that is gone from the disk.
+            return try validateWorkspaceMutationDestinationOwnership(destination)
         } catch {
             // Some volumes refuse a name this app accepts, such as one over 255 bytes.
             throw WorkspaceMutationError.nameNotChecked(destination.fileURL)

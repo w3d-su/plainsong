@@ -1647,15 +1647,31 @@ final class AppStateWorkspaceDataIntegrityTests: XCTestCase {
         defer { cleanUp(fixture) }
         let before = try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted()
 
-        fixture.appState.createWorkspaceFile(named: "Untitled.md", inDirectoryID: nil)
-        XCTAssertNotNil(fixture.appState.presentedError)
-        fixture.appState.presentedError = nil
-        fixture.appState.createWorkspaceFolder(named: "Untitled.md", inDirectoryID: nil)
-        XCTAssertNotNil(fixture.appState.presentedError)
+        // post.md is open, so a session owns its name as well.
+        for name in ["Untitled.md", "post.md"] {
+            let taken = WorkspaceMutationError.itemAlreadyExists(fixture.url(name)).localizedDescription
+            fixture.appState.createWorkspaceFile(named: name, inDirectoryID: nil)
+            XCTAssertEqual(fixture.appState.presentedError?.message, taken)
+            fixture.appState.presentedError = nil
+            fixture.appState.createWorkspaceFolder(named: name, inDirectoryID: nil)
+            XCTAssertEqual(fixture.appState.presentedError?.message, taken)
+            fixture.appState.presentedError = nil
+        }
 
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.rootURL.path).sorted(), before)
         XCTAssertEqual(try String(contentsOf: fixture.url("Untitled.md"), encoding: .utf8), "Mine")
         XCTAssertTrue(fixture.appState.workspaceMutationRecoveries.isEmpty)
+    }
+
+    func testCreatingAnItemCannotTakeTheNameOfAnOpenDocumentMissingFromDisk() throws {
+        let fixture = try makeFixture(files: ["post.md": "Original"], currentPath: "post.md")
+        defer { cleanUp(fixture) }
+        try FileManager.default.removeItem(at: fixture.url("post.md"))
+
+        try assertCreationRefused(
+            fixture, directory: "", name: "post.md", kind: .file,
+            error: WorkspaceMutationError.sessionDestinationConflict(fixture.url("post.md"))
+        )
     }
 
     func testCreatingAnItemInAReadOnlyFolderLeavesNothingBehind() throws {

@@ -83,13 +83,15 @@ extension WorkspaceNoFollowItemInspector {
         let principal = qualifier.assumingMemoryBound(to: UInt8.self)
         var identifier: id_t = 0
         var type: Int32 = 0
-        guard mbr_uuid_to_id(principal, &identifier, &type) == 0 else {
-            throw WorkspaceAnchoredFileSystemError.writeNotPermitted
-        }
+        let lookup = mbr_uuid_to_id(principal, &identifier, &type)
+        // A deleted account, or one of another Mac, keeps its entries. The kernel skips them too.
+        if lookup == ENOENT { return false }
+        guard lookup == 0 else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
         if type == ID_TYPE_UID { return identifier == geteuid() }
         guard type == ID_TYPE_GID else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
-        // The well-known everyone group (gid 12) needs no directory service lookup.
-        if identifier == 12 || identifier == getegid() { return true }
+        // The well-known groups owner (gid 10) and everyone (gid 12) have no members to look up.
+        // This user will own the new item.
+        if identifier == 10 || identifier == 12 || identifier == getegid() { return true }
         var user = [UInt8](repeating: 0, count: MemoryLayout<uuid_t>.size)
         var member: Int32 = 0
         guard mbr_uid_to_uuid(geteuid(), &user) == 0,

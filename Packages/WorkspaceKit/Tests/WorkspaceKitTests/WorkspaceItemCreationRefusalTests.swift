@@ -62,6 +62,46 @@ final class WorkspaceItemCreationRefusalTests: XCTestCase {
         try assertPublished(.directory, at: location)
     }
 
+    /// An entry stays behind when its account is deleted or the disk moves to another Mac.
+    func testEntriesOfAnUnknownAccountApplyToNobody() throws {
+        let unknown = "user:\(UUID().uuidString):::"
+        for rule in ["allow", "deny"] {
+            let location = try makeLocation()
+            let root = location.rootURL
+            let entry = "\(unknown)\(rule),file_inherit,directory_inherit:read,delete"
+            defer { _ = try? chmod(["-R", "-N"], root) }
+
+            try setAccessList([entry], on: root)
+            try assertPublished(.directory, at: location)
+
+            // The next entry still decides.
+            try setAccessList([entry, "group::everyone::deny,directory_inherit,only_inherit:read"], on: root)
+            XCTAssertEqual(refusal(of: .directory, at: location), .writeNotPermitted, rule)
+            XCTAssertNil(refusal(of: .regularFile, at: location), rule)
+
+            // A delete grant to an unknown account does not let this user publish.
+            try setAccessList(["group::everyone::deny:delete_child", entry], on: root)
+            for kind in [WorkspaceFileSystemItemKind.regularFile, .directory] {
+                XCTAssertEqual(refusal(of: kind, at: location), .writeNotPermitted, rule)
+            }
+        }
+    }
+
+    func testEntriesForTheOwnerApplyToTheUserWhoCreatesTheItem() throws {
+        let location = try makeLocation()
+        let root = location.rootURL
+        defer { _ = try? chmod(["-R", "-N"], root) }
+
+        try setAccessList([
+            "group::everyone::deny:delete_child",
+            "group::owner::allow,file_inherit,only_inherit:delete",
+        ], on: root)
+        try assertPublished(.regularFile, at: location)
+
+        try setAccessList(["group::owner::deny,directory_inherit,only_inherit:read"], on: root)
+        XCTAssertEqual(refusal(of: .directory, at: location), .writeNotPermitted)
+    }
+
     func testCloneIgnoresRemovalAndInheritanceRulesOnTheDestinationOnly() throws {
         let location = try makeLocation()
         let parent = location.fileURL.deletingLastPathComponent()
@@ -76,6 +116,8 @@ final class WorkspaceItemCreationRefusalTests: XCTestCase {
 
     func testPublicationPathCountsUTF8SeparatorsAndTheTerminatingNUL() throws {
         let location = try makeLocation()
+        // FileManager cannot remove a tree whose absolute paths are this long.
+        defer { _ = try? run("/bin/rm", ["-rf"], location.rootURL) }
         let parent = Array(repeating: String(repeating: "d", count: 200), count: 4).joined(separator: "/")
         try FileManager.default.createDirectory(
             at: location.rootURL.appendingPathComponent(parent, isDirectory: true),
@@ -211,8 +253,12 @@ final class WorkspaceItemCreationRefusalTests: XCTestCase {
     }
 
     private func chmod(_ arguments: [String], _ folder: URL) throws -> Int32 {
+        try run("/bin/chmod", arguments, folder)
+    }
+
+    private func run(_ tool: String, _ arguments: [String], _ folder: URL) throws -> Int32 {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments + [folder.path]
         try process.run()
         process.waitUntilExit()
