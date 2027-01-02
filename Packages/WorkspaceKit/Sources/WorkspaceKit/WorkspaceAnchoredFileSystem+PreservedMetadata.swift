@@ -1,4 +1,5 @@
 import Darwin
+import Darwin.membership // swiftlint:disable:this duplicate_imports
 import Foundation
 
 extension WorkspaceAnchoredFileSystem {
@@ -63,9 +64,48 @@ extension WorkspaceAnchoredFileSystem {
     }
 
     private static func copyExtendedACL(from source: Int32, to destination: Int32) {
-        guard let acl = acl_get_fd_np(source, ACL_TYPE_EXTENDED) else { return }
+        guard let acl = acl_get_fd_np(source, ACL_TYPE_EXTENDED) else {
+            // Darwin reports ENOENT for a file without an ACL.
+            if errno == ENOENT { removeInheritedACL(from: destination) }
+            return
+        }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         _ = acl_set_fd_np(destination, acl, ACL_TYPE_EXTENDED)
+    }
+
+    /// The prepared file may have inherited entries from the folder that the replaced file never
+    /// had. They do not belong on the saved file, and one that denies `delete` refuses the swap.
+    private static func removeInheritedACL(from destination: Int32) {
+        guard let inherited = acl_get_fd_np(destination, ACL_TYPE_EXTENDED) else { return }
+        acl_free(UnsafeMutableRawPointer(inherited))
+        guard let security = filesec_init() else { return }
+        defer { filesec_free(security) }
+        // `_FILESEC_REMOVE_ACL`, as `chmod -N` passes it. Swift does not import the macro.
+        guard filesec_set_property(security, FILESEC_ACL, UnsafeRawPointer(bitPattern: 1)) == 0 else { return }
+        _ = fchmodx_np(destination, security)
+    }
+
+    /// Lets this user rename and unlink the writer's own temporary file. Its copied or inherited
+    /// ACL, or the folder's, can deny that, and a refused write would then leave the file behind.
+    /// The grant goes first because the first matching entry decides, and an entry on the file
+    /// outranks the folder's `delete_child`. The other entries stay, so a file that cannot be
+    /// removed for another reason is as restricted as before. Best effort: the removal itself
+    /// reports a failure.
+    static func grantRemoval(ofTemporaryFile descriptor: Int32) {
+        var user = [UInt8](repeating: 0, count: MemoryLayout<uuid_t>.size)
+        guard mbr_uid_to_uuid(geteuid(), &user) == 0 else { return }
+        var acl = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) ?? acl_init(1)
+        defer { if let acl { acl_free(UnsafeMutableRawPointer(acl)) } }
+        var entry: acl_entry_t?
+        var permissions: acl_permset_t?
+        guard acl != nil,
+              acl_create_entry_np(&acl, &entry, ACL_FIRST_ENTRY.rawValue) == 0,
+              acl_set_tag_type(entry, ACL_EXTENDED_ALLOW) == 0,
+              acl_set_qualifier(entry, user) == 0,
+              acl_get_permset(entry, &permissions) == 0,
+              acl_add_perm(permissions, ACL_DELETE) == 0
+        else { return }
+        _ = acl_set_fd_np(descriptor, acl, ACL_TYPE_EXTENDED)
     }
 
     private static func copyCreationDate(from source: Int32, to destination: Int32) {
