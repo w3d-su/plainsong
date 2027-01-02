@@ -173,6 +173,18 @@ After the last fixes: three more runs of each version in the same order, with a 
 The later search fixes did not cost any speed: a bounded read window, files with accents and digits, and
 the check of the root folder after every batch.
 
+On 2027-01-02 the search got one more check: after each read it looks up the path again, as main does. Six
+runs each of `0a467077` and `e1bc93c0`, in turns, with the same build settings and a one-minute load of 21
+to 27. Median of the runs in milliseconds, with the range:
+
+| Workload | Before the check | With the check |
+|---|---:|---:|
+| Search 2,000 files | 39.46 (38.31–47.40) | 40.33 (38.64–41.46) |
+| Search 2,000 files, smart case | 38.83 (37.98–39.85) | 40.16 (39.14–40.74) |
+| Search one 512 KB file | 0.96 (0.94–1.00) | 0.98 (0.87–1.07) |
+
+The difference is about 1 ms for 2,000 files. The two builds also differ in other fixes of the same review.
+
 **The first bracket after launch reads slower, brackets in general do not.** The budget test types one bracket
 per launch, right after the first key in 1 MB. It reads 3.7 instead of 2.2 ms (medians of 20 and 19 launches),
 while the key before it reads 3.5 instead of 6.3 ms. A temporary test then repeated two sequences of five keys
