@@ -288,6 +288,10 @@ revision.
   sibling staging. Any recovery artifact is reported at its staging-directory path;
   the emptied directory is removed. `Scripts/check-single-file-save-sandbox.sh` exercises
   this in a signed sandboxed probe under a LaunchServices file-only grant.
+- Replacements clear the staging file's inherited ACL and set owner-only `0600` before
+  writing bytes. They copy Finder tags and other extended attributes, the hidden flag and
+  creation date before restoring the original ACL and `rwx` bits. Metadata is best effort.
+  The final mode is required. New documents retain ACL inheritance and `0666 & ~umask`.
 - Before staging, a save reads the destination volume through the retained parent descriptor.
   It creates nothing and fails when the mount is read-only or the volume does not advertise
   `RENAME_EXCL` (and `RENAME_SWAP` when replacing): exFAT and FAT32 for every save, Mac OS
@@ -317,7 +321,11 @@ revision.
   The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
   skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
-  trash not hard delete). Move to Trash stages the item under its own name inside a hidden
+  trash not hard delete). Before journaling New File or New Folder, check that the
+  workspace root can stage and release the item, a cloned folder can be reopened and
+  listed, and the whole root-relative destination fits the rename call (at most
+  1,023 UTF-8 bytes). See [workspace item creation](docs/workspace-filesystem-contract.md#workspace-item-creation).
+  Move to Trash stages the item under its own name inside a hidden
   root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
   Trash under that name (Finder hides dot-prefixed names there); the manual
   `Scripts/check-trash-name-sandbox.sh` checks this against the real Trash in a signed
@@ -388,6 +396,16 @@ revision.
   is revoked. Quit waits for image placement and cleanup even if the originating window
   leaves its root. Root overlap and a root containing
   another window's installed standalone file refuse before installation and offer Show.
+  Opening one file alone closes the window's folder, so a file that cannot be shown alone is
+  refused before that close: one that another folder still holds, one with an uncertain last
+  operation, or one with an undecided outside change. Unsaved text of the same file that a
+  live editor holds through the folder is saved first. If saving at editor teardown
+  failed, opening the file through a different parent, another spelling of its name or a
+  hard link retries the save and finishes retirement before taking ownership. A shown or
+  retired document keeps its pending disk version or unconfirmed write even without a live
+  editor. The folder stays open if the previous owner cannot release the file to the new
+  authority. A close that would retire two sessions at one path is refused until the old
+  editor lets go.
   Same-file routing (WD1) and a user-facing New Window remain with D2.
 - With no attached workspace window, New File, Open, and Open Recent wait for a scene
   that has claimed the owner. A three-second attach timeout lets the next command retry;

@@ -276,12 +276,13 @@ extension WorkspaceAnchoredFileSystem {
     ) throws -> PreparedWrite {
         let name = ".plainsong-write-\(UUID().uuidString).tmp"
         if !staging.isSeparate, hooks.injectedFailure?(.createSiblingTemporary) != nil { throw SiblingStagingRefused() }
-        let mode = if case .existing = target { mode_t(S_IRUSR | S_IWUSR) } else { mode_t(0o666) }
+        // Only new documents keep the mode assigned by the kernel after applying the umask.
+        let replaces = if case .existing = target { true } else { false }
         let raw = DarwinFS.openat(
             staging.fd,
             name,
             flags: O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
-            mode: mode
+            mode: replaces ? DarwinFS.replacementStagingMode : mode_t(0o666)
         )
         let err = errno
         guard raw >= 0 else {
@@ -294,6 +295,7 @@ extension WorkspaceAnchoredFileSystem {
             throw WorkspaceAnchoredFileSystemError
                 .unreadable
         }
+        if replaces { DarwinFS.prepareReplacementStaging(raw) }
         let expected = source.snapshot()
         return try populateTemp(raw, name, loc, target, expected, hooks)
     }
@@ -312,13 +314,11 @@ extension WorkspaceAnchoredFileSystem {
             guard Darwin.ftruncate(raw, 0) == 0 else { throw writeFailure(errorNumber: errno, otherwise: .unreadable) }
             try DarwinFS.writeAllBytes(expected.bytes, descriptor: raw)
             if case let .existing(origFD, _, perms, _) = target {
-                // Before the mode: a read-only file takes no attributes.
-                DarwinFS.copyExtendedAttributes(from: origFD, to: raw)
+                DarwinFS.copyPreservedMetadata(from: origFD, to: raw)
                 guard Darwin.fchmod(raw, perms) == 0 else { throw writeFailure(
                     errorNumber: errno,
                     otherwise: .unreadable
                 ) }
-                DarwinFS.copyAccessAndDates(from: origFD, to: raw)
             }
             guard DarwinFS.syncDescriptor(raw) == 0 else { throw writeFailure(
                 errorNumber: errno,

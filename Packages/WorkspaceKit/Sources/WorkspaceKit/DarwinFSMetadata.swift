@@ -123,17 +123,42 @@ extension DarwinFS {
         }
     }
 
-    /// Copies the access list, the hidden flag and the creation date.
-    static func copyAccessAndDates(from src: Int32, to dst: Int32) {
-        // Without a list of its own, `src` must not pass on what `dst` inherited from its folder.
-        let list = acl_get_fd_np(src, ACL_TYPE_EXTENDED) ?? (errno == ENOENT ? acl_init(0) : nil)
-        if let list {
-            defer { acl_free(UnsafeMutableRawPointer(list)) }
-            _ = acl_set_fd_np(dst, list, ACL_TYPE_EXTENDED)
+    /// The mode of a staging file that will replace another file.
+    static let replacementStagingMode = mode_t(S_IRUSR | S_IWUSR)
+
+    /// On this newly created, exclusive inode any ACL came from the staging directory. Drop
+    /// inherited grants and denials before writing bytes. The umask may also have removed owner
+    /// write access, which is needed to set extended attributes.
+    static func prepareReplacementStaging(_ fd: Int32) {
+        if let empty = acl_init(0) {
+            defer { acl_free(UnsafeMutableRawPointer(empty)) }
+            _ = acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED)
         }
+        // Best effort here. Applying the original's final mode remains mandatory.
+        _ = Darwin.fchmod(fd, replacementStagingMode)
+    }
+
+    /// Copies what a save must keep besides the bytes and the mode. Every step is best effort.
+    /// The original's ACL and final mode can deny attribute writes, so the list comes last here
+    /// and the caller sets the mode after it.
+    static func copyPreservedMetadata(from src: Int32, to dst: Int32) {
+        copyExtendedAttributes(from: src, to: dst)
         if let flags = fstat(src)?.st_flags, flags & UInt32(UF_HIDDEN) != 0 {
             _ = Darwin.fchflags(dst, UInt32(UF_HIDDEN))
         }
+        copyCreationDate(from: src, to: dst)
+        copyExtendedACL(from: src, to: dst)
+    }
+
+    private static func copyExtendedACL(from src: Int32, to dst: Int32) {
+        // Also restore an absent ACL in case the initial clear failed or the ACL changed.
+        guard let list = acl_get_fd_np(src, ACL_TYPE_EXTENDED) ?? (errno == ENOENT ? acl_init(0) : nil)
+        else { return }
+        defer { acl_free(UnsafeMutableRawPointer(list)) }
+        _ = acl_set_fd_np(dst, list, ACL_TYPE_EXTENDED)
+    }
+
+    private static func copyCreationDate(from src: Int32, to dst: Int32) {
         var attrs = makeAttrList(common: attrgroup_t(ATTR_CMN_CRTIME))
         guard let buf = readFAttrList(src, common: attrgroup_t(ATTR_CMN_CRTIME), size: 4 + MemoryLayout<timespec>.size),
               Int(buf.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }) >= buf.count
@@ -158,7 +183,7 @@ extension DarwinFS {
             .withUnsafeMutableBytes { Darwin.fgetattrlist(fd, &attrs, $0.baseAddress, $0.count, 0) } == 0 ? buf : nil
     }
 
-    static func copyExtendedAttributes(from src: Int32, to dst: Int32) {
+    private static func copyExtendedAttributes(from src: Int32, to dst: Int32) {
         var nameBuf: [CChar] = []
         var listed = 0
         for _ in 0 ..< 3 {

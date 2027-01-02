@@ -45,13 +45,15 @@ public struct WorkspaceItemRecycleRequest: @unchecked Sendable {
 }
 
 public enum WorkspaceFileOperationError: LocalizedError, Equatable {
-    case emptyName, invalidName, nameTooLong
+    case emptyName, invalidName, nameTooLong, pathTooLong
 
     public var errorDescription: String? {
         switch self {
         case .emptyName: "The item name cannot be empty."
         case .invalidName: "The item name must be one filename without path traversal."
         case .nameTooLong: "The item name is too long."
+        case .pathTooLong:
+            "The path from the workspace folder is too long. Shorten the name or choose a folder closer to the root."
         }
     }
 }

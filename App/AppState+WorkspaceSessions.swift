@@ -168,7 +168,8 @@ extension AppState {
     }
 
     func hasStatefulRetainedAuthorityCollision(
-        at canonicalURL: URL, candidateLocation: WorkspaceFileSystemLocation, excludingRecoveryID: UUID? = nil
+        at canonicalURL: URL, candidateLocation: WorkspaceFileSystemLocation, excludingRecoveryID: UUID? = nil,
+        retaining: (DocumentSession) -> Bool = { _ in true }
     ) -> Bool {
         if isWorkspaceMutationRecoveryCandidate(candidateLocation, excludingRecoveryID: excludingRecoveryID) {
             return true
@@ -188,7 +189,9 @@ extension AppState {
             let hasSessionState = hasURLState || registry.table[session: id].indeterminateWrite != nil
                 || registry.table[session: id].indeterminateWriteContext != nil || registry.table[session: id]
                 .hasIndeterminateMutation
-            guard hasSessionState else { continue }
+            // A closing root prunes the state of a released owner. Count that owner above
+            // so we still distinguish it from a fence with no provable owner at all.
+            guard hasSessionState, retaining(session) else { continue }
             if registry.table[session: id].hasIndeterminateMutation { return true }
             guard let retained = retainedManagedSessionLocation(for: session),
                   retained == candidateLocation else { return true }
@@ -225,6 +228,17 @@ extension AppState {
             // The path as well: another app may have replaced the file since it was read.
             return owns(session, identity: identity)
                 || sessionStateURL(for: session).map { exactFileURLSpellingMatches($0, location.fileURL) } == true
+        }
+    }
+
+    /// Retirements that hold the file at `location`, by path or by identity. The identity finds
+    /// one under another spelling of the name or through a hard link.
+    func retirementURLs(
+        ofFileAt location: WorkspaceFileSystemLocation, identity: WorkspaceFileSystemIdentity
+    ) -> [URL] {
+        registry.table.urls.compactMap { url, record in
+            guard let session = record.retiredSession?.session else { return nil }
+            return exactFileURLSpellingMatches(url, location.fileURL) || owns(session, identity: identity) ? url : nil
         }
     }
 

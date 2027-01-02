@@ -78,42 +78,44 @@ extension AppState {
         // Activation runs with no workspace installed, where `canonicalSessionURL` keeps `url`.
         let location = try WorkspaceFileSystemLocation(fileURL: url)
         let key = location.fileURL
-        // Activation refuses a file whose last operation is uncertain, so refuse it before the
-        // close. A recovery of this window's own folder refuses the close itself, with its own message.
-        if nextWorkspaceMutationRecoveryBlockingClosure() == nil, isWorkspaceMutationRecoveryCandidate(location) {
-            throw AppStateError.invalidSessionIdentity(key)
-        }
+        try refuseStatefulCollisionAfterWorkspaceReplacement(at: location)
         // Closing the workspace releases this window's own sessions. One that stays serves the
         // reopened file, unless it belongs to another folder: activation refuses that, so refuse
         // it here, before the close.
-        if let warmSession = registry.warmSession(at: key), survivesWorkspaceReplacement(warmSession) {
+        if let warmSession = registry.warmSession(at: key), remainsWarmAfterWorkspaceReplacement(warmSession) {
             guard retainedManagedSessionLocation(for: warmSession) == location else {
                 throw AppStateError.invalidSessionIdentity(key)
             }
             if isPreservedForAnotherWindow(warmSession) { return nil }
         }
-        // A live editor keeps its document, and an outside change that waits for a decision, past
-        // the close. Activation refuses to open that file through another folder.
-        if registry.table[url: key].pendingExternalText != nil
-            || registry.table[url: key].pendingExternalFileVersion != nil,
-           registry.editorBindingInstallations.values.contains(where: { session in
-               sessionStateURL(for: session).map { exactFileURLSpellingMatches($0, key) } == true
-                   && retainedManagedSessionLocation(for: session) != location
-           })
-        {
-            throw AppStateError.unresolvedExternalChange(key)
-        }
         if retiredSessionMatch(for: key, matching: location) != nil {
             return nil
         }
         let read = try prepareEditorImageAssetDocumentRead(fileStore: registry.fileStore, at: location)
+        var identity = read.result.metadata.identity
+        // A resign-key flush may already have retried a failed teardown save.
+        for retiredURL in retirementURLs(ofFileAt: location, identity: identity)
+            where registry.table[url: retiredURL].retiredSession?.session.isDirty == false
+        {
+            finishRetiredEditorDocumentSessionIfPossible(retiredURL)
+        }
         // Closing the workspace saves this window's dirty copy of the file, so activation reads
         // the saved file instead. A copy whose editor is still live is saved only when the editor
         // lets go. Opened through another folder, the new session would own the file by then and
         // that save would be refused.
-        let unsaved = unsavedSessions(ofFileAt: location, identity: read.result.metadata.identity)
+        let unsaved = unsavedSessions(ofFileAt: location, identity: identity)
         for session in unsaved {
             try save(session: session)
+            finishRetiredEditorDocumentSessionIfPossible(for: session)
+        }
+        // A save replaces the file. Another spelling of its name now reaches the new file, but a
+        // hard link still reaches the old one, which the saved session no longer owns.
+        if !unsaved.isEmpty, case let .regular(current) = WorkspaceNoFollowFileInspector.status(at: location) {
+            identity = current
+        }
+        // Activation cannot reuse a remaining retirement through the new parent authority.
+        guard retirementURLs(ofFileAt: location, identity: identity).isEmpty else {
+            throw AppStateError.invalidSessionIdentity(key)
         }
         if !unsaved.isEmpty { return nil }
         let shownURL = sessionStateURL(for: shownSession)
@@ -123,6 +125,31 @@ extension AppState {
             return nil
         }
         return PreparedReplacementFileRead(location: location, read: read)
+    }
+
+    /// Runs activation's authority check before the close.
+    private func refuseStatefulCollisionAfterWorkspaceReplacement(at location: WorkspaceFileSystemLocation) throws {
+        let key = location.fileURL
+        // A recovery of this window's own folder refuses the close itself, with its own message.
+        guard nextWorkspaceMutationRecoveryBlockingClosure() == nil,
+              hasStatefulRetainedAuthorityCollision(
+                  at: key,
+                  candidateLocation: location,
+                  retaining: retainsStateAfterWorkspaceReplacement
+              )
+        else { return }
+        let record = registry.table[url: key]
+        if record.pendingExternalText != nil || record.pendingExternalFileVersion != nil {
+            throw AppStateError.unresolvedExternalChange(key)
+        }
+        throw AppStateError.invalidSessionIdentity(key)
+    }
+
+    private func retainsStateAfterWorkspaceReplacement(_ session: DocumentSession) -> Bool {
+        // Root release keeps the shown document until activation and retires live editors.
+        // Existing retirements and recoveries keep their state even without an installation.
+        registry.contains(session, in: [.fileBackedWindowDocuments, .editorInstallations, .retired, .mutationRecovery])
+            || remainsWarmAfterWorkspaceReplacement(session)
     }
 
     // swiftlint:disable:next function_body_length

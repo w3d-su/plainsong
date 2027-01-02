@@ -103,8 +103,9 @@ private struct CreationRunner {
     }
 
     static func creationFailure(_ error: Error) -> WorkspaceItemMutationFailure {
-        .from(error, missingAs: .destinationChanged, changedIdentityAs: .destinationExists,
-              namespaceAs: .destinationChanged, cleanupFailedAs: .rollbackFailed)
+        if error is WorkspaceFileOperationError { return .invalidName }
+        return .from(error, missingAs: .destinationChanged, changedIdentityAs: .destinationExists,
+                     namespaceAs: .destinationChanged, cleanupFailedAs: .rollbackFailed)
     }
 
     func runFile(
@@ -223,6 +224,9 @@ private extension CreationRunner {
             return try WorkspaceAnchoredFileSystem.withScopedParent(at: staging, hooks: hooks) { chain, parent, leaf in
                 let rootExp = staging.rootAuthority.directoryMutationExpectation
                 try WorkspaceAnchoredFileSystem.validateDirectoryExpectation(parent, rootExp)
+                try WorkspaceNoFollowItemInspector.requireStagingAccess(
+                    plan.kind == .folder ? .directory : .regularFile, at: plan.destination, rootDescriptor: parent
+                )
                 do {
                     try WorkspaceAnchoredFileSystem.validateMissing(parent, leaf)
                 } catch WorkspaceAnchoredFileSystemError.changedIdentity {

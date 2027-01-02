@@ -27,9 +27,7 @@ public enum WorkspaceNoFollowItemInspector {
         }
     }
 
-    /// Throws when the parent folder cannot take a new item of `kind`: `.writeNotPermitted` for a
-    /// read-only or locked folder, and the volume's own reason when it is read-only or does not
-    /// advertise an exclusive rename.
+    /// Checks the destination parent and the root where New File and New Folder stage the item.
     public static func requireParentAccepts(
         _ kind: WorkspaceFileSystemItemKind, at location: WorkspaceFileSystemLocation
     ) throws {
@@ -44,9 +42,10 @@ public enum WorkspaceNoFollowItemInspector {
             if let refusal = WorkspaceAnchoredFileSystem.volumeRefusal(for: .missing, parent: parent, hooks: hooks) {
                 throw refusal
             }
-            // An access list can allow files and deny folders, or the reverse. `W_OK` asks for both.
-            let addsItem = kind == .directory ? _APPEND_OK : _WRITE_OK
-            let accepts = Darwin.faccessat(parent, ".", addsItem | _EXECUTE_OK, 0) == 0
+            let accepts = canAdd(kind, to: parent)
+            try location.rootAuthority.withRetainedRootDescriptor { root in
+                try requireStagingAccess(kind, at: location, rootDescriptor: root)
+            }
             try chain.validateNamespace()
             guard accepts else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
         }
