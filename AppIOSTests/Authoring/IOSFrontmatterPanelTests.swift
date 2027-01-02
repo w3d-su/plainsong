@@ -151,6 +151,13 @@ final class IOSFrontmatterPanelTests: XCTestCase {
 
         XCTAssertTrue(tags.resignFirstResponder())
         try await Task.sleep(nanoseconds: 200_000_000)
+        // Only a field that SwiftUI saw lose the focus takes a new capture when the focus returns.
+        let captures = harness.editor.captureCount
+        XCTAssertTrue(tags.becomeFirstResponder())
+        for _ in 0 ..< 200 where harness.editor.captureCount == captures {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertGreaterThan(harness.editor.captureCount, captures)
         XCTAssertEqual(harness.editor.applyCount, 0)
         XCTAssertEqual(harness.editor.text, source)
         XCTAssertEqual(harness.controller.frontmatter.drafts["tags"], .stringList(["a", "b"]))
