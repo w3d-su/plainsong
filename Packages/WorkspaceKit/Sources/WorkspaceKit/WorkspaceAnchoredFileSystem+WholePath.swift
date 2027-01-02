@@ -55,10 +55,13 @@ extension WorkspaceAnchoredFileSystem {
                 Darwin.openat(rootDescriptor, $0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
             }
             guard descriptor >= 0 else {
-                let error = errorForFailedOpen(parentDescriptor: rootDescriptor, component: path)
+                // A second lookup with AT_SYMLINK_NOFOLLOW would follow intermediate links.
+                // O_NOFOLLOW_ANY already reports a link anywhere on this path as ELOOP.
+                let openError = errno
+                hooks.afterWholePathOpenFailure?()
                 // A replaced root explains the failure better than the file it no longer holds.
                 try root.validateCanonicalSpelling()
-                throw error
+                throw errorForOpenErrno(openError)
             }
             defer { Darwin.close(descriptor) }
             hooks.emit(.fileOpened)
@@ -96,8 +99,12 @@ extension WorkspaceFileSystemRootAuthority {
     /// Proves in one call that the captured spelling, with no symlink in any component, still
     /// names the captured folder.
     func validateCanonicalSpelling() throws {
+        try validateRootSpelling(canonicalRootURL)
+    }
+
+    private func validateRootSpelling(_ url: URL) throws {
         var status = stat()
-        let result = try WorkspaceLiteralFileURL.absolutePath(of: canonicalRootURL).withCStringPreservingErrno {
+        let result = try WorkspaceLiteralFileURL.absolutePath(of: url).withCStringPreservingErrno {
             Darwin.fstatat(AT_FDCWD, $0, &status, AT_SYMLINK_NOFOLLOW_ANY)
         }
         guard result == 0,
@@ -112,7 +119,7 @@ extension WorkspaceFileSystemRootAuthority {
     /// Whether `relativePath` is already the exact spelling the kernel reports for a regular
     /// file under this root, reached without a symlink.
     ///
-    /// `canonicalizedLocation(relativePath:)` could then only return the same path, so a caller
+    /// `canonicalizedLocation` could then only return the same path, so a caller
     /// that is about to open the file can skip it. `false` says nothing about the file: ask
     /// `canonicalizedLocation` for the alias target or the exact error.
     ///
@@ -147,24 +154,24 @@ extension WorkspaceFileSystemRootAuthority {
     /// case-insensitive volume while retaining the same physical root identity. Other moves
     /// and replacements remain namespace changes.
     func hasCaseInsensitiveCanonicalRename() -> Bool {
-        let isCaseInsensitive = withRetainedRootDescriptor { descriptor in
-            (try? WorkspaceAnchoredFileSystem.directoryIsCaseSensitive(descriptor)) == false
-        }
-        guard isCaseInsensitive,
-              let currentPath = try? withRetainedRootDescriptor({ descriptor in
-                  try WorkspaceFileSystemRootAuthority.descriptorURL(
-                      descriptor,
-                      isDirectory: true
-                  ).path(percentEncoded: false)
-              }),
-              let capturedPath = try? WorkspaceLiteralFileURL.absolutePath(of: canonicalRootURL),
-              !currentPath.utf8.elementsEqual(capturedPath.utf8)
-        else { return false }
+        caseRenamedSearchRootURL() != nil
+    }
+
+    /// Ask once per search, never once per candidate. Both spellings must still name
+    /// the retained directory without crossing a link, including above the root.
+    func caseRenamedSearchRootURL() -> URL? {
         do {
+            let current = try withRetainedRootDescriptor { descriptor in
+                try Self.descriptorURL(descriptor, isDirectory: true)
+            }
+            guard !WorkspaceLiteralFileURL.pathBytesMatch(current, canonicalRootURL),
+                  try !withRetainedRootDescriptor(WorkspaceAnchoredFileSystem.directoryIsCaseSensitive)
+            else { return nil }
             try validateCanonicalSpelling()
-            return true
+            try validateRootSpelling(current)
+            return current
         } catch {
-            return false
+            return nil
         }
     }
 }

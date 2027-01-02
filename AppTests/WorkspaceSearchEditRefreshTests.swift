@@ -1,3 +1,5 @@
+import Darwin
+import Foundation
 import MarkdownCore
 @testable import Plainsong
 import WorkspaceKit
@@ -94,6 +96,90 @@ final class WorkspaceSearchEditRefreshTests: XCTestCase {
         appState.selectWorkspaceSidebarMode(.search)
         try await Task.sleep(nanoseconds: 250_000_000)
         XCTAssertEqual(provider.requests.count, 2, "a cleared query runs no edit refresh")
+    }
+
+    func testDirtySearchSurvivesCaseOnlyRootRename() async throws {
+        let fixture = try dirtySearchFixture()
+        defer { cleanUpActiveSearchRefreshFixture(fixture) }
+        let root = fixture.rootURL
+        let renamed = root.deletingLastPathComponent().appendingPathComponent(
+            root.lastPathComponent.lowercased(), isDirectory: true
+        )
+        try XCTSkipUnless(renamed.path != root.path && access(renamed.path, F_OK) == 0,
+                          "Requires a case-insensitive filesystem")
+        XCTAssertEqual(rename(root.path, renamed.path), 0)
+        try await assertOnlyDirtyTextIsSearched(in: fixture)
+    }
+
+    func testDirtySearchSurvivesSearchOnlyParent() async throws {
+        try XCTSkipIf(geteuid() == 0, "Permissions do not bind root")
+        let fixture = try dirtySearchFixture()
+        defer { cleanUpActiveSearchRefreshFixture(fixture) }
+        let folder = fixture.rootURL.appendingPathComponent("nested").path
+        XCTAssertEqual(chmod(folder, 0o111), 0)
+        defer { XCTAssertEqual(chmod(folder, 0o755), 0) }
+        try await assertOnlyDirtyTextIsSearched(in: fixture)
+    }
+
+    func testDirtySearchSkipsAReplacementWithoutReadingItsText() async throws {
+        let fixture = try dirtySearchFixture()
+        defer { cleanUpActiveSearchRefreshFixture(fixture) }
+        let file = fixture.rootURL.appendingPathComponent("nested/post.md")
+        try FileManager.default.moveItem(at: file, to: fixture.rootURL.appendingPathComponent("moved.md"))
+        try "disk-only".write(to: file, atomically: true, encoding: .utf8)
+        let appState = fixture.appState
+        appState.setWorkspaceSearchQuery(TextSearchQuery(pattern: "only"))
+        try await waitForActiveSearchRefresh("search with a replacement") {
+            appState.workspaceSearchState.phase == .completed
+        }
+
+        let state = appState.workspaceSearchState
+        XCTAssertTrue(state.fileResults.isEmpty)
+        XCTAssertEqual(state.skippedFiles, [.init(relativePath: "nested/post.md", reason: .unreadable)])
+        XCTAssertEqual(state.summary?.readInstrumentation.diskReadCount, 0)
+    }
+
+    private func dirtySearchFixture() throws -> ActiveSearchRefreshFixture {
+        let fixture = try makeActiveSearchRefreshFixture(
+            provider: WorkspaceSearchService(),
+            scanner: ActiveSearchRefreshScanner(),
+            files: ["nested/post.md": "disk-only"],
+            currentPath: "nested/post.md"
+        )
+        // Keep the installed snapshot and disk contents fixed while changing the namespace.
+        let appState = fixture.appState
+        appState.workspaceWatcher?.stop()
+        appState.shownSession.replaceText("unsaved-only")
+        appState.autosaveTask?.cancel()
+        return fixture
+    }
+
+    private func assertOnlyDirtyTextIsSearched(in fixture: ActiveSearchRefreshFixture) async throws {
+        let appState = fixture.appState
+        let authority = try XCTUnwrap(appState.workspaceSearchRootAuthority)
+        let captured = try await appState.workspaceSearchDirtyOverlays(rootAuthority: authority)
+        XCTAssertEqual(captured.overlays.map(\.text), ["unsaved-only"])
+
+        for query in ["disk-only", "unsaved-only"] {
+            appState.setWorkspaceSearchQuery(TextSearchQuery(pattern: query))
+            try await waitForActiveSearchRefresh("production search for \(query)") {
+                appState.workspaceSearchState.phase == .completed
+            }
+            let state = appState.workspaceSearchState
+            XCTAssertEqual(state.summary?.searchedFileCount, 1)
+            XCTAssertEqual(state.summary?.skippedFileCount, 0)
+            XCTAssertEqual(state.summary?.readInstrumentation.diskReadCount, 0)
+            if query == "disk-only" {
+                XCTAssertTrue(state.fileResults.isEmpty)
+            } else {
+                XCTAssertEqual(state.fileResults.map(\.relativePath), ["nested/post.md"])
+                XCTAssertEqual(state.fileResults.first?.contentFingerprint, WorkspaceSearchContentFingerprint(
+                    text: "unsaved-only"
+                ))
+            }
+        }
+        let file = fixture.rootURL.appendingPathComponent("nested/post.md")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "disk-only")
     }
 
     func testFileResultsStaySortedAndReplaceTheSamePath() {

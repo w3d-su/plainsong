@@ -30,6 +30,34 @@ final class WorkspaceSearchWholePathRaceTests: XCTestCase {
         }
     }
 
+    func testFailedOpenDoesNotProbeThroughANewIntermediateLink() throws {
+        for operation in WholePathOperation.allCases {
+            let tree = try makeWholePathTree()
+            let folder = tree.path("nested")
+            let outside = tree.parent + "/outside"
+            try WholePathTree.makeFolder(folder)
+            try WholePathTree.makeFolder(outside)
+            // A diagnostic fstatat with only AT_SYMLINK_NOFOLLOW would see this outside
+            // symlink and change the original ENOENT into a symbolic-link error.
+            try WholePathTree.check(symlink("unused", outside + "/post.md"), "outside leaf")
+            let location = try tree.authority().location(relativePath: "nested/post.md")
+            let substitution = OneShot {
+                try WholePathTree.check(rename(folder, tree.path("moved")), "move folder")
+                try WholePathTree.check(symlink(outside, folder), "substitute link")
+            }
+            var hooks = WorkspaceAnchoredFileSystem.Hooks()
+            hooks.afterWholePathOpenFailure = {
+                substitution.run()
+                errno = EACCES
+            }
+
+            let result = operation.new(location, hooks: hooks)
+            try substitution.verify()
+            XCTAssertEqual(result, .failure(.missing), "\(operation)")
+            XCTAssertEqual(operation.new(location), .failure(.symbolicLink), "\(operation)")
+        }
+    }
+
     /// `nil` stands for a success; the new function's success must match the disk.
     fileprivate typealias Outcome = WorkspaceAnchoredFileSystemError?
 

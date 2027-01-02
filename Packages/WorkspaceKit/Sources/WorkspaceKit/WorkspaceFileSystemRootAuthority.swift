@@ -74,6 +74,22 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         descriptorLifetime = WorkspaceRootDescriptorLifetime(descriptor: capture.descriptor)
     }
 
+    /// Only planning uses the current prefix for exact path comparisons and alias resolution.
+    /// Reads, result authorities and activation keep the original capture and security scope.
+    func searchPlanningRoot() -> Self {
+        guard let current = caseRenamedSearchRootURL() else { return self }
+        return Self(searchRoot: self, currentURL: current)
+    }
+
+    private init(searchRoot: Self, currentURL: URL) {
+        canonicalRootURL = currentURL
+        originalRootURL = currentURL
+        securityScopedURL = searchRoot.securityScopedURL
+        rootComponentSpellings = [Self.literalPathComponents(currentURL.path(percentEncoded: false))]
+        physicalIdentity = searchRoot.physicalIdentity
+        descriptorLifetime = searchRoot.descriptorLifetime
+    }
+
     /// Runs descriptor-backed authority construction on a nonisolated utility task.
     public static func capture(
         rootURL: URL,
@@ -203,12 +219,15 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
 
     /// Follows aliases once through the retained root descriptor, then returns a no-follow
     /// location for the exact canonical target under this same authority.
-    func canonicalizedLocation(relativePath: String) throws -> WorkspaceFileSystemLocation {
+    func canonicalizedLocation(
+        relativePath: String,
+        forSearch: Bool = false
+    ) throws -> WorkspaceFileSystemLocation {
         let normalizedPath = try WorkspaceRootContainment.normalizedRelativePath(relativePath)
         try validateCanonicalBinding()
 
         let descriptor = try descriptorLifetime.withDescriptor { rootDescriptor in
-            let descriptor = normalizedPath.withCString {
+            let descriptor = normalizedPath.withCStringPreservingErrno {
                 Darwin.openat(
                     rootDescriptor,
                     $0,
@@ -218,7 +237,8 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
             guard descriptor >= 0 else {
                 throw Self.errorForFailedAliasOpen(
                     rootDescriptor: rootDescriptor,
-                    relativePath: normalizedPath
+                    relativePath: normalizedPath,
+                    forSearch: forSearch
                 )
             }
             return descriptor
@@ -239,7 +259,11 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
         let canonicalFileURL = try Self.descriptorURL(descriptor, isDirectory: false)
         let canonicalRelativePath = try self.relativePath(forFileURL: canonicalFileURL)
         let location = try location(relativePath: canonicalRelativePath)
-        let validatedMetadata = try WorkspaceAnchoredFileSystem.validate(location)
+        // A search can traverse a directory without being able to list it. Prove the
+        // resolved path with the same no-follow policy as the subsequent search read.
+        let validatedMetadata = forSearch
+            ? try WorkspaceAnchoredFileSystem.validateWholePath(location)
+            : try WorkspaceAnchoredFileSystem.validate(location)
         guard validatedMetadata.identity == openedIdentity else {
             throw WorkspaceAnchoredFileSystemError.namespaceChanged
         }
@@ -402,21 +426,22 @@ public struct WorkspaceFileSystemRootAuthority: Sendable, Hashable {
 
     private static func errorForFailedAliasOpen(
         rootDescriptor: Int32,
-        relativePath: String
+        relativePath: String,
+        forSearch: Bool
     ) -> WorkspaceAnchoredFileSystemError {
         let openError = errno
+        // Distinguish a dangling alias from a missing snapshot entry. Search must not
+        // follow intermediate links again while diagnosing the failed alias open.
+        let flags: Int32 = forSearch ? AT_SYMLINK_NOFOLLOW_ANY : AT_SYMLINK_NOFOLLOW
         var status = stat()
-        let inspection = relativePath.withCString {
-            Darwin.fstatat(rootDescriptor, $0, &status, AT_SYMLINK_NOFOLLOW)
+        let inspection = relativePath.withCStringPreservingErrno {
+            Darwin.fstatat(rootDescriptor, $0, &status, flags)
         }
         if inspection == 0, (status.st_mode & S_IFMT) == S_IFLNK {
             return .symbolicLink
         }
-        return switch openError {
-        case ENOENT, ENOTDIR: .missing
-        case ELOOP: .symbolicLink
-        default: .unreadable
-        }
+        if forSearch, inspection != 0, errno == ELOOP { return .symbolicLink }
+        return WorkspaceAnchoredFileSystem.errorForOpenErrno(openError)
     }
 }
 

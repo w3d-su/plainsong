@@ -1,9 +1,10 @@
 import Darwin
 import Foundation
+import MarkdownCore
 @testable import WorkspaceKit
 import XCTest
 
-/// Search skips `canonicalizedLocation(relativePath:)` when `isCanonicalRegularFile` is true, so
+/// Search skips `canonicalizedLocation` when `isCanonicalRegularFile` is true, so
 /// a true answer has to mean that the skipped call returns the same path or, for a file that
 /// cannot be opened, the `unreadable` that the read then reports.
 final class WorkspaceSearchCanonicalPathTests: XCTestCase {
@@ -33,6 +34,18 @@ final class WorkspaceSearchCanonicalPathTests: XCTestCase {
         for (alias, target) in ["link-in.md": "plain.md", "linked/a/b/post.md": "nested/a/b/post.md"] {
             XCTAssertFalse(authority.isCanonicalRegularFile(relativePath: alias))
             XCTAssertEqual(try authority.canonicalizedLocation(relativePath: alias).relativePath, target)
+        }
+    }
+
+    func testFailedAliasLookupDistinguishesDanglingLinksFromMissingPaths() throws {
+        let tree = try makeWholePathTree()
+        let root = try tree.authority()
+        try WholePathTree.check(symlink("missing.md", tree.path("alias.md")), "alias")
+        try WholePathTree.check(symlink("missing", tree.path("linked")), "linked")
+        for path in ["alias.md", "linked/post.md", "missing.md"] {
+            XCTAssertThrowsError(try root.canonicalizedLocation(relativePath: path, forSearch: true)) {
+                XCTAssertEqual($0 as? WorkspaceAnchoredFileSystemError, path == "missing.md" ? .missing : .symbolicLink)
+            }
         }
     }
 
@@ -72,18 +85,19 @@ final class WorkspaceSearchCanonicalPathTests: XCTestCase {
         XCTAssertFalse(authority.isCanonicalRegularFile(relativePath: "nested/post.md"), "moved")
         try WholePathTree.check(symlink(moved, tree.root), "root")
         XCTAssertFalse(authority.isCanonicalRegularFile(relativePath: "nested/post.md"), "symlink")
+        XCTAssertFalse(authority.hasCaseInsensitiveCanonicalRename(), "a link back to the retained root")
         try WholePathTree.check(unlink(tree.root), "root")
         try tree.write("impostor", to: "nested/post.md")
         XCTAssertFalse(authority.isCanonicalRegularFile(relativePath: "nested/post.md"), "another folder")
+        XCTAssertFalse(authority.hasCaseInsensitiveCanonicalRename(), "another folder")
 
         try FileManager.default.removeItem(atPath: tree.root)
         try WholePathTree.check(rename(moved, tree.root), "root")
         XCTAssertTrue(authority.isCanonicalRegularFile(relativePath: "nested/post.md"), "restored")
     }
 
-    /// The kernel reports the root's new name, so no path is canonical and no alias can be
-    /// resolved. The planner has to recognize this rename to keep the snapshot's path.
-    func testACaseOnlyRootRenameIsRecognizedWhileNothingIsCanonical() throws {
+    /// The captured prefix is stale. Only search planning can use the newly proven prefix.
+    func testOnlySearchPlanningCanUseTheNewCanonicalRootSpelling() throws {
         let tree = try makeWholePathTree()
         try tree.write("original", to: "nested/post.md")
         let authority = try tree.authority()
@@ -91,6 +105,7 @@ final class WorkspaceSearchCanonicalPathTests: XCTestCase {
 
         XCTAssertTrue(authority.hasCaseInsensitiveCanonicalRename())
         XCTAssertNoThrow(try authority.validateCanonicalSpelling())
+        XCTAssertTrue(authority.searchPlanningRoot().isCanonicalRegularFile(relativePath: "nested/post.md"))
         XCTAssertFalse(authority.isCanonicalRegularFile(relativePath: "nested/post.md"))
         XCTAssertThrowsError(try authority.canonicalizedLocation(relativePath: "nested/post.md")) {
             XCTAssertEqual($0 as? WorkspaceAnchoredFileSystemError, .namespaceChanged)

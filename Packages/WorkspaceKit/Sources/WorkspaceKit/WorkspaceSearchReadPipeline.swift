@@ -21,6 +21,9 @@ extension WorkspaceSearchPipeline {
             do {
                 let fileAuthority = try await reader.validateFileAuthority(at: location)
                 try Task.checkCancellation()
+                guard overlay.matches(fileAuthority, at: location) else {
+                    throw WorkspaceSearchFileReadError.unreadable
+                }
                 return overlayOutcome(
                     candidate,
                     overlay: overlay,

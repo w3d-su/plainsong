@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MarkdownCore
 @testable import WorkspaceKit
@@ -10,6 +11,7 @@ final class WorkspaceSearchProductionCaseRenameTests: XCTestCase {
             "Set PLAINSONG_RUN_WORKSPACE_SEARCH_CASE_RENAME_PROBE=1 to mount a case-insensitive APFS volume."
         )
         let fixture = try makeCaseInsensitiveFixture()
+        try await checkRenamedCandidates(in: WholePathTree(parent: fixture.mountPoint.path + "/candidates"))
         let root = fixture.mountPoint.appendingPathComponent("workspace", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         try "needle in the renamed root".write(
@@ -21,10 +23,7 @@ final class WorkspaceSearchProductionCaseRenameTests: XCTestCase {
         let capture = try await WorkspaceDirectoryScanner().snapshotCapture(
             root: root
         )
-        try FileManager.default.moveItem(
-            at: root,
-            to: fixture.mountPoint.appendingPathComponent("WORKSPACE", isDirectory: true)
-        )
+        try WholePathTree.check(rename(root.path, fixture.mountPoint.path + "/WORKSPACE"), "root")
 
         let request = WorkspaceSearchRequest(
             rootAuthority: capture.rootAuthority,
@@ -48,6 +47,75 @@ final class WorkspaceSearchProductionCaseRenameTests: XCTestCase {
                 if case .failed = event { return true }
                 return false
             })
+        }
+    }
+
+    func testCurrentSpellingControlsIgnoreRulesOverlayAndAliasDeduplication() async throws {
+        let tree = try makeWholePathTree()
+        try XCTSkipUnless(access(tree.parent + "/WORKSPACE", F_OK) == 0, "Requires a case-insensitive filesystem")
+        try await checkRenamedCandidates(in: tree)
+    }
+
+    private func checkRenamedCandidates(in tree: WholePathTree) async throws {
+        try tree.write("needle on disk", to: "nested/post.md")
+        try tree.write("needle on disk", to: "target.md")
+        try tree.write("/nested/Post.md\n", to: ".gitignore")
+        try WholePathTree.check(symlink("target.md", tree.path("alias.md")), "alias")
+        let capture = try await WorkspaceDirectoryScanner().snapshotCapture(
+            root: URL(fileURLWithPath: tree.root, isDirectory: true)
+        )
+        let paths = capture.snapshot.entries.map(\.relativePath)
+        XCTAssertTrue(paths.contains("alias.md"))
+        XCTAssertTrue(paths.contains("target.md"))
+        XCTAssertTrue(paths.contains("nested/post.md"))
+        let target = try capture.rootAuthority.location(relativePath: "target.md")
+        let identity = try WorkspaceAnchoredFileSystem.validateWholePath(target).identity
+        let overlay = WorkspaceSearchOverlay(
+            retaining: WorkspaceSearchFileAuthority(location: target, identity: identity),
+            text: "unsaved needle"
+        )
+        try WholePathTree.check(rename(tree.root, tree.parent + "/WORKSPACE"), "root")
+        try WholePathTree.check(rename(tree.path("nested/post.md"), tree.path("nested/Post.md")), "ignored")
+        try WholePathTree.check(rename(tree.path("target.md"), tree.path("Target.md")), "target")
+
+        // The renamed child needs a canonical lookup inside a searchable, unlistable folder.
+        let folder = tree.path("nested")
+        try WholePathTree.check(chmod(folder, 0o111), "search-only parent")
+        defer { XCTAssertEqual(chmod(folder, 0o755), 0) }
+
+        try await checkSearchResults(capture: capture, overlay: overlay, identity: identity)
+    }
+
+    private func checkSearchResults(
+        capture: WorkspaceDirectorySnapshotCapture,
+        overlay: WorkspaceSearchOverlay,
+        identity: WorkspaceFileSystemIdentity
+    ) async throws {
+        // The target can also be missing from the snapshot while its alias is listed.
+        let withoutTarget = WorkspaceFileSnapshot(entries: capture.snapshot.entries.filter {
+            $0.relativePath != "target.md"
+        })
+        for snapshot in [capture.snapshot, withoutTarget] {
+            let request = try WorkspaceSearchRequest(
+                rootAuthority: capture.rootAuthority,
+                snapshot: snapshot,
+                workspaceGeneration: 1,
+                queryGeneration: 1,
+                query: TextSearchQuery(pattern: "needle"),
+                dirtyOverlays: WorkspaceSearchOverlayCollection([overlay])
+            )
+            let events = await collectEvents(from: WorkspaceSearchService(), request: request)
+            let results = fileResults(in: events)
+            let summary = try XCTUnwrap(completedSummary(in: events))
+            XCTAssertEqual(results.map(\.relativePath), ["Target.md"])
+            XCTAssertEqual(results.first?.contentFingerprint, WorkspaceSearchContentFingerprint(text: overlay.text))
+            XCTAssertEqual(results.first?.fileAuthority?.identity, identity)
+            XCTAssertEqual(results.first?.fileAuthority?.location.rootAuthority, capture.rootAuthority)
+            XCTAssertEqual(summary.candidateFileCount, 2)
+            XCTAssertEqual(summary.ignoredFileCount, 1)
+            XCTAssertEqual(summary.searchedFileCount, 1)
+            XCTAssertEqual(summary.skippedFileCount, 0)
+            XCTAssertEqual(summary.readInstrumentation.diskReadCount, 0)
         }
     }
 

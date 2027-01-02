@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 public enum WorkspaceSearchOverlayPathError: Sendable, Equatable {
     case emptyPath
@@ -16,10 +17,28 @@ public enum WorkspaceSearchOverlayValidationError: Error, Sendable, Equatable {
 public struct WorkspaceSearchOverlay: Sendable, Equatable {
     public let relativePath: String
     public let text: String
+    let retainedFile: WorkspaceSearchFileAuthority?
 
     public init(relativePath: String, text: String) throws {
         self.relativePath = try WorkspaceSearchOverlayCollection.normalizedPath(relativePath)
         self.text = text
+        retainedFile = nil
+    }
+
+    /// A dirty session already owns a normalized location. Search must prove that it
+    /// still names this file before using the text, even after a spelling change.
+    public init(retaining file: WorkspaceSearchFileAuthority, text: String) {
+        relativePath = file.location.relativePath
+        self.text = text
+        retainedFile = file
+    }
+
+    func matches(_ authority: WorkspaceSearchFileAuthority?, at location: WorkspaceFileSystemLocation) -> Bool {
+        guard let retainedFile else { return true }
+        guard let authority, authority.location == location else { return false }
+        return authority.identity == retainedFile.identity
+            && location.rootAuthority == retainedFile.location.rootAuthority
+            && FileKind(url: location.fileURL) == FileKind(url: retainedFile.location.fileURL)
     }
 }
 
@@ -31,7 +50,7 @@ public struct WorkspaceSearchOverlay: Sendable, Equatable {
 public struct WorkspaceSearchOverlayCollection: Sendable, Equatable {
     public static let empty = WorkspaceSearchOverlayCollection(storage: [:])
 
-    private let storage: [WorkspacePathByteKey: WorkspaceSearchOverlay]
+    let storage: [WorkspacePathByteKey: WorkspaceSearchOverlay]
 
     public init(_ overlays: [WorkspaceSearchOverlay]) throws {
         var storage: [WorkspacePathByteKey: WorkspaceSearchOverlay] = [:]

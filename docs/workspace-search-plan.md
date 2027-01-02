@@ -311,9 +311,9 @@ lexical root-relative path; aliases to the same target collapse to that candidat
 outside-root target remains a typed `symlinkEscape`. Once the canonical path is bound to the
 request's captured root authority, production reads never resolve the alias or another mutable
 URL again. Every component is resolved no-follow from the retained root, so a symlink,
-rename, or replacement introduced after planning fails closed. A change of only the letter case or
-the normalization of the root's path does not, because it is still the captured root. After such a
-change planning cannot resolve a symlink, so the search skips a file named through one
+rename, or replacement introduced after planning fails closed. When a case-insensitive volume still
+resolves the old and current root spellings to the retained directory without links, planning
+uses its current spelling to resolve aliases. Reads retain the original authority
 (`docs/decisions/2026-12-30-search-proves-a-whole-path-once.md`). A path the kernel already reports
 in that exact spelling needs no alias resolution. Planning does not ask whether such a file is
 readable: the read decides that, so an ignored file is counted as ignored even if it could not

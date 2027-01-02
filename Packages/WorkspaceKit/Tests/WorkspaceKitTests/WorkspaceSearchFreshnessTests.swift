@@ -117,7 +117,7 @@ final class WorkspaceSearchFreshnessTests: XCTestCase {
     }
 
     /// The root is still the captured folder, so a search that starts after the rename finds the
-    /// files by their snapshot paths. Symlinks cannot be resolved then, so no file is read through one.
+    /// same files and deduplicates an in-root link while continuing to reject an escaping link.
     func testASearchAfterACaseOnlyRootRenameStillFindsTheFiles() async throws {
         let tree = try makeWholePathTree()
         for path in ["deleted.md", "nested/post.md", "post.md"] {
@@ -140,7 +140,6 @@ final class WorkspaceSearchFreshnessTests: XCTestCase {
         XCTAssertEqual(after.found, ["nested/post.md", "post.md"])
         XCTAssertEqual(after.skipped, [
             .init(relativePath: "deleted.md", reason: .disappeared),
-            .init(relativePath: "link-in.md", reason: .symlinkEscape),
             .init(relativePath: "link-out.md", reason: .symlinkEscape),
         ])
     }

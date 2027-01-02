@@ -14,6 +14,8 @@ from. Opening the file by its whole path and then looking up two paths answers t
 - After the read, `fstatat` with `AT_SYMLINK_NOFOLLOW_ANY` must report the same file, with the size,
   modification time and change time sampled before the read.
 - A second `fstatat` must find the captured root folder at its captured spelling.
+- If the open fails, search classifies its saved `errno` and rechecks only the root. A lookup of
+  the failed path with `AT_SYMLINK_NOFOLLOW` would still follow a substituted intermediate link.
 
 So the bytes always come from a file inside the captured folder that its path still names, with no
 symlink on the way. The reader with test hooks and the production reader run the same code, so the
@@ -22,15 +24,25 @@ race tests exercise what ships. `WorkspaceSearchWholePathReadTests` and
 path and for a change at each step, and list every outcome that differs.
 
 Planning now asks the kernel for each file's type and full path without opening it. If the full
-path is the one planning already has, there is no alias to resolve. This also keeps two hard links
-to one file apart: when both were resolved at the same time, `canonicalizedLocation` could return
-the other link's name, and one of the two files could drop out of the results.
+path is the one planning already has, there is no alias to resolve. Otherwise search resolves
+the alias through `canonicalizedLocation` and proves the resulting path with the whole-path
+validator. If alias resolution fails, the diagnostic lookup uses `AT_SYMLINK_NOFOLLOW_ANY`
+to distinguish a dangling link from a missing entry without traversing a substituted link.
+The fast check keeps two hard links to one file apart. When both were resolved
+at the same time, `canonicalizedLocation` could return the other link's name, and one of the
+two files could drop out of the results.
 
-Anything else takes the previous route through `canonicalizedLocation`, with the previous errors
-and one exception. If only the letter case or the Unicode normalization of the root's path changed
-since the folder was captured, in the root's own name or in a folder above it, that route fails with
-`namespaceChanged` for every path, although the root is still the captured folder. Planning then
-keeps the path from the snapshot, and the read proves it as usual.
+Search asks the retained descriptor for the current root name once per plan. On a case-insensitive
+volume, both the captured and current spellings must still identify the captured directory without
+links before planning can use a changed prefix. This lets the fast check and alias resolution
+recover the stored relative path before ignore rules and deduplication. Reads and results keep
+the original root authority.
+
+The app passes each dirty session’s retained location and identity with its text. Planning uses
+the same lookup for a candidate and its overlay, including when an alias sorts first. An overlay
+whose target is absent from the snapshot uses the same resolver. The reader validates the
+physical file against the retained identity before matching. A failed proof skips that file
+without searching either text. Saving, completion and opening results keep their existing checks.
 
 What differs from before:
 
@@ -40,11 +52,10 @@ What differs from before:
   unreadable.
 - The path is what counts, not the folders it passed through. If a folder is swapped during a read
   for another one that holds a hard link to the same file, the read now succeeds.
-- If only the letter case or the normalization of the root's path changes during a search, the
-  remaining reads now succeed. A search that starts after such a rename also finds the files;
-  before, it skipped all of them as "symlink escape". It still skips a file named through a symlink
-  that way, also one that leads inside the root, because planning cannot resolve the link. The app
-  cannot open the results until it has reloaded the folder under its new name.
+- A case-only root rename on a case-insensitive volume can be handled on the next search with
+  the same snapshot. An already planned read can also succeed. An additional rename while
+  resolving aliases can still cause a skip. The app cannot open those results until it has
+  reloaded the folder under its new name.
 - A file inside a folder that may be searched but not listed (mode `0111`) is now read. The chain
   needed to open the folder itself, and the app still does when it opens a result, so opening this
   one fails. The scanner cannot list such a folder, so this takes a snapshot from before the
@@ -57,7 +68,22 @@ What differs from before:
 - `WorkspaceSearchDiskFileReader` no longer reads a relative path of 1,024 bytes or more. Planning
   never accepted one, and nothing outside search uses this reader.
 
-Measurements: `docs/perf/2026-12-30-workspace-search-file-access.md`.
+The [original measurements](../perf/2026-12-30-workspace-search-file-access.md) predate the
+shared overlay proof. The 2,000-file comparison used optimized Debug. For a fresh Release
+comparison, use the same generated project and a separate DerivedData directory per revision.
+Run the following from each checkout after project generation, with the shared build lock.
+Compare the same probes and retain their counts, samples and revision. This measures search
+only.
+
+```sh
+dd_root=$(mktemp -d /private/tmp/plainsong-search-release.XXXXXXXX)
+"$HOME/.local/bin/dev-space" run -- xcodebuild -project Plainsong.xcodeproj -scheme Plainsong \
+  -configuration Release -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$dd_root" \
+  ENABLE_TESTABILITY=YES -only-testing:PerformanceTests build-for-testing
+"$HOME/.local/bin/dev-space" run -- xcodebuild -project Plainsong.xcodeproj -scheme Plainsong \
+  -configuration Release -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$dd_root" \
+  ENABLE_TESTABILITY=YES -only-testing:PerformanceTests/WorkspaceSearchPerformanceTests test-without-building
+```
 
 Alternatives:
 
@@ -69,5 +95,5 @@ Alternatives:
 - **Cache file contents or an index between searches.** Every search must see the files as they are
   now, and an index needs its own invalidation and memory rules. Reading the files again is fast
   enough.
-- **Change `canonicalizedLocation` and the general reader too.** Saving, completion and image
-  placement use them and gain little from it, so they stay as they are.
+- **Use whole-path validation for every caller.** Saving, completion and image placement keep
+  the descriptor chain. Only search requests whole-path validation of an alias target.

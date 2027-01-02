@@ -23,7 +23,13 @@ enum WorkspaceSearchCandidatePlanItem {
 
 struct WorkspaceSearchCandidate {
     let relativePath: String
-    let overlay: WorkspaceSearchOverlay?
+
+    /// Share the immutable index so each candidate stays small even with retained file authorities.
+    fileprivate let overlays: [WorkspacePathByteKey: WorkspaceSearchOverlay]
+
+    var overlay: WorkspaceSearchOverlay? {
+        overlays.isEmpty ? nil : overlays[WorkspacePathByteKey(relativePath)]
+    }
 }
 
 enum WorkspaceSearchCandidatePlanner {
@@ -35,26 +41,29 @@ enum WorkspaceSearchCandidatePlanner {
             .filter(\.kind.isEditableMarkdown)
             .sorted(by: compare)
         var invalidItems: [WorkspaceSearchCandidatePlanItem] = []
-        var validEntries: [WorkspaceSearchCandidate] = []
+        var validPaths: [String] = []
         var hardIgnoredItems: [WorkspaceSearchCandidatePlanItem] = []
         var seenCandidatePathKeys: Set<WorkspacePathByteKey> = []
 
-        for classification in try await classifyEntries(entries, request: request) {
+        let root = request.rootAuthority.searchPlanningRoot()
+        let classifications = try await classifyEntries(entries, root: root, limits: request.limits)
+        let overlays = try plannedOverlays(request.dirtyOverlays, for: classifications, root: root)
+        for classification in classifications {
             switch classification {
             case let .invalid(item):
                 invalidItems.append(item)
             case let .hardIgnored(item):
                 hardIgnoredItems.append(item)
-            case let .candidate(candidate):
-                if seenCandidatePathKeys.insert(WorkspacePathByteKey(candidate.relativePath)).inserted {
-                    validEntries.append(candidate)
+            case let .candidate(_, path):
+                if seenCandidatePathKeys.insert(WorkspacePathByteKey(path)).inserted {
+                    validPaths.append(path)
                 }
             }
         }
 
         let ignorePolicy = try await WorkspaceSearchIgnorePolicy.load(
             rootAuthority: request.rootAuthority,
-            candidatePaths: validEntries.map(\.relativePath),
+            candidatePaths: validPaths,
             limits: request.limits,
             reader: reader
         )
@@ -62,11 +71,12 @@ enum WorkspaceSearchCandidatePlanner {
 
         var items = invalidItems
         items.append(contentsOf: hardIgnoredItems)
-        for candidate in validEntries {
-            if ignorePolicy.isIgnored(relativePath: candidate.relativePath) {
-                items.append(.ignored(sortKey: candidate.relativePath))
+        for path in validPaths {
+            if ignorePolicy.isIgnored(relativePath: path) {
+                items.append(.ignored(sortKey: path))
             } else {
-                items.append(.candidate(sortKey: candidate.relativePath, candidate: candidate))
+                let candidate = WorkspaceSearchCandidate(relativePath: path, overlays: overlays)
+                items.append(.candidate(sortKey: path, candidate: candidate))
             }
         }
         items.sort(by: comparePlanItems)
@@ -82,19 +92,52 @@ enum WorkspaceSearchCandidatePlanner {
         )
     }
 
+    /// Bind dirty sessions before deduplication because an alias can sort before its target.
+    /// Plain path-only overlays retain their byte-exact keys.
+    private static func plannedOverlays(
+        _ collection: WorkspaceSearchOverlayCollection,
+        for entries: [WorkspaceSearchCandidateClassification],
+        root: WorkspaceFileSystemRootAuthority
+    ) throws -> [WorkspacePathByteKey: WorkspaceSearchOverlay] {
+        var overlays = collection.storage
+        guard !overlays.isEmpty else { return overlays }
+        var pending = overlays.filter { $0.value.retainedFile != nil }
+        for case let .candidate(source, path) in entries {
+            if pending.isEmpty { break }
+            try Task.checkCancellation()
+            guard let overlay = pending.removeValue(forKey: WorkspacePathByteKey(source)) else { continue }
+            let key = WorkspacePathByteKey(path)
+            if overlays[key] == nil { overlays[key] = overlay }
+        }
+
+        // A snapshot can list only an alias. Resolve its session with the same lookup and
+        // keep the original key reserved even on failure, so a dirty path never falls back to disk.
+        for key in pending.keys.sorted() {
+            try Task.checkCancellation()
+            guard let overlay = pending[key],
+                  let current = try? root.searchLocation(relativePath: overlay.relativePath)
+            else { continue }
+            let resolved = WorkspacePathByteKey(current.relativePath)
+            if overlays[resolved] == nil { overlays[resolved] = overlay }
+        }
+        return overlays
+    }
+
     private static func classifyEntries(
-        _ entries: [WorkspaceFileSnapshot.Entry], request: WorkspaceSearchRequest
+        _ entries: [WorkspaceFileSnapshot.Entry],
+        root: WorkspaceFileSystemRootAuthority,
+        limits: WorkspaceSearchLimits
     ) async throws -> [WorkspaceSearchCandidateClassification] {
-        let workers = min(4, request.limits.maximumConcurrentReads)
+        let workers = min(4, limits.maximumConcurrentReads)
         guard entries.count >= 64, workers > 1 else {
-            return try entries.map { try classify($0, request: request) }
+            return try entries.map { try classify($0, root: root) }
         }
         let batchSize = (entries.count + workers - 1) / workers
         return try await withThrowingTaskGroup(of: (Int, [WorkspaceSearchCandidateClassification]).self) { group in
             for start in stride(from: 0, to: entries.count, by: batchSize) {
                 let slice = entries[start ..< min(start + batchSize, entries.count)]
                 group.addTask {
-                    try (start / batchSize, slice.map { try classify($0, request: request) })
+                    try (start / batchSize, slice.map { try classify($0, root: root) })
                 }
             }
             var batches = Array(repeating: [WorkspaceSearchCandidateClassification](), count: workers)
@@ -107,7 +150,7 @@ enum WorkspaceSearchCandidatePlanner {
 
     private static func classify(
         _ entry: WorkspaceFileSnapshot.Entry,
-        request: WorkspaceSearchRequest
+        root: WorkspaceFileSystemRootAuthority
     ) throws -> WorkspaceSearchCandidateClassification {
         try Task.checkCancellation()
         let sortKey = entry.relativePath
@@ -126,31 +169,12 @@ enum WorkspaceSearchCandidatePlanner {
 
         let canonicalLocation: WorkspaceFileSystemLocation
         do {
-            let root = request.rootAuthority
-            canonicalLocation = root.isCanonicalRegularFile(relativePath: relativePath)
-                ? try root.location(relativePath: relativePath)
-                : try root.canonicalizedLocation(relativePath: relativePath)
+            canonicalLocation = try root.searchLocation(relativePath: relativePath)
         } catch WorkspaceAnchoredFileSystemError.missing {
             // A stale snapshot entry remains a candidate so the production anchored read
             // owns the typed `disappeared` decision. A dangling alias is still rejected by
             // that no-follow read rather than being followed through another namespace.
-            canonicalLocation = try request.rootAuthority.location(relativePath: relativePath)
-        } catch WorkspaceAnchoredFileSystemError.namespaceChanged {
-            guard request.rootAuthority.hasCaseInsensitiveCanonicalRename() else {
-                return .invalid(.skipped(
-                    sortKey: relativePath,
-                    skippedFile: WorkspaceSearchSkippedFile(
-                        relativePath: relativePath,
-                        reason: .symlinkEscape
-                    )
-                ))
-            }
-            // Canonicalization is an alias-resolution optimization. A case-only rename of the
-            // retained root changes its descriptor-derived spelling while preserving its inode,
-            // so canonicalization cannot prove its lexical binding even though a whole-path read
-            // can still safely use the retained root descriptor. Keep the snapshot spelling and
-            // let that read perform the no-follow, identity, and root-binding proofs.
-            canonicalLocation = try request.rootAuthority.location(relativePath: relativePath)
+            canonicalLocation = try root.location(relativePath: relativePath)
         } catch WorkspaceAnchoredFileSystemError.cancelled {
             throw CancellationError()
         } catch is CancellationError {
@@ -179,10 +203,7 @@ enum WorkspaceSearchCandidatePlanner {
         if isAlwaysIgnored(canonicalRelativePath) {
             return .hardIgnored(.ignored(sortKey: canonicalRelativePath))
         }
-        return .candidate(WorkspaceSearchCandidate(
-            relativePath: canonicalRelativePath,
-            overlay: request.dirtyOverlays[canonicalRelativePath]
-        ))
+        return .candidate(source: relativePath, path: canonicalRelativePath)
     }
 
     private static func compare(
@@ -272,5 +293,14 @@ enum WorkspaceSearchCandidatePlanner {
 private enum WorkspaceSearchCandidateClassification {
     case invalid(WorkspaceSearchCandidatePlanItem)
     case hardIgnored(WorkspaceSearchCandidatePlanItem)
-    case candidate(WorkspaceSearchCandidate)
+    case candidate(source: String, path: String)
+}
+
+private extension WorkspaceFileSystemRootAuthority {
+    func searchLocation(relativePath: String) throws -> WorkspaceFileSystemLocation {
+        if isCanonicalRegularFile(relativePath: relativePath) {
+            return try location(relativePath: relativePath)
+        }
+        return try canonicalizedLocation(relativePath: relativePath, forSearch: true)
+    }
 }
