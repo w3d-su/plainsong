@@ -1,103 +1,6 @@
 import Foundation
-import MarkdownCore
+import os
 @preconcurrency import WebKit
-
-enum AssetURLPolicyError: Error, Equatable {
-    case unsupportedType(String)
-    case missingFileSize
-    case fileTooLarge(actualBytes: Int64, maxBytes: Int64)
-    /// Keeps the validator's reason in process; the scheme failure is still `unsupportedType`.
-    case rejectedSVG(SVGImageRejection)
-    /// The reader's coordinated file and the requested file disagree on being SVG, so the
-    /// byte cap and the validator decision would have come from different files.
-    case kindChangedDuringRead
-}
-
-struct AssetURLPolicyResult: Equatable {
-    let mimeType: String
-    let data: Data
-    /// Set only for an admitted SVG. Raster responses stay header-less.
-    let contentSecurityPolicy: String?
-
-    init(mimeType: String, data: Data, contentSecurityPolicy: String? = nil) {
-        self.mimeType = mimeType
-        self.data = data
-        self.contentSecurityPolicy = contentSecurityPolicy
-    }
-}
-
-enum AssetURLPolicy {
-    static let maxAssetBytes = MarkdownImageAssetPolicy.maximumFileSizeBytes
-
-    static func isSVG(_ fileURL: URL) -> Bool {
-        fileURL.pathExtension.lowercased() == "svg"
-    }
-
-    /// Raster files keep the 10 MiB cap. SVG is capped before it is parsed.
-    static func maximumPreviewByteCount(for fileURL: URL) -> Int64 {
-        if isSVG(fileURL) {
-            return Int64(SVGImageValidator.maximumByteCount)
-        }
-        return maxAssetBytes
-    }
-
-    static func loadAsset(at fileURL: URL) throws -> AssetURLPolicyResult {
-        let mimeType = try mimeType(for: fileURL)
-        let data = try boundedRegularFileBytes(at: fileURL)
-        return AssetURLPolicyResult(mimeType: mimeType, data: data)
-    }
-
-    /// The raster read, bounded the way the SVG read is. The open never blocks
-    /// (`O_NONBLOCK`, so a FIFO named `x.png` cannot stall the read) and does not follow a
-    /// link swapped in after containment resolved the path. Size and file type come from
-    /// the opened descriptor, and at most one byte past the cap is read, so a file that
-    /// grows after the size check stays bounded.
-    private static func boundedRegularFileBytes(at fileURL: URL) throws -> Data {
-        let descriptor = fileURL.withUnsafeFileSystemRepresentation { path -> Int32 in
-            guard let path else { return -1 }
-            return open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else {
-            throw CocoaError(errno == ENOENT ? .fileReadNoSuchFile : .fileReadUnknown)
-        }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        var status = stat()
-        guard fstat(descriptor, &status) == 0 else { throw AssetURLPolicyError.missingFileSize }
-        guard status.st_mode & S_IFMT == S_IFREG else {
-            throw AssetURLPolicyError.unsupportedType(fileURL.pathExtension.lowercased())
-        }
-        try validateSize(Int64(status.st_size))
-        let data = try handle.read(upToCount: Int(maxAssetBytes) + 1) ?? Data()
-        try validateSize(Int64(data.count))
-        return data
-    }
-
-    /// Policy for bytes a reader already returned. The reader cannot skip the
-    /// extension allowlist or the post-read byte cap.
-    static func deliveredAsset(data: Data, fileURL: URL) throws -> AssetURLPolicyResult {
-        let mimeType = try mimeType(for: fileURL)
-        try validateSize(Int64(data.count))
-        return AssetURLPolicyResult(mimeType: mimeType, data: data)
-    }
-
-    static func mimeType(for fileURL: URL) throws -> String {
-        let pathExtension = fileURL.pathExtension.lowercased()
-        guard let mimeType = MarkdownImageAssetPolicy.mimeType(forPathExtension: pathExtension) else {
-            throw AssetURLPolicyError.unsupportedType(pathExtension)
-        }
-
-        return mimeType
-    }
-
-    private static func validateSize(_ byteCount: Int64) throws {
-        guard byteCount <= maxAssetBytes else {
-            throw AssetURLPolicyError.fileTooLarge(
-                actualBytes: byteCount,
-                maxBytes: maxAssetBytes
-            )
-        }
-    }
-}
 
 protocol PreviewAssetSchemeTask: AnyObject {
     var requestURL: URL? { get }
@@ -107,318 +10,232 @@ protocol PreviewAssetSchemeTask: AnyObject {
     func fail(_ error: Error)
 }
 
-struct AssetAuthorityInstallation: Equatable {
-    let token: String
-    let reportsMissingDirectoryGrant: Bool
-}
-
 final class AssetURLSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
-    private let state = AssetURLSchemeHandlerState()
-    private let readers = AssetReaderBox()
-    var onCurrentFailure: (@MainActor (PreviewAssetReadFailure) -> Void)?
+    private struct LockedState: @unchecked Sendable {
+        var allowedRoot: URL?, token = UUID().uuidString, access: PreviewAssetAccessContext?
+        var providerGrantInstalled = false, reportedMissingDirectoryGrant = false, invalidated = false
+        var macGeneration: UInt64 = 0, active: Set<ObjectIdentifier> = [], stopped: Set<ObjectIdentifier> = []
+        var reads: [ObjectIdentifier: Task<Void, Never>] = [:], reader: (any PreviewAssetReading)?
+    }
+
+    private struct TaskSink: @unchecked Sendable {
+        let url: () -> URL?, resp: (URLResponse) -> Void, data: (Data) -> Void, done: () -> Void, fail: (Error) -> Void
+    }
+
+    private typealias Failure = PreviewAssetReadFailure
+    private struct LockedJob: Sendable { let url: URL, token: String, access: PreviewAssetAccessContext, root: URL }
+    private struct ReadJob: @unchecked Sendable { let sink: TaskSink, id: ObjectIdentifier, info: LockedJob, req: UUID }
+
+    private nonisolated static let macDirectGrantIdentity = UUID(uuidString: "C0FFEE00-0000-4000-8000-000000000007")!
+    private let lock = OSAllocatedUnfairLock(initialState: LockedState())
+    @MainActor var onCurrentFailure: (@MainActor (PreviewAssetReadFailure) -> Void)?
 
     func installReader(_ reader: (any PreviewAssetReading)?) {
-        readers.set(reader)
+        lock.withLock { $0.reader = reader }
     }
 
     func currentReader() -> (any PreviewAssetReading)? {
-        readers.current()
+        lock.withLock { $0.reader }
+    }
+
+    func currentPlainsongRootToken() -> String {
+        lock.withLock { $0.token }
+    }
+
+    func isCurrent(_ context: PreviewAssetAccessContext) -> Bool {
+        lock.withLock { AssetAuthority.matches($0.access, context) }
+    }
+
+    var trackedTaskCount: Int {
+        lock.withLock { $0.active.count + $0.stopped.count + $0.reads.count }
     }
 
     @discardableResult
     func updateAllowedRoot(_ root: URL?) -> String {
-        state.updateAllowedRoot(root)
+        lock.withLock { st in
+            let changed = !(st.allowedRoot?.absoluteString ?? "").utf8.elementsEqual((root?.absoluteString ?? "").utf8)
+            if changed || st.providerGrantInstalled {
+                st.token = UUID().uuidString
+                st.providerGrantInstalled = false
+                if let root {
+                    st.macGeneration += 1
+                    st.access = .init(
+                        allowedRoot: root, rootToken: UUID(),
+                        grantIdentity: Self.macDirectGrantIdentity, accessGeneration: st.macGeneration
+                    )
+                } else { st.access = nil }
+            }
+            st.allowedRoot = root
+            return st.token
+        }
     }
 
-    func updateAuthority(_ context: PreviewAssetAccessContext?) -> AssetAuthorityInstallation {
-        state.updateAuthority(context)
+    func updateAuthority(_ context: PreviewAssetAccessContext?) -> (token: String, reportsMissingDirectoryGrant: Bool) {
+        lock.withLock { st in
+            if !AssetAuthority.matches(st.access, context) { st.token = UUID().uuidString }
+            st.access = context
+            st.allowedRoot = context?.allowedRoot
+            st.providerGrantInstalled = context != nil
+            let missing = context == nil && !st.reportedMissingDirectoryGrant
+            st.reportedMissingDirectoryGrant = context == nil
+            return (st.token, missing)
+        }
     }
 
-    func currentPlainsongRootToken() -> String {
-        state.currentToken()
+    nonisolated func invalidateReads() {
+        lock.withLock { st -> [Task<Void, Never>] in
+            st.invalidated = true
+            st.token = UUID().uuidString
+            st.access = nil
+            st.allowedRoot = nil
+            let tasks = Array(st.reads.values)
+            st.reads.removeAll()
+            return tasks
+        }.forEach { $0.cancel() }
     }
 
-    func isCurrent(_ context: PreviewAssetAccessContext) -> Bool {
-        state.matches(context)
+    func webView(_: WKWebView, start task: any WKURLSchemeTask) {
+        let sink = TaskSink(
+            url: { task.request.url }, resp: task.didReceive,
+            data: task.didReceive, done: task.didFinish, fail: task.didFailWithError
+        )
+        start(sink, taskID: ObjectIdentifier(task as AnyObject))
     }
 
-    func invalidateReads() {
-        state.invalidate()
-    }
-
-    var trackedTaskCount: Int {
-        state.trackedTaskCount
-    }
-
-    func webView(_: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        start(WKAssetSchemeTask(urlSchemeTask), taskID: ObjectIdentifier(urlSchemeTask as AnyObject))
-    }
-
-    func webView(_: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        state.stop(ObjectIdentifier(urlSchemeTask as AnyObject))
-    }
-
-    func stop(_ task: any PreviewAssetSchemeTask) {
-        state.stop(ObjectIdentifier(task))
+    func webView(_: WKWebView, stop task: any WKURLSchemeTask) {
+        stopTask(ObjectIdentifier(task as AnyObject))
     }
 
     func start(_ task: any PreviewAssetSchemeTask) {
-        start(task, taskID: ObjectIdentifier(task))
+        let sink = TaskSink(
+            url: { task.requestURL }, resp: task.receive(response:),
+            data: task.receive(data:), done: task.finish, fail: task.fail
+        )
+        start(sink, taskID: ObjectIdentifier(task))
     }
 
-    private func start(_ task: any PreviewAssetSchemeTask, taskID: ObjectIdentifier) {
-        switch state.begin(url: task.requestURL, taskID: taskID) {
-        case .invalidated:
-            return
-        case .missingURL:
-            task.fail(URLError(.badURL))
-        case .staleToken:
-            task.fail(CocoaError(.fileReadNoPermission))
-        case .missingAuthority:
-            task.fail(CocoaError(.fileReadNoPermission))
-            report(.unavailable, capture: nil, taskID: taskID)
-        case let .ready(capture):
-            beginRead(task, capture: capture, taskID: taskID)
+    func stop(_ task: any PreviewAssetSchemeTask) {
+        stopTask(ObjectIdentifier(task))
+    }
+
+    private func stopTask(_ taskID: ObjectIdentifier) {
+        lock.withLock { st -> Task<Void, Never>? in
+            if st.active.contains(taskID) { st.stopped.insert(taskID) }
+            return st.reads.removeValue(forKey: taskID)
+        }?.cancel()
+    }
+
+    /// LANE07_COMPLETION_FENCE: delivers a read only when token, grant, and generation still match.
+    private func permittedRoot(for job: ReadJob) -> URL? {
+        lock.withLock { st in
+            !st.stopped.contains(job.id) && !st.invalidated && job.info.token == st.token
+                && AssetAuthority.matches(job.info.access, st.access) ? st.allowedRoot : nil
         }
     }
 
-    private func beginRead(_ task: any PreviewAssetSchemeTask, capture: AssetReadCapture, taskID: ObjectIdentifier) {
-        guard let requestURL = task.requestURL else { return }
-        let reader = readers.current()
-        let box = SchemeTaskBox(task)
-        let readTask = Task.detached { [weak self, state] in
-            defer { state.finish(taskID) }
-            let resolved: URL
-            do {
-                resolved = try AssetFilesystemPreparation.resolvedAssetURL(
-                    requestURL,
-                    allowedRoot: capture.allowedRoot
-                )
-            } catch {
-                await self?.failMapped(box.task, error: error, capture: capture, taskID: taskID)
+    private func beginJob(taskID: ObjectIdentifier, requestURL: URL?) -> Result<LockedJob?, Error> {
+        lock.withLock { st in
+            st.stopped.remove(taskID)
+            if st.invalidated { return .success(nil) }
+            guard let url = requestURL else { return .failure(URLError(.badURL)) }
+            guard let root = st.allowedRoot, let acc = st.access else { return .failure(Failure.unavailable) }
+            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "plainsong-root" }?.value
+            guard token == st.token else { return .failure(CocoaError(.fileReadNoPermission)) }
+            st.active.insert(taskID)
+            return .success(.init(url: url, token: st.token, access: acc, root: root))
+        }
+    }
+
+    private func start(_ sink: TaskSink, taskID id: ObjectIdentifier) {
+        switch beginJob(taskID: id, requestURL: sink.url()) {
+        case .success(nil): return
+        case .failure(Failure.unavailable):
+            sink.fail(CocoaError(.fileReadNoPermission))
+            Task { @MainActor [weak self] in
+                if let self, !lock.withLock({ $0.invalidated }) { onCurrentFailure?(.unavailable) } // BUG-21
+            }
+        case let .failure(error): sink.fail(error)
+        case let .success(info?):
+            let job = ReadJob(sink: sink, id: id, info: info, req: UUID()), reader = currentReader()
+            let readTask = Task.detached { [weak self] in
+                defer { self?.lock.withLock {
+                    $0.active.remove(id)
+                    $0.stopped.remove(id)
+                    $0.reads[id] = nil
+                } }
+                await self?.executeRead(job, reader: reader)
+            }
+            let superseded = lock.withLock { st -> Bool in
+                if st.invalidated || st.stopped.contains(id) { return true }
+                if st.active.contains(id) { st.reads[id] = readTask }
+                return false
+            }
+            if superseded { readTask.cancel() }
+        }
+    }
+
+    private nonisolated func executeRead(_ job: ReadJob, reader: (any PreviewAssetReading)?) async {
+        do {
+            let resolved = try AssetURLResolver(allowedRoot: job.info.root).resolve(job.info.url)
+            if !AssetURLPolicy.isSVG(resolved) { _ = try AssetURLPolicy.mimeType(for: resolved) }
+            let maxBytes = AssetURLPolicy.maximumPreviewByteCount(for: resolved)
+            if let sz = try? resolved.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int64(sz) > maxBytes {
+                throw AssetURLPolicyError.fileTooLarge(actualBytes: Int64(sz), maxBytes: maxBytes)
+            }
+            guard await MainActor.run(body: { permittedRoot(for: job) != nil }) else { return }
+            try Task.checkCancellation()
+            guard let reader else {
+                await failCurrent(job, failure: .unavailable)
                 return
             }
-            guard let self else { return }
-            guard await acceptsDelivery(capture, taskID: taskID) else { return }
-            let request = PreviewAssetReadRequest(
-                requestID: capture.requestID,
-                resolvedURL: resolved,
-                access: capture.access,
-                maximumByteCount: Int(exactly: AssetURLPolicy.maximumPreviewByteCount(for: resolved)) ?? .max
-            )
-            do {
-                try Task.checkCancellation()
-                guard let reader else {
-                    await failCurrent(box.task, failure: .unavailable, capture: capture, taskID: taskID)
-                    return
+            let result = try await reader.read(.init(
+                requestID: job.req, resolvedURL: resolved, access: job.info.access,
+                maximumByteCount: Int(exactly: maxBytes) ?? .max
+            ))
+            try Task.checkCancellation()
+            guard let root = await MainActor.run(body: { () -> URL? in
+                guard let root = permittedRoot(for: job) else { return nil }
+                guard result.requestID == job.req, AssetAuthority.matches(result.access, job.info.access) else {
+                    failCurrent(job, failure: .accessChanged)
+                    return nil
                 }
-                let result = try await reader.read(request)
-                try Task.checkCancellation()
-                guard let root = await deliveryRoot(
-                    box.task,
-                    result: result,
-                    capture: capture,
-                    taskID: taskID
-                ) else { return }
-                let prepared = try AssetFilesystemPreparation.containedAsset(
-                    result.bytes,
-                    fileURL: result.coordinatedURL,
-                    requestedURL: resolved,
-                    root: root
-                )
-                try Task.checkCancellation()
-                await deliverPrepared(
-                    box.task,
-                    asset: prepared.asset,
-                    displayURL: prepared.fileURL,
-                    capture: capture,
-                    taskID: taskID
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                await failMapped(box.task, error: error, capture: capture, taskID: taskID)
-            }
-        }
-        state.store(readTask, id: taskID)
+                return root
+            }) else { return }
+            let prepared = try AssetFilesystemPreparation.containedAsset(
+                result.bytes, fileURL: result.coordinatedURL, requestedURL: resolved, root: root
+            )
+            try Task.checkCancellation()
+            await deliver(prepared, for: job)
+        } catch is CancellationError { return } catch { await failCurrent(job, failure: .mapped(from: error)) }
     }
 
     @MainActor
-    private func acceptsDelivery(_ capture: AssetReadCapture, taskID: ObjectIdentifier) -> Bool {
-        state.permission(for: capture, taskID: taskID).acceptsDelivery
-    }
-
-    /// Permission and generation are read on the main thread. The caller resolves
-    /// the returned root off the main thread, then delivers only after another check.
-    @MainActor
-    private func deliveryRoot(
-        _ task: any PreviewAssetSchemeTask,
-        result: PreviewAssetReadResult,
-        capture: AssetReadCapture,
-        taskID: ObjectIdentifier
-    ) -> URL? {
-        let permission = state.permission(for: capture, taskID: taskID)
-        guard permission.acceptsDelivery, let root = permission.allowedRoot else { return nil }
-        guard result.requestID == capture.requestID, AssetAuthority.matches(result.access, capture.access) else {
-            failCurrentSync(task, failure: .accessChanged, capture: capture, taskID: taskID)
-            return nil
-        }
-        return root
-    }
-
-    @MainActor
-    private func deliverPrepared(
-        _ task: any PreviewAssetSchemeTask,
-        asset: AssetURLPolicyResult,
-        displayURL: URL,
-        capture: AssetReadCapture,
-        taskID: ObjectIdentifier
-    ) {
-        guard state.permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        guard let response = AssetDeliveryResponse.make(
-            url: task.requestURL ?? displayURL,
-            asset: asset
-        ) else {
-            // An SVG never goes out without its headers.
-            failCurrentSync(task, failure: .providerFailed, capture: capture, taskID: taskID)
+    private func deliver(_ prepared: AssetFilesystemPreparation.ContainedAsset, for job: ReadJob) {
+        let ok = { self.permittedRoot(for: job) != nil }
+        guard ok() else { return }
+        guard let response = AssetDeliveryResponse.make(url: job.sink.url() ?? prepared.fileURL, asset: prepared.asset)
+        else {
+            failCurrent(job, failure: .providerFailed)
             return
         }
-        task.receive(response: response)
-        guard state.permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        task.receive(data: asset.data)
-        guard state.permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        task.finish()
+        job.sink.resp(response)
+        guard ok() else { return }
+        job.sink.data(prepared.asset.data)
+        guard ok() else { return }
+        job.sink.done()
     }
 
     @MainActor
-    private func failCurrent(
-        _ task: any PreviewAssetSchemeTask,
-        failure: PreviewAssetReadFailure,
-        capture: AssetReadCapture,
-        taskID: ObjectIdentifier
-    ) {
-        failCurrentSync(task, failure: failure, capture: capture, taskID: taskID)
-    }
-
-    @MainActor
-    private func failCurrentSync(
-        _ task: any PreviewAssetSchemeTask,
-        failure: PreviewAssetReadFailure,
-        capture: AssetReadCapture,
-        taskID: ObjectIdentifier
-    ) {
-        guard state.permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-        task.fail(failure.schemeError)
+    private func failCurrent(_ job: ReadJob, failure: PreviewAssetReadFailure) {
+        guard permittedRoot(for: job) != nil else { return }
+        let error: Error = switch failure {
+        case .unavailable, .accessChanged, .outsideRoot: CocoaError(.fileReadNoPermission)
+        case .unsupportedType: CocoaError(.fileReadCorruptFile)
+        case .tooLarge: CocoaError(.fileReadTooLarge)
+        case .providerFailed: CocoaError(.fileReadUnknown)
+        }
+        job.sink.fail(error)
         onCurrentFailure?(failure)
-    }
-
-    /// Runs before the read returns: once it has, the stop record for `taskID` is gone.
-    @MainActor
-    private func failMapped(
-        _ task: any PreviewAssetSchemeTask,
-        error: Error,
-        capture: AssetReadCapture,
-        taskID: ObjectIdentifier
-    ) {
-        failCurrentSync(task, failure: .mapped(from: error), capture: capture, taskID: taskID)
-    }
-
-    private func report(_ failure: PreviewAssetReadFailure, capture: AssetReadCapture?, taskID: ObjectIdentifier) {
-        Task { @MainActor in
-            if let capture {
-                guard self.state.permission(for: capture, taskID: taskID).acceptsDelivery else { return }
-            }
-            self.onCurrentFailure?(failure)
-        }
-    }
-}
-
-private extension PreviewAssetReadFailure {
-    var schemeError: Error {
-        switch self {
-        case .unavailable, .accessChanged:
-            CocoaError(.fileReadNoPermission)
-        case .outsideRoot:
-            CocoaError(.fileReadNoPermission)
-        case .unsupportedType:
-            CocoaError(.fileReadCorruptFile)
-        case .tooLarge:
-            CocoaError(.fileReadTooLarge)
-        case .providerFailed:
-            CocoaError(.fileReadUnknown)
-        }
-    }
-
-    static func mapped(from error: Error) -> PreviewAssetReadFailure {
-        switch error {
-        case let failure as PreviewAssetReadFailure:
-            return failure
-        case let policy as AssetURLPolicyError:
-            switch policy {
-            case .unsupportedType, .kindChangedDuringRead:
-                return .unsupportedType
-            case let .rejectedSVG(reason):
-                SVGAssetDiagnostics.logRejection(reason)
-                return .unsupportedType
-            case .fileTooLarge:
-                return .tooLarge
-            case .missingFileSize:
-                return .providerFailed
-            }
-        case is AssetURLResolverError:
-            return .outsideRoot
-        default:
-            return .providerFailed
-        }
-    }
-}
-
-private final class SchemeTaskBox: @unchecked Sendable {
-    let task: any PreviewAssetSchemeTask
-    init(_ task: any PreviewAssetSchemeTask) {
-        self.task = task
-    }
-}
-
-private final class WKAssetSchemeTask: PreviewAssetSchemeTask {
-    private let task: any WKURLSchemeTask
-    var requestURL: URL? {
-        task.request.url
-    }
-
-    init(_ task: any WKURLSchemeTask) {
-        self.task = task
-    }
-
-    func receive(response: URLResponse) {
-        task.didReceive(response)
-    }
-
-    func receive(data: Data) {
-        task.didReceive(data)
-    }
-
-    func finish() {
-        task.didFinish()
-    }
-
-    func fail(_ error: Error) {
-        task.didFailWithError(error)
-    }
-}
-
-private final class AssetReaderBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var reader: (any PreviewAssetReading)?
-    func set(_ reader: (any PreviewAssetReading)?) {
-        lock.lock()
-        self.reader = reader
-        lock.unlock()
-    }
-
-    func current() -> (any PreviewAssetReading)? {
-        lock.lock()
-        defer { lock.unlock() }
-        return reader
     }
 }

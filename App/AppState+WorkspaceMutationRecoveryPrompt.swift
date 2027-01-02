@@ -1,102 +1,79 @@
 import Foundation
 import MarkdownCore
+import WorkspaceKit
 
 @MainActor
 extension AppState {
+    /// The registry has one prompt and only the home window shows it, so it speaks for that window.
     func refreshWorkspaceMutationReconciliationPrompt() {
-        let sessionIdentity = ObjectIdentifier(shownSession)
-        let recovery: WorkspaceMutationRecoveryContext? =
-            workspaceMutationRecoveryIDBySession[sessionIdentity]
-                .flatMap { workspaceMutationRecoveries[$0] }
-                ?? nextWorkspaceMutationRecovery()
-        if let recovery {
-            let secondaryAction: WorkspaceMutationRecoverySecondaryAction =
-                if workspaceMutationRecoveryIDBySession[sessionIdentity] == recovery.id {
+        if let home = KeyWindowRouter.shared.home(for: registry), home !== self {
+            home.refreshWorkspaceMutationReconciliationPrompt()
+            return
+        }
+        let id = ObjectIdentifier(shownSession)
+        if let recovery = registry.table[session: id].mutationRecoveryID
+            .flatMap({ registry.workspaceMutationRecoveries[$0] })
+            ?? nextWorkspaceMutationRecovery()
+        {
+            let action: WorkspaceMutationRecoverySecondaryAction =
+                if registry.table[session: id].mutationRecoveryID == recovery.id {
                     .keepEditorCopy
                 } else if !recovery.remainingSessions.isEmpty {
                     .showEditorCopy
                 } else {
                     .stopTracking
                 }
-            workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
-                recoveryID: recovery.id,
-                operation: recovery.operation,
-                sourceURL: recovery.sourceURL,
-                secondaryAction: secondaryAction
+            registry.workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
+                recoveryID: recovery.id, operation: recovery.operation,
+                sourceURL: recovery.sourceURL, secondaryAction: action
             )
             return
         }
-        workspaceMutationReconciliationPrompt = textRecoveryPrompt(for: sessionIdentity)
-    }
-
-    private func textRecoveryPrompt(for sessionIdentity: ObjectIdentifier) -> WorkspaceMutationReconciliationPrompt? {
-        if let textRecovery = workspaceMutationTextRecoveryContexts[sessionIdentity],
-           textRecovery.requiresExplicitStopTracking
-        {
-            return WorkspaceMutationReconciliationPrompt(
-                recoveryID: textRecovery.recoveryID,
-                operation: .textRecovery,
-                sourceURL: textRecovery.originalURL,
-                secondaryAction: .stopTracking
+        func needsStopTracking(_ session: DocumentSession) -> Bool {
+            registry.table[session: ObjectIdentifier(session)].textRecoveryContext?.requiresExplicitStopTracking == true
+        }
+        // Unsaved text that waits comes before the cleanup that another window's document needs.
+        let waiting = isActionableWorkspaceMutationTextRecoverySession(shownSession)
+            ? nil : nextWorkspaceMutationTextRecoverySession()
+        let offered = needsStopTracking(shownSession) ? shownSession
+            : waiting ?? registry.connectedWindows.map(\.shownSession).first(where: needsStopTracking)
+        if let offered, let textRec = registry.table[session: ObjectIdentifier(offered)].textRecoveryContext {
+            registry.workspaceMutationReconciliationPrompt = WorkspaceMutationReconciliationPrompt(
+                recoveryID: textRec.recoveryID, operation: .textRecovery, sourceURL: textRec.originalURL,
+                secondaryAction: offered === waiting ? .showEditorCopy : .stopTracking
             )
+            return
         }
-        guard !isActionableWorkspaceMutationTextRecoverySession(shownSession),
-              let textRecoverySession = nextWorkspaceMutationTextRecoverySession(),
-              let textRecovery = workspaceMutationTextRecoveryContexts[
-                  ObjectIdentifier(textRecoverySession)
-              ]
-        else {
-            return nil
-        }
-        return WorkspaceMutationReconciliationPrompt(
-            recoveryID: textRecovery.recoveryID,
-            operation: .textRecovery,
-            sourceURL: textRecovery.originalURL,
-            secondaryAction: .showEditorCopy
-        )
+        registry.workspaceMutationReconciliationPrompt = nil
     }
 
     func reconcileCurrentWorkspaceMutationRecovery() {
-        guard let recoveryID =
-            workspaceMutationRecoveryIDBySession[ObjectIdentifier(shownSession)]
-                ?? workspaceMutationReconciliationPrompt?.recoveryID
-                ?? nextWorkspaceMutationRecovery()?.id
+        guard let recoveryID = registry.table[session: ObjectIdentifier(shownSession)].mutationRecoveryID
+            ?? registry.workspaceMutationReconciliationPrompt?.recoveryID
+            ?? nextWorkspaceMutationRecovery()?.id,
+            let recovery = registry.workspaceMutationRecoveries[recoveryID]
         else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
-        guard let recovery = workspaceMutationRecoveries[recoveryID] else {
-            refreshWorkspaceMutationReconciliationPrompt()
+        if let pending = recovery.remainingSessions.first(where: { hasPendingEditorSource(for: $0) }) {
+            present(
+                AppStateError
+                    .pendingEditorSource(sessionStateURL(for: pending) ?? pending.fileURL ?? recovery.sourceURL),
+                title: "Could Not Reconcile Workspace Item"
+            )
             return
         }
-        if let pendingSession = recovery.remainingSessions.first(where: {
-            hasPendingEditorSource(for: $0)
-        }) {
+        do { try beginWorkspaceNamespaceMutation(recovery.remainingSessions, allowingExistingRecovery: true) } catch {
             present(
-                AppStateError.pendingEditorSource(
-                    sessionStateURL(for: pendingSession)
-                        ?? pendingSession.fileURL
-                        ?? recovery.sourceURL
-                ),
+                error,
                 title: "Could Not Reconcile Workspace Item"
             )
             return
         }
 
-        do {
-            try beginWorkspaceNamespaceMutation(
-                recovery.remainingSessions,
-                allowingExistingRecovery: true
-            )
-        } catch {
-            present(error, title: "Could Not Reconcile Workspace Item")
-            return
-        }
-
         let completion: WorkspaceReconciliationResult
-        do {
-            completion = try reconcileWorkspaceMutationRecovery(id: recoveryID)
-        } catch {
+        do { completion = try reconcileWorkspaceMutationRecovery(id: recoveryID) } catch {
             endWorkspaceNamespaceMutation(recovery.remainingSessions)
             drainWorkspaceMutationRefreshIfNeeded()
             present(error, title: "Could Not Reconcile Workspace Item")
@@ -105,15 +82,8 @@ extension AppState {
         }
         endWorkspaceNamespaceMutation(recovery.remainingSessions)
         drainWorkspaceMutationRefreshIfNeeded()
-
-        resumeReconciledWorkspaceWork(completion)
-        promoteNextWorkspaceMutationRecoverySessionIfNeeded()
-    }
-
-    private func resumeReconciledWorkspaceWork(_ completion: WorkspaceReconciliationResult) {
         switch completion {
-        case .creation:
-            break
+        case .creation: break
         case let .relocation(records):
             resumeWorkspaceRelocationWork(records)
             inspectReconciledWorkspaceSessions(records.map(\.session))
@@ -123,18 +93,28 @@ extension AppState {
         case let .trashFinished(records):
             resumeWorkspaceTrashWork(records)
         }
+        promoteNextWorkspaceMutationRecoverySessionIfNeeded()
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     func performWorkspaceMutationRecoverySecondaryAction() {
-        guard let prompt = workspaceMutationReconciliationPrompt else {
+        guard let prompt = registry.workspaceMutationReconciliationPrompt else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
         if prompt.operation == .textRecovery {
-            performTextRecoveryAction(prompt)
+            guard let session = registry.workspaceMutationTextRecoverySessions[prompt.recoveryID] else {
+                refreshWorkspaceMutationReconciliationPrompt()
+                return
+            }
+            if prompt.secondaryAction == .stopTracking {
+                stopTrackingWorkspaceMutationTextRecovery(for: session)
+            } else {
+                showRecoverySession(session)
+            }
             return
         }
-        guard let recovery = workspaceMutationRecoveries[prompt.recoveryID] else {
+        guard let recovery = registry.workspaceMutationRecoveries[prompt.recoveryID] else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
@@ -152,47 +132,24 @@ extension AppState {
                 refreshWorkspaceMutationReconciliationPrompt()
                 return
             }
-            do {
-                try releaseWorkspaceMutationRecovery(id: recovery.id)
-            } catch {
-                present(error, title: "Could Not Stop Tracking Workspace Recovery")
-                return
+            do { try releaseWorkspaceMutationRecovery(id: recovery.id) } catch { present(
+                error,
+                title: "Could Not Stop Tracking Workspace Recovery"
+            )
+            return
             }
             drainWorkspaceMutationRefreshIfNeeded()
             promoteNextWorkspaceMutationRecoverySessionIfNeeded()
         }
     }
 
-    private func performTextRecoveryAction(_ prompt: WorkspaceMutationReconciliationPrompt) {
-        guard let session = workspaceMutationTextRecoverySessions[prompt.recoveryID] else {
-            refreshWorkspaceMutationReconciliationPrompt()
-            return
-        }
-        switch prompt.secondaryAction {
-        case .stopTracking:
-            stopTrackingWorkspaceMutationTextRecovery(for: session)
-        case .keepEditorCopy, .showEditorCopy:
-            showRecoverySession(session)
-        }
-    }
-
-    private func showRecoverySession(_ session: DocumentSession) {
-        setCurrentDocument(session)
-        // The previous shown document is countable now. Trim before the next access.
-        reconcileSessionPolicyAfterEditorLeaseChange()
-        restoreRecoveryPrompt(for: session)
-    }
-
     func keepCurrentWorkspaceMutationEditorCopy() {
         let session = shownSession
-        let sessionIdentity = ObjectIdentifier(session)
-        guard workspaceMutationRecoveryIDBySession[sessionIdentity] != nil,
-              let oldURL = sessionStateURL(for: session)
-        else {
+        let id = ObjectIdentifier(session)
+        guard registry.table[session: id].mutationRecoveryID != nil, let oldURL = sessionStateURL(for: session) else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
-
         do {
             try persistWorkspaceMutationTextRecovery(for: session)
             try releaseWorkspaceMutationRecoverySession(session)
@@ -207,28 +164,64 @@ extension AppState {
     }
 
     func promoteNextWorkspaceMutationRecoverySessionIfNeeded() {
-        guard workspaceMutationRecoveryIDBySession[ObjectIdentifier(shownSession)] == nil
+        guard registry.table[session: ObjectIdentifier(shownSession)].mutationRecoveryID == nil,
+              !isActionableWorkspaceMutationTextRecoverySession(shownSession)
         else {
             refreshWorkspaceMutationReconciliationPrompt()
             return
         }
-        if isActionableWorkspaceMutationTextRecoverySession(shownSession) {
-            refreshWorkspaceMutationReconciliationPrompt()
-            return
-        }
         if let recovery = nextWorkspaceMutationRecovery() {
-            if let nextSession = recovery.remainingSessions.first {
-                showRecoverySession(nextSession)
+            if let next = recovery.remainingSessions.first {
+                showRecoverySession(next)
             } else {
                 refreshWorkspaceMutationReconciliationPrompt()
             }
             return
         }
-        if let nextSession = nextWorkspaceMutationTextRecoverySession() {
-            showRecoverySession(nextSession)
+        if let next = nextWorkspaceMutationTextRecoverySession() {
+            showRecoverySession(next)
             return
         }
-        workspaceMutationReconciliationPrompt = nil
+        refreshWorkspaceMutationReconciliationPrompt()
         restoreWorkspaceMutationTextRecoveryIfNeeded()
+    }
+
+    /// A document that another open window shows is not waiting: its user has it there.
+    func nextWorkspaceMutationTextRecoverySession() -> DocumentSession? {
+        registry.workspaceMutationTextRecoverySessions.values
+            .filter {
+                $0 !== shownSession && !isShownInAnotherOpenWindow($0)
+                    && registry.table[session: ObjectIdentifier($0)].textRecoveryContext != nil
+                    && isActionableWorkspaceMutationTextRecoverySession($0)
+            }
+            .sorted { first, second in
+                let firstPath = registry.table[session: ObjectIdentifier(first)].textRecoveryContext?.originalURL
+                    .absoluteString ?? ""
+                let secondPath = registry.table[session: ObjectIdentifier(second)].textRecoveryContext?.originalURL
+                    .absoluteString ?? ""
+                return firstPath < secondPath
+            }
+            .first
+    }
+
+    func inspectReconciledWorkspaceSessions(_ sessions: [DocumentSession]) {
+        for session in sessions {
+            handleExternalChange(for: session, advancingDiskEvent: false)
+        }
+        restoreRecoveryPrompt(for: shownSession)
+    }
+
+    /// The app-owned window stays connected after it closes, to keep its document for the next scene.
+    private func isShownInAnotherOpenWindow(_ session: DocumentSession) -> Bool {
+        let closed = KeyWindowRouter.shared.closedOwner(for: registry)?.windowState
+        return registry.connectedWindows.contains {
+            $0 !== windowState && $0 !== closed && $0.shownSession === session
+        }
+    }
+
+    private func showRecoverySession(_ session: DocumentSession) {
+        setCurrentDocument(session)
+        reconcileSessionPolicyAfterEditorLeaseChange()
+        restoreRecoveryPrompt(for: session)
     }
 }

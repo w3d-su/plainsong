@@ -114,17 +114,49 @@ final class EditorFindControllerTests: XCTestCase {
         XCTAssertEqual(controller.session?.total, 1)
 
         let dropsBeforeRelease = controller.droppedStaleMatchCount
+        XCTAssertEqual(controller.interruptedMatchCount, 0)
         hold.release()
         try await EditorFindControllerTestSupport.waitUntil(timeout: 2) {
             controller.droppedStaleMatchCount > dropsBeforeRelease
         }
         XCTAssertGreaterThan(controller.droppedStaleMatchCount, dropsBeforeRelease)
+        XCTAssertEqual(controller.interruptedMatchCount, 1, "the superseded search ran to its end")
         // Stale first generation must not overwrite the second result.
         XCTAssertEqual(controller.session?.total, 1)
         XCTAssertEqual(
             controller.session?.currentMatch?.range,
             (text as NSString).range(of: "zzz")
         )
+    }
+
+    /// The delay is an hour, so only a schedule that skips it can finish.
+    func testOnlyTypingAndDocumentEditsWaitForTheDebounce() async throws {
+        let text = "Needle needle"
+        let controller = EditorFindController(
+            documentBinding: EditorFindDocumentBinding(identity: documentA, text: text, revision: 1)
+        )
+        controller.debounceNanoseconds = 0
+        controller.setQuery(TextSearchQuery(pattern: "needle"))
+        try await EditorFindControllerTestSupport.waitUntil(timeout: 2) { controller.session?.total == 2 }
+        controller.debounceNanoseconds = 3_600_000_000_000
+
+        let matchCase = TextSearchQuery(pattern: "needle", caseSensitivity: .sensitive)
+        controller.setQuery(matchCase)
+        try await EditorFindControllerTestSupport.waitUntil(timeout: 2) { controller.session?.total == 1 }
+
+        controller.suspendNavigation()
+        controller.setQuery(matchCase)
+        XCTAssertNil(controller.session, "reopening the bar runs the query again")
+        try await EditorFindControllerTestSupport.waitUntil(timeout: 2) { controller.session?.total == 1 }
+
+        let completed = controller.completedMatchCount
+        controller.setQuery(TextSearchQuery(pattern: "needl", caseSensitivity: .sensitive))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(controller.completedMatchCount, completed, "typing skipped the delay")
+        controller.documentTextDidChange(text: text + "!", revision: 2)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(controller.completedMatchCount, completed, "an edit skipped the delay")
+        XCTAssertNil(controller.session)
     }
 
     // MARK: - Session completion signals App (no fixed-sleep race)

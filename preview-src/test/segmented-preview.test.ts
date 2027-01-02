@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import perf100 from "../../Fixtures/perf-100kb.md?raw";
 import type { BridgeMessage, RenderPayload } from "../src/bridge";
-import { patchMarkdownSegments } from "../src/markdown-dom";
+import { patchMarkdownSegments } from "../src/dom-patch";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
+import { markdownRangeHTML } from "../src/segment-assembly";
 import { SegmentedRenderer } from "../src/segmented-render";
 import { finest } from "./segmented-render-helpers";
 
@@ -20,21 +21,33 @@ async function loadPreview(): Promise<void> {
 }
 
 function enqueue(
-  renderID: number, text: string, fileKind: RenderPayload["fileKind"] = "md",
+  renderID: number,
+  text: string,
+  fileKind: RenderPayload["fileKind"] = "md",
   images: Partial<Pick<RenderPayload, "baseDir" | "assetRootID" | "allowRemoteImages" | "lineBreaks">> = {},
 ): void {
   const payload: RenderPayload = {
-    renderID, version: renderID, text, fileKind, assetRootID: "root", baseDir: null,
-    theme: "light", allowRemoteImages: false, lineBreaks: "standard", ...images,
+    renderID,
+    version: renderID,
+    text,
+    fileKind,
+    assetRootID: "root",
+    baseDir: null,
+    theme: "light",
+    allowRemoteImages: false,
+    lineBreaks: "standard",
+    ...images,
   };
   window.PlainsongBridge.receive({ name: "render", payload });
 }
 
 async function render(...args: Parameters<typeof enqueue>): Promise<void> {
   enqueue(...args);
-  await vi.waitFor(() => expect(messages.some((message) =>
-    message.name === "renderComplete" && message.payload.renderID === args[0],
-  )).toBe(true));
+  await vi.waitFor(() =>
+    expect(
+      messages.some((message) => message.name === "renderComplete" && message.payload.renderID === args[0]),
+    ).toBe(true),
+  );
 }
 
 function previewHTML(): string {
@@ -45,17 +58,20 @@ beforeEach(loadPreview);
 afterEach(() => vi.unstubAllGlobals());
 
 describe("segmented preview rendering through the bridge", () => {
-  const prose = Array.from({ length: 18 }, (_, index) =>
-    `## Section ${String(index + 1).padStart(5, "0")}\n\n${"Ordinary prose. ".repeat(80)}\n\n` +
-    "- [x] Reviewed\n  - Nested list.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
-  ).join("\n") +
-    "\n\n- [ ] Last task\n\n```swift\nlet tail = 123\n```\n";
+  const prose =
+    Array.from(
+      { length: 18 },
+      (_, index) =>
+        `## Section ${String(index + 1).padStart(5, "0")}\n\n${"Ordinary prose. ".repeat(80)}\n\n` +
+        "- [x] Reviewed\n  - Nested list.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
+    ).join("\n") + "\n\n- [ ] Last task\n\n```swift\nlet tail = 123\n```\n";
 
   it.each(["blank lines", "frontmatter"])("patches prose after a zero-node segment of %s", async (kind) => {
     const prefix = kind === "blank lines" ? "\n".repeat(17000) : `---\ntitle: ${"a".repeat(17000)}\n---\n\n`;
     await render(1, prefix + prose);
     const checkbox = document.querySelector<HTMLInputElement>("input")!;
-    const shifted = (kind === "blank lines" ? "\n" + prefix : prefix.replace("title:", "draft: true\ntitle:")) + prose;
+    const shifted =
+      (kind === "blank lines" ? "\n" + prefix : prefix.replace("title:", "draft: true\ntitle:")) + prose;
     const edited = shifted.replace("## Section 00008", "## Edited section");
     const parse = vi.spyOn(Element.prototype, "innerHTML", "set");
     try {
@@ -70,7 +86,9 @@ describe("segmented preview rendering through the bridge", () => {
     }
     expect(document.querySelector("input")).toBe(checkbox);
     checkbox.click();
-    expect(messages.at(-1)?.payload).toMatchObject({ line: edited.split("\n").indexOf("- [x] Reviewed") + 1 });
+    expect(messages.at(-1)?.payload).toMatchObject({
+      line: edited.split("\n").indexOf("- [x] Reviewed") + 1,
+    });
     const incremental = previewHTML();
     await loadPreview();
     await render(1, edited);
@@ -89,7 +107,7 @@ describe("segmented preview rendering through the bridge", () => {
     const root = parse(initial.html);
     const edited = source.replace("one", "one\nline").replace("two", "two\nmore\nlines");
     const next = await renderer.renderPreview(edited);
-    expect(patchMarkdownSegments(root, initial.segments!, next.segments!, parse)).toBe(true);
+    expect(patchMarkdownSegments(root, initial.segments!, next.segments!, parse).patched).toBe(true);
     expect(root.innerHTML).toBe(parse(await renderMarkdown(edited)).innerHTML);
   });
 
@@ -118,7 +136,10 @@ describe("segmented preview rendering through the bridge", () => {
     expect(checked.checked).toBe(true);
     checkbox.click();
     expect(messages.at(-1)?.payload).toMatchObject({
-      renderID: 2, version: 2, line: edited.split("\n").indexOf("- [ ] Last task") + 1, checked: true,
+      renderID: 2,
+      version: 2,
+      line: edited.split("\n").indexOf("- [ ] Last task") + 1,
+      checked: true,
     });
     const incremental = previewHTML();
     await render(3, prose);
@@ -129,31 +150,41 @@ describe("segmented preview rendering through the bridge", () => {
     expect(incremental).toBe(previewHTML());
   });
 
-  it("matches fresh HTML when edits move segment separators and duplicate heading IDs", { timeout: 60_000 }, async () => {
-    const middle = prose.indexOf("## Section 00008");
-    const edits = [
-      prose, prose.slice(middle), prose,
-      prose.slice(0, middle), prose, `## Section 00008\n\n${prose}`,
-    ];
-    const expected = new Map<string, string>();
-    for (const text of new Set(edits)) {
+  it(
+    "matches fresh HTML when edits move segment separators and duplicate heading IDs",
+    { timeout: 60_000 },
+    async () => {
+      const middle = prose.indexOf("## Section 00008");
+      const edits = [
+        prose,
+        prose.slice(middle),
+        prose,
+        prose.slice(0, middle),
+        prose,
+        `## Section 00008\n\n${prose}`,
+      ];
+      const expected = new Map<string, string>();
+      for (const text of new Set(edits)) {
+        await loadPreview();
+        await render(1, text);
+        expected.set(text, previewHTML());
+      }
       await loadPreview();
-      await render(1, text);
-      expected.set(text, previewHTML());
-    }
-    await loadPreview();
-    for (const [index, text] of edits.entries()) {
-      await render(index + 1, text);
-      expect(previewHTML()).toBe(expected.get(text));
-    }
-  });
+      for (const [index, text] of edits.entries()) {
+        await render(index + 1, text);
+        expect(previewHTML()).toBe(expected.get(text));
+      }
+    },
+  );
 
   it("compares a queued edit with the last displayed document", async () => {
     const latest = prose.replace("## Section 00008", "A new paragraph.\n\n## Section 00008");
     await render(1, prose);
     enqueue(2, latest.replace("Last task", "Discarded task"));
     await render(3, latest);
-    expect(messages.some((message) => message.name === "renderComplete" && message.payload.renderID === 2)).toBe(false);
+    expect(
+      messages.some((message) => message.name === "renderComplete" && message.payload.renderID === 2),
+    ).toBe(false);
     const incremental = previewHTML();
     await loadPreview();
     await render(1, latest);
@@ -172,23 +203,36 @@ describe("segmented preview rendering through the bridge", () => {
     expect(image("local").src).toContain("second/tail.png?plainsong-root=two");
     await render(4, edited, "md", { baseDir: "second", assetRootID: "two", allowRemoteImages: true });
     expect(image("remote").src).toBe("https://example.com/tail.png");
-    window.PlainsongBridge.receive({ name: "setTheme", payload: { theme: "dark", allowRemoteImages: false } });
+    window.PlainsongBridge.receive({
+      name: "setTheme",
+      payload: { theme: "dark", allowRemoteImages: false },
+    });
     await vi.waitFor(() => expect(image("remote").hasAttribute("src")).toBe(false));
     await render(5, text, "md", { baseDir: "second", assetRootID: "two" });
     expect(image("remote").hasAttribute("src")).toBe(false);
   });
 
   it("restores the preview after export finalizes or a root child goes missing", async () => {
-    vi.stubGlobal("__PLAINSONG_BUNDLED_CSS__", "");
+    vi.stubGlobal("__PLAINSONG_BASE_CSS__", "");
+    vi.stubGlobal("__PLAINSONG_KATEX_CSS__", "");
     await render(1, prose);
     const root = document.getElementById("preview-root")!;
     for (const phase of ["discovery", "finalization"] as const) {
-      window.PlainsongBridge.receive({ name: "exportHTML", payload: {
-        exportID: 1, renderID: 1, phase, resourceOutcomes: [], documentTitle: null,
-      } });
-      await vi.waitFor(() => expect(messages.at(-1)?.payload).toMatchObject({
-        state: { kind: phase === "discovery" ? "resourcesNeeded" : "ready" },
-      }));
+      window.PlainsongBridge.receive({
+        name: "exportHTML",
+        payload: {
+          exportID: 1,
+          renderID: 1,
+          phase,
+          resourceOutcomes: [],
+          documentTitle: null,
+        },
+      });
+      await vi.waitFor(() =>
+        expect(messages.at(-1)?.payload).toMatchObject({
+          state: { kind: phase === "discovery" ? "resourcesNeeded" : "ready" },
+        }),
+      );
     }
     const edited = prose.replace("## Section 00008", "# Edited");
     await render(2, edited);
@@ -202,15 +246,73 @@ describe("segmented preview rendering through the bridge", () => {
     expect(restored).toBe(previewHTML());
   });
 
+  it("moves the source lines of math in table cells and bold text", async () => {
+    const source = `${prose}\n\n| $a$ | B |\n|---|---|\n| $b$ | 2 |\n\nText **bold _x $c$_**.\n\n> $$\n> d\n> $$\n`;
+    await render(1, source);
+    let edited = source;
+    for (let renderID = 2; renderID < 5; renderID += 1) {
+      edited = `New line.\n\n${edited}`;
+      await render(renderID, edited);
+    }
+    const incremental = previewHTML();
+    await loadPreview();
+    await render(1, edited);
+    expect(incremental).toBe(previewHTML());
+  });
+
+  it.each(["", "$x$\n\n"])(
+    "reports the current line of a checkbox in an MDX table cell after %j",
+    async (math) => {
+      const cell = "<table><tbody><tr><td>\n\n- [ ] cell\n\n</td></tr></tbody></table>\n";
+      const source = `${prose}\n\n${math}${cell}`;
+      await render(1, source, "mdx");
+      const edited = `One.\n\nTwo.\n\n${source}`;
+      await render(2, edited, "mdx");
+      document.querySelector<HTMLInputElement>("td input")!.click();
+      expect(messages.at(-1)?.payload).toMatchObject({ line: edited.split("\n").indexOf("- [ ] cell") + 1 });
+    },
+  );
+
+  it("keeps every block of an MDX document whose authored HTML parses into other nodes", async () => {
+    // The parser makes three nodes of the paragraph around the `<div>`. Each dropped `<iframe>` leaves
+    // two newlines, which it reads as one node. The total is the same as in the tree.
+    const paragraphs = Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}. ${"Words. ".repeat(90)}`);
+    const source = [
+      "<div>One line</div>",
+      ...paragraphs.slice(0, 20),
+      '<iframe src="https://example.com/a" />',
+      ...paragraphs.slice(20, 25),
+      '<iframe src="https://example.com/b" />',
+      ...paragraphs.slice(25),
+      "- [ ] Last task\n",
+    ].join("\n\n");
+    const edited = source.replace("Paragraph 14.", "Inserted.\n\nParagraph 14, edited.");
+    await render(1, source, "mdx");
+    const last = document.getElementById("preview-root")!.lastElementChild;
+    await render(2, edited, "mdx");
+    const expected = document.createElement("main");
+    expected.innerHTML = await renderMdx(edited);
+    expect(previewHTML()).toBe(expected.innerHTML);
+    expect(document.getElementById("preview-root")!.lastElementChild).toBe(last);
+    document.querySelector<HTMLInputElement>("input")!.click();
+    expect(messages.at(-1)?.payload).toMatchObject({ line: edited.split("\n").indexOf("- [ ] Last task") + 1 });
+  });
+
   it("switches between ordinary segments and a nested diagram with a global ordinal", async () => {
     const diagram = "> ```mermaid\n> flowchart TD\n> A --> B\n> ```";
-    window.PlainsongMermaid = { default: { initialize: vi.fn(), render: async () => ({ svg: "<svg></svg>" }) } };
+    window.PlainsongMermaid = {
+      default: { initialize: vi.fn(), render: async () => ({ svg: "<svg></svg>" }) },
+    };
     try {
       await render(1, prose);
       const original = previewHTML();
       await render(2, prose.replace("## Section 00008", diagram) + "\n" + diagram);
-      expect(Array.from(document.querySelectorAll<HTMLElement>(".mermaid-rendered svg"),
-        (svg) => svg.parentElement?.dataset.mermaidOrdinal)).toEqual(["0", "1"]);
+      expect(
+        Array.from(
+          document.querySelectorAll<HTMLElement>(".mermaid-rendered svg"),
+          (svg) => svg.parentElement?.dataset.mermaidOrdinal,
+        ),
+      ).toEqual(["0", "1"]);
       await render(3, prose);
       expect(previewHTML()).toBe(original);
     } finally {
@@ -219,13 +321,21 @@ describe("segmented preview rendering through the bridge", () => {
   });
 
   it("keeps unchanged math in place and matches the full HTML after each edit", async () => {
-    for (const [kind, whole] of [["md", renderMarkdown], ["mdx", renderMdx]] as const) {
+    for (const [kind, whole] of [
+      ["md", renderMarkdown],
+      ["mdx", renderMdx],
+    ] as const) {
       await loadPreview();
       const source = "$a$ and $a$\n\n$$\na\n$$";
       const edits = [
-        source, source.replace("and $a$", "and $b$"), source.replace("and $a$", "and $\\badcmd$"),
-        "$\\badcmd$ and $\\badcmd$", source, "prefix\n\n" + source,
-        source + "\n\n[ref]: /target", source + '\n\n`<span data-plainsong-math-slot="0"></span>`',
+        source,
+        source.replace("and $a$", "and $b$"),
+        source.replace("and $a$", "and $\\badcmd$"),
+        "$\\badcmd$ and $\\badcmd$",
+        source,
+        "prefix\n\n" + source,
+        source + "\n\n[ref]: /target",
+        source + '\n\n`<span data-plainsong-math-slot="0"></span>`',
       ];
       let firstMath: Element | null = null;
       for (const [index, text] of edits.entries()) {
@@ -241,7 +351,8 @@ describe("segmented preview rendering through the bridge", () => {
   });
 
   it("renders authored MDX math with its enclosing element and cannot claim a math slot", async () => {
-    const text = '<div className="math-inline">$x$ tail</div>\n\n<span data-plainsong-math-slot="0">authored</span>\n\n$x$';
+    const text =
+      '<div className="math-inline">$x$ tail</div>\n\n<span data-plainsong-math-slot="0">authored</span>\n\n$x$';
     await render(1, text, "mdx");
     const expected = document.createElement("main");
     expected.innerHTML = await renderMdx(text);
@@ -255,7 +366,11 @@ describe("segmented preview rendering through the bridge", () => {
     // Shift every later line, and repeat a heading so later IDs gain suffixes.
     const inserted = `${perf100.slice(0, middle)}\n## Section 00001\n\nInserted $x$ and\ntwo lines.\n${perf100.slice(middle)}`;
     const end = inserted.lastIndexOf("\n## Section");
-    const edits = [perf100, inserted, `${inserted.slice(0, end)}\n\nTyped near the end.\n${inserted.slice(end)}`];
+    const edits = [
+      perf100,
+      inserted,
+      `${inserted.slice(0, end)}\n\nTyped near the end.\n${inserted.slice(end)}`,
+    ];
     for (const [index, text] of edits.entries()) await render(index + 1, text);
     const incremental = previewHTML();
 
@@ -299,9 +414,43 @@ describe("segmented preview rendering through the bridge", () => {
     const edited = `Inserted paragraph.\n\nSecond line.\n\n${perf100}`;
     await render(2, edited);
 
-    document.querySelectorAll<HTMLInputElement>('input[data-task-checkbox="true"]')[10].click();
+    document.querySelectorAll<HTMLInputElement>('input[data-task-checkbox="true"]')[10]!.click();
     const toggle = messages.filter((message) => message.name === "checkboxToggled").at(-1);
-    const taskLines = edited.split("\n").flatMap((source, index) => (/^- \[[ x]\] /u.test(source) ? [index + 1] : []));
+    const taskLines = edited
+      .split("\n")
+      .flatMap((source, index) => (/^- \[[ x]\] /u.test(source) ? [index + 1] : []));
     expect(toggle?.name === "checkboxToggled" ? toggle.payload.line : undefined).toBe(taskLines[10]);
+  });
+
+  it("numbers the diagrams by their code blocks, not by the word in other code", async () => {
+    const fence = (language: string) => "```" + language + "\ngraph TD; A-->B\n```\n";
+    const text = {
+      md: [
+        "Inline `language-mermaid` and `lang-mermaid`.\n",
+        fence("mermaidjs"),
+        fence("mermaid"),
+        "~~~mermaid\ngraph LR; B-->C\n~~~\n",
+        "- item\n\n  " + fence("mermaid").replaceAll("\n", "\n  ").trimEnd() + "\n",
+        fence("mermaid"),
+      ].join("\n"),
+      mdx: [
+        '<pre><code className="language-mermaid">{"graph TD; A"}</code></pre>\n',
+        'Inline <code className="language-mermaid">x</code>.\n',
+        fence("mermaid"),
+        fence("mermaid"),
+      ].join("\n"),
+    };
+    for (const kind of ["md", "mdx"] as const) {
+      const { segments } = await new SegmentedRenderer(kind, finest).renderPreview(text[kind]);
+      expect(segments!.length, kind).toBeGreaterThan(2);
+      for (const [index, segment] of segments!.entries()) {
+        const before = document.createElement("div");
+        before.innerHTML = markdownRangeHTML(segments!, 0, index);
+        expect(segment.mermaidOffset, `${kind} ${index}`).toBe(
+          before.querySelectorAll("pre > code.language-mermaid").length,
+        );
+      }
+      expect(segments!.at(-1)!.mermaidOffset, kind).toBeGreaterThan(1);
+    }
   });
 });

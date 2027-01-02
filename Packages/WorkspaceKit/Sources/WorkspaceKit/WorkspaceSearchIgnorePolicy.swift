@@ -1,50 +1,29 @@
 import Foundation
 import WorkspaceCore
 
-/// The documented, bounded subset of root and nested `.gitignore` / `.ignore` handling.
-struct WorkspaceSearchIgnorePolicy {
+/// Bounded subset of root and nested `.gitignore` / `.ignore` handling with zero-alloc glob matching.
+struct WorkspaceSearchIgnorePolicy: Sendable {
     private let rules: [WorkspaceSearchIgnoreRule]
 
     static func load(
-        rootAuthority: WorkspaceFileSystemRootAuthority,
-        candidatePaths: [String],
-        limits: WorkspaceSearchLimits,
-        reader: any WorkspaceSearchFileReading
+        rootAuthority: WorkspaceFileSystemRootAuthority, candidatePaths: [String],
+        limits: WorkspaceSearchLimits, reader: any WorkspaceSearchFileReading
     ) async throws -> WorkspaceSearchIgnorePolicy {
-        guard limits.maximumIgnoreFiles > 0, limits.maximumIgnoreFileSizeBytes >= 0 else {
-            return WorkspaceSearchIgnorePolicy(rules: [])
-        }
-
-        let directories = ancestorDirectories(for: candidatePaths)
-        let readLimit = inclusiveLimit(for: limits.maximumIgnoreFileSizeBytes)
-        var reads = 0
-        var probes = 0
-        var rules: [WorkspaceSearchIgnoreRule] = []
-
-        outer: for directory in directories {
-            for filename in [".gitignore", ".ignore"] {
-                guard reads < limits.maximumIgnoreFiles,
-                      probes < limits.maximumIgnoreFileProbes
-                else { break outer }
+        guard limits.maximumIgnoreFiles > 0, limits.maximumIgnoreFileSizeBytes >= 0 else { return .init(rules: []) }
+        let cap = limits.maximumIgnoreFileSizeBytes < Int.max
+            ? limits.maximumIgnoreFileSizeBytes + 1 : limits.maximumIgnoreFileSizeBytes
+        var reads = 0, probes = 0, rules: [WorkspaceSearchIgnoreRule] = []
+        outer: for dir in ancestorDirs(for: candidatePaths) {
+            for name in [".gitignore", ".ignore"] {
+                guard reads < limits.maximumIgnoreFiles, probes < limits.maximumIgnoreFileProbes else { break outer }
                 try Task.checkCancellation()
                 probes += 1
-
-                let relativePath = directory.isEmpty ? filename : "\(directory)/\(filename)"
-                guard let location = try? rootAuthority.location(relativePath: relativePath) else {
-                    continue
-                }
-
+                guard let loc = try? rootAuthority.location(relativePath: dir.isEmpty ? name : "\(dir)/\(name)")
+                else { continue }
                 let data: Data
                 do {
-                    data = try await reader.readFile(
-                        at: location,
-                        maximumByteCount: readLimit
-                    )
-                } catch let error as CancellationError {
-                    throw error
-                } catch WorkspaceSearchFileReadError.disappeared {
-                    // Most directories have no ignore file. A probe that finds none reads
-                    // nothing, so it counts toward `maximumIgnoreFileProbes` only.
+                    data = try await reader.readFile(at: loc, maximumByteCount: cap)
+                } catch let err as CancellationError { throw err } catch WorkspaceSearchFileReadError.disappeared {
                     continue
                 } catch {
                     reads += 1
@@ -52,212 +31,113 @@ struct WorkspaceSearchIgnorePolicy {
                 }
                 reads += 1
                 guard data.count <= limits.maximumIgnoreFileSizeBytes,
-                      let contents = String(data: data, encoding: .utf8)
-                else {
-                    continue
-                }
+                      let body = String(data: data, encoding: .utf8) else { continue }
                 try Task.checkCancellation()
-                rules.append(contentsOf: WorkspaceSearchIgnoreRule.parse(contents, baseDirectory: directory))
+                rules.append(contentsOf: WorkspaceSearchIgnoreRule.parse(body, baseDir: dir))
             }
         }
-
-        return WorkspaceSearchIgnorePolicy(rules: rules)
+        return .init(rules: rules)
     }
 
+    /// Decides each folder of the path from the root down, then the file. A level that no rule matches
+    /// keeps the answer of its folder. Unlike in Git, a later `!` rule may re-include a child of an ignored folder.
     func isIgnored(relativePath: String) -> Bool {
-        var isIgnored = false
-        for rule in rules where rule.matches(relativePath: relativePath) {
-            isIgnored = !rule.isNegated
+        let path = relativePath.splitOnPathSeparator(omittingEmptySubsequences: true)
+        var excludingRule = -1
+        for index in path.indices {
+            let isDirectory = index < path.count - 1
+            guard let rule = rules.lastIndex(where: { $0.matches(path[...index], isDirectory: isDirectory) }),
+                  rule > excludingRule else { continue }
+            excludingRule = rules[rule].isNegated ? -1 : rule
         }
-        return isIgnored
+        return excludingRule >= 0
     }
 
-    private static func ancestorDirectories(for paths: [String]) -> [String] {
-        var directories = [WorkspacePathByteKey(""): ""]
+    private static func ancestorDirs(for paths: [String]) -> [String] {
+        var dirs = [WorkspacePathByteKey(""): ""]
         for path in paths {
-            let components = path.splitOnPathSeparator(omittingEmptySubsequences: true)
-            guard components.count > 1 else { continue }
-
-            var directory = ""
-            for component in components.dropLast() {
-                directory = directory.isEmpty ? String(component) : "\(directory)/\(component)"
-                directories[WorkspacePathByteKey(directory)] = directory
+            let parts = path.splitOnPathSeparator(omittingEmptySubsequences: true)
+            guard parts.count > 1 else { continue }
+            var dir = ""
+            for part in parts.dropLast() {
+                dir = dir.isEmpty ? String(part) : "\(dir)/\(part)"
+                dirs[WorkspacePathByteKey(dir)] = dir
             }
         }
-
-        return directories.values.sorted { first, second in
-            let firstDepth = first.splitOnPathSeparator(omittingEmptySubsequences: true).count
-            let secondDepth = second.splitOnPathSeparator(omittingEmptySubsequences: true).count
-            return firstDepth == secondDepth
-                ? WorkspacePathByteKey(first) < WorkspacePathByteKey(second)
-                : firstDepth < secondDepth
+        return dirs.values.sorted { lhs, rhs in
+            let ld = lhs.isEmpty ? 0 : lhs.utf8.reduce(1) { $0 + ($1 == 0x2F ? 1 : 0) }
+            let rd = rhs.isEmpty ? 0 : rhs.utf8.reduce(1) { $0 + ($1 == 0x2F ? 1 : 0) }
+            return ld == rd ? WorkspacePathByteKey(lhs) < WorkspacePathByteKey(rhs) : ld < rd
         }
-    }
-
-    private static func inclusiveLimit(for limit: Int) -> Int {
-        guard limit < Int.max else { return limit }
-        return limit + 1
     }
 }
 
-private struct WorkspaceSearchIgnoreRule {
-    let baseDirectory: String
-    let pattern: String
-    let isNegated: Bool
-    let isRooted: Bool
-    let isDirectoryOnly: Bool
-    let hasPathSeparator: Bool
+private struct WorkspaceSearchIgnoreRule: Sendable {
+    let base: [Substring]
+    let components: [String]
+    let isNegated, isDirOnly: Bool
 
-    static func parse(_ contents: String, baseDirectory: String) -> [WorkspaceSearchIgnoreRule] {
-        contents.split(separator: "\n", omittingEmptySubsequences: false).compactMap { rawLine in
-            var line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+    static func parse(_ contents: String, baseDir: String) -> [Self] {
+        let body = contents.first == "\u{FEFF}" ? contents.dropFirst() : contents[...]
+        let base = baseDir.splitOnPathSeparator()
+        // `\r\n` is one `Character`, which a split at `\n` passes over.
+        return body.split { $0 == "\n" || $0 == "\r\n" }.compactMap { rawLine in
+            // As in Git, only trailing spaces are not part of a name.
+            var line = String(rawLine)
+            while line.last == " " || line.last == "\r" {
+                line.removeLast()
+            }
             guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
-
-            let isNegated = line.removeFirstIfPresent("!")
-            let isRooted = line.removeFirstIfPresent("/")
-            let isDirectoryOnly = line.removeLastIfPresent("/")
+            let neg = line.first == "!" ? (line.removeFirst(), true).1 : false
+            let rooted = line.first == "/" ? (line.removeFirst(), true).1 : false
+            let dirOnly = line.last == "/" ? (line.removeLast(), true).1 : false
             guard !line.isEmpty else { return nil }
-
-            return WorkspaceSearchIgnoreRule(
-                baseDirectory: baseDirectory,
-                pattern: line,
-                isNegated: isNegated,
-                isRooted: isRooted,
-                isDirectoryOnly: isDirectoryOnly,
-                hasPathSeparator: line.containsPathSeparator
-            )
+            // A pattern without a separator names an entry at any depth.
+            let anyDepth = rooted || line.containsPathSeparator ? [] : ["**"]
+            let comps = line.splitOnPathSeparator(omittingEmptySubsequences: false).map(String.init)
+            // `dir/**` names everything inside `dir`, but not `dir`.
+            let inside = comps.count > 1 && comps.last == "**" ? ["*"] : []
+            return Self(base: base, components: anyDepth + comps + inside, isNegated: neg, isDirOnly: dirOnly)
         }
     }
 
-    func matches(relativePath: String) -> Bool {
-        guard let localPath = pathRelativeToBase(relativePath) else { return false }
-
-        if !isDirectoryOnly, matchesTarget(localPath) {
-            return true
-        }
-        // A matching directory excludes its descendants even without a trailing slash.
-        return directoryPrefixes(of: localPath).contains { matchesTarget($0) }
+    /// Whether this rule names the entry at `path` itself, not something above it.
+    func matches(_ path: ArraySlice<Substring>, isDirectory: Bool) -> Bool {
+        guard isDirectory || !isDirOnly, path.count > base.count,
+              zip(base, path).allSatisfy({ $0.utf8.elementsEqual($1.utf8) }) else { return false }
+        return Self.matchWildcard(components, path.dropFirst(base.count), star: "**") { Self.matchComp($0, $1) }
     }
 
-    private func pathRelativeToBase(_ relativePath: String) -> String? {
-        guard !baseDirectory.isEmpty else { return relativePath }
-        let prefix = "\(baseDirectory)/"
-        guard relativePath.utf8.starts(with: prefix.utf8) else { return nil }
-        // Drop bytes, not `Character`s: the separator can merge with a following combining mark.
-        return String(decoding: relativePath.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
-    }
-
-    private func directoryPrefixes(of path: String) -> [String] {
-        let components = path.splitOnPathSeparator(omittingEmptySubsequences: true)
-        guard components.count > 1 else { return [] }
-
-        var result: [String] = []
-        var current = ""
-        for component in components.dropLast() {
-            current = current.isEmpty ? String(component) : "\(current)/\(component)"
-            result.append(current)
+    private static func matchComp(_ pat: String, _ val: Substring) -> Bool {
+        let pu = pat.utf8, vu = val.utf8
+        if !pu.contains(where: { $0 >= 0x80 }), !vu.contains(where: { $0 >= 0x80 }) {
+            return matchWildcard(pu, vu, star: 0x2A) { $0 == 0x3F || $0 == $1 }
         }
-        return result
-    }
-
-    private func matchesTarget(_ path: String) -> Bool {
-        if isRooted || hasPathSeparator {
-            return WorkspaceSearchGlob.matches(pathPattern: pattern, path: path)
-        }
-
-        return path.splitOnPathSeparator(omittingEmptySubsequences: true).contains { component in
-            WorkspaceSearchGlob.matchesComponent(pattern: pattern, value: String(component))
+        return matchWildcard(Array(pat), Array(val), star: "*") {
+            $0 == "?" || String($0).utf8.elementsEqual(String($1).utf8)
         }
     }
-}
 
-private enum WorkspaceSearchGlob {
-    static func matches(pathPattern: String, path: String) -> Bool {
-        let patternComponents = pathPattern.splitOnPathSeparator(omittingEmptySubsequences: false).map(String.init)
-        let pathComponents = path.splitOnPathSeparator(omittingEmptySubsequences: false).map(String.init)
-        var cache: [String: Bool] = [:]
-
-        func match(_ patternIndex: Int, _ pathIndex: Int) -> Bool {
-            let key = "\(patternIndex):\(pathIndex)"
-            if let cached = cache[key] {
-                return cached
-            }
-
-            let value: Bool = if patternIndex == patternComponents.count {
-                pathIndex == pathComponents.count
-            } else if patternComponents[patternIndex] == "**" {
-                if patternIndex + 1 == patternComponents.count {
-                    true
-                } else {
-                    (pathIndex ... pathComponents.count).contains {
-                        match(patternIndex + 1, $0)
-                    }
-                }
-            } else if pathIndex < pathComponents.count,
-                      matchesComponent(pattern: patternComponents[patternIndex], value: pathComponents[pathIndex])
-            {
-                match(patternIndex + 1, pathIndex + 1)
-            } else {
-                false
-            }
-            cache[key] = value
-            return value
-        }
-
-        return match(0, 0)
-    }
-
-    static func matchesComponent(pattern: String, value: String) -> Bool {
-        let patternCharacters = Array(pattern)
-        let valueCharacters = Array(value)
-        var patternIndex = 0
-        var valueIndex = 0
-        var starIndex: Int?
-        var retryValueIndex = 0
-
-        while valueIndex < valueCharacters.count {
-            if patternIndex < patternCharacters.count, patternCharacters[patternIndex] == "*" {
-                starIndex = patternIndex
-                patternIndex += 1
-                retryValueIndex = valueIndex
-            } else if patternIndex < patternCharacters.count,
-                      patternCharacters[patternIndex] == "?"
-                      || utf8BytesMatch(patternCharacters[patternIndex], valueCharacters[valueIndex])
-            {
-                patternIndex += 1
-                valueIndex += 1
-            } else if let starIndex {
-                patternIndex = starIndex + 1
-                retryValueIndex += 1
-                valueIndex = retryValueIndex
+    private static func matchWildcard<P: Collection, V: Collection>(
+        _ pat: P, _ val: V, star: P.Element, matches: (P.Element, V.Element) -> Bool
+    ) -> Bool where P.Element: Equatable {
+        var pi = pat.startIndex, vi = val.startIndex, sv = val.startIndex
+        var sp: P.Index?
+        while vi < val.endIndex {
+            if pi < pat.endIndex, pat[pi] == star {
+                (sp, pi, sv) = (pi, pat.index(after: pi), vi)
+            } else if pi < pat.endIndex, matches(pat[pi], val[vi]) {
+                (pi, vi) = (pat.index(after: pi), val.index(after: vi))
+            } else if let saved = sp {
+                sv = val.index(after: sv)
+                (pi, vi) = (pat.index(after: saved), sv)
             } else {
                 return false
             }
         }
-
-        while patternIndex < patternCharacters.count, patternCharacters[patternIndex] == "*" {
-            patternIndex += 1
+        while pi < pat.endIndex, pat[pi] == star {
+            pi = pat.index(after: pi)
         }
-        return patternIndex == patternCharacters.count
-    }
-
-    private static func utf8BytesMatch(_ first: Character, _ second: Character) -> Bool {
-        // Keep wildcard consumption grapheme-based without inheriting Character's
-        // canonical-equivalent equality for literal path bytes.
-        String(first).utf8.elementsEqual(String(second).utf8)
-    }
-}
-
-private extension String {
-    mutating func removeFirstIfPresent(_ character: Character) -> Bool {
-        guard first == character else { return false }
-        removeFirst()
-        return true
-    }
-
-    mutating func removeLastIfPresent(_ character: Character) -> Bool {
-        guard last == character else { return false }
-        removeLast()
-        return true
+        return pi == pat.endIndex
     }
 }

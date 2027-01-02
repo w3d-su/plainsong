@@ -1,7 +1,28 @@
 import Foundation
 import MarkdownCore
 
+private typealias RecoverySlot = ReferenceWritableKeyPath<IOSDocumentEntry, IOSRecoveryRecord?>
+
 extension IOSUIDocumentStore {
+    /// Transient observation/lifecycle barriers never imply a clean document.
+    func writeBarrier(_ entry: IOSDocumentEntry, allowsClosing: Bool = false) -> Bool {
+        entry.fenced || entry.externalToken != nil || entry.pendingProposal != nil
+            || entry.hasDeferredExternalChange
+            || entry.isRetiring || entry.portClosed || (entry.isClosing && !allowsClosing)
+    }
+
+    func refreshWritableState(_ entry: IOSDocumentEntry) {
+        guard !entry.closed, !entry.superseded, !entry.fenced else { return }
+        let writable = entry.allowsProviderWrite
+            && leaseStillAuthorizes(entry, generation: entry.accessGeneration)
+            && !writeBarrier(entry)
+        if case let .saving(_, generation, operationID) = entry.state, entry.inFlightText != nil {
+            setState(.saving(canWrite: writable, accessGeneration: generation, operationID: operationID), entry: entry)
+        } else {
+            setState(.ready(canWrite: writable, accessGeneration: entry.accessGeneration), entry: entry)
+        }
+    }
+
     public func save(_ identity: IOSDocumentIdentity) async throws -> IOSSaveAcknowledgement {
         try Task.checkCancellation()
         let entry = try requireEntry(identity)
@@ -12,19 +33,14 @@ extension IOSUIDocumentStore {
 
     func saveSnapshot(_ entry: IOSDocumentEntry, allowsClosing: Bool) async throws -> IOSSaveAcknowledgement {
         guard let session = entry.session else { throw IOSDocumentFailure.unavailable }
-        let identity = entry.identity
         let operation = IOSDocumentSaveOperation(
-            sequence: entry.nextSequence + 1,
-            operationID: UUID(),
-            snapshotText: session.text,
-            capturedVersion: session.version,
-            accessGeneration: entry.accessGeneration,
-            identity: identity,
-            allowsClosing: allowsClosing
+            sequence: entry.nextSequence + 1, operationID: UUID(),
+            snapshotText: session.text, capturedVersion: session.version,
+            accessGeneration: entry.accessGeneration, identity: entry.identity, allowsClosing: allowsClosing
         )
         entry.nextSequence = operation.sequence
         let acknowledgement = try await enqueue(entry, operation)
-        await discardSupersededCheckpoint(entry, savedVersion: operation.capturedVersion)
+        await discardSupersededCheckpoints(entry, newerVersion: operation.capturedVersion, requireClean: true)
         if let record = entry.checkpoint, record.revisionVersion == operation.capturedVersion,
            !entry.fenced, !session.isDirty, session.version == operation.capturedVersion
         {
@@ -33,38 +49,33 @@ extension IOSUIDocumentStore {
                     recordID: record.recordID, persistedText: acknowledgement.savedText,
                     liveText: session.text, liveVersion: session.version
                 )
-                if entry.checkpoint?.recordID == record.recordID {
-                    entry.checkpoint = nil
-                }
-                if entry.recoveryReceipt?.recordID == record.recordID {
-                    entry.recoveryReceipt = nil
-                }
-            } catch { /* Keep unconfirmed checkpoints available for recovery. */ }
+                clearCheckpointSlot(record.recordID, entry: entry)
+            } catch {}
         }
         return acknowledgement
     }
 
-    /// A checkpoint written by a background flush that timed out holds an older revision. Once
-    /// a later revision of the same session is confirmed on disk, nothing else removes it.
-    func discardSupersededCheckpoint(_ entry: IOSDocumentEntry, savedVersion: Int) async {
-        guard let record = entry.checkpoint, record.revisionVersion < savedVersion, !entry.fenced,
-              let session = entry.session, !session.isDirty, session.version == savedVersion
-        else { return }
-        await dropSuperseded(record, entry: entry, newerVersion: savedVersion)
+    func discardSupersededCheckpoints(_ entry: IOSDocumentEntry, newerVersion: Int, requireClean: Bool) async {
+        if requireClean {
+            guard !entry.fenced, let session = entry.session, !session.isDirty, session.version == newerVersion else {
+                return
+            }
+        }
+        let staleIDs = entry.durableCheckpointIDs.compactMap { id, ver in ver < newerVersion ? id : nil }
+        for recordID in staleIDs {
+            do {
+                try await recovery.discardSuperseded(
+                    recordID: recordID, documentID: entry.identity.rawValue, newerVersion: newerVersion
+                )
+            } catch { continue }
+            clearCheckpointSlot(recordID, entry: entry)
+        }
     }
 
-    func dropSuperseded(_ record: IOSRecoveryRecord, entry: IOSDocumentEntry, newerVersion: Int) async {
-        do {
-            try await recovery.discardSuperseded(
-                recordID: record.recordID, documentID: entry.identity.rawValue, newerVersion: newerVersion
-            )
-        } catch { return }
-        if entry.checkpoint?.recordID == record.recordID {
-            entry.checkpoint = nil
-        }
-        if entry.recoveryReceipt?.recordID == record.recordID {
-            entry.recoveryReceipt = nil
-        }
+    private func clearCheckpointSlot(_ recordID: UUID, entry: IOSDocumentEntry) {
+        entry.durableCheckpointIDs[recordID] = nil
+        if entry.checkpoint?.recordID == recordID { entry.checkpoint = nil }
+        if entry.recoveryReceipt?.recordID == recordID { entry.recoveryReceipt = nil }
     }
 
     func watchEdits(_ entry: IOSDocumentEntry) {
@@ -72,9 +83,10 @@ extension IOSUIDocumentStore {
         // Subscribe now, not when the task first runs: an edit made before then would
         // otherwise never reach autosave or recovery. The stream buffers that edit.
         let changes = session.textChanges(includeCurrent: false)
-        entry.textTask = Task { @MainActor in
+        entry.textTask = Task { @MainActor [weak self, weak entry] in
             for await _ in changes {
-                self.scheduleAutosave(entry)
+                guard let self, let entry else { return }
+                scheduleAutosave(entry)
             }
         }
     }
@@ -90,25 +102,24 @@ extension IOSUIDocumentStore {
         entry.autosaveGeneration += 1
         let generation = entry.autosaveGeneration
         entry.autosaveTask?.cancel()
-        entry.autosaveTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: self.timing.autosaveDelayNanoseconds)
-            guard !Task.isCancelled, entry.autosaveGeneration == generation else { return }
-            guard let session = entry.session, session.isDirty else { return }
-            guard !self.writeBarrier(entry), entry.allowsProviderWrite else { return }
-            guard self.guardCurrentAuthority(entry, generation: entry.accessGeneration) else { return }
-            _ = try? await self.save(entry.identity)
+        entry.autosaveTask = Task { @MainActor [weak self, weak entry] in
+            try? await Task.sleep(nanoseconds: self?.timing.autosaveDelayNanoseconds ?? 0)
+            guard !Task.isCancelled, let self, let entry, entry.autosaveGeneration == generation,
+                  let session = entry.session, session.isDirty,
+                  !self.writeBarrier(entry), entry.allowsProviderWrite,
+                  guardCurrentAuthority(entry, generation: entry.accessGeneration)
+            else { return }
+            _ = try? await save(entry.identity)
         }
     }
 
-    func enqueue(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation
+    private func enqueue(
+        _ entry: IOSDocumentEntry, _ operation: IOSDocumentSaveOperation
     ) async throws -> IOSSaveAcknowledgement {
         try await withCheckedThrowingContinuation { continuation in
             entry.queue.enqueue {
                 do {
-                    let acknowledgement = try await self.performSave(entry, operation)
-                    continuation.resume(returning: acknowledgement)
+                    try await continuation.resume(returning: self.performSave(entry, operation))
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -116,44 +127,34 @@ extension IOSUIDocumentStore {
         }
     }
 
-    func performSave(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation
+    private func performSave(
+        _ entry: IOSDocumentEntry, _ operation: IOSDocumentSaveOperation
     ) async throws -> IOSSaveAcknowledgement {
-        guard guardSaveAuthority(entry, operation) else {
-            throw IOSDocumentFailure.documentChanged
-        }
-        if writeBarrier(entry, allowsClosing: operation.allowsClosing) {
-            throw IOSDocumentFailure.conflict
-        }
-        if !entry.allowsProviderWrite {
-            throw IOSDocumentFailure.access(.readOnly)
-        }
-        if baselineAlreadyHolds(entry, operation) {
-            return acknowledgeWithoutWrite(entry, operation)
+        if let failure = saveRefusal(entry, operation) { throw failure }
+        if let baseline = entry.lastPersistedText, let session = entry.session, !session.isDirty,
+           ExactSourceText.matches(baseline, operation.snapshotText),
+           ExactSourceText.matches(session.text, operation.snapshotText)
+        {
+            entry.lastAcknowledgedSequence = max(entry.lastAcknowledgedSequence, operation.sequence)
+            let ack = makeAcknowledgement(entry, operation)
+            entry.lastAcknowledgement = ack
+            emit(.saveCompleted(ack))
+            return ack
         }
         entry.inFlightText = operation.snapshotText
-        setState(
-            .saving(
-                canWrite: !writeBarrier(entry)
-                    && entry.allowsProviderWrite
-                    && leaseStillAuthorizes(entry, generation: entry.accessGeneration),
-                accessGeneration: entry.accessGeneration,
-                operationID: operation.operationID
-            ),
-            entry: entry
-        )
-        // Observers run inside setState and can invalidate the live grant
-        // before this returns. Do not start the provider write on that grant.
-        if let failure = refusalAfterSavingNotification(entry, operation) {
-            abandonUnstartedSave(entry)
+        let writable = !writeBarrier(entry) && entry.allowsProviderWrite
+            && leaseStillAuthorizes(entry, generation: entry.accessGeneration)
+        setState(.saving(canWrite: writable, accessGeneration: entry.accessGeneration,
+                         operationID: operation.operationID), entry: entry)
+        if let failure = saveRefusal(entry, operation) {
+            entry.inFlightText = nil
+            refreshIfLive(entry)
             throw failure
         }
         let disposition: IOSDocumentFileWriteDisposition = await withCheckedContinuation { continuation in
             var resumed = false
             entry.filePort.save(
-                snapshot: IOSDocumentTextCodec.encode(operation.snapshotText),
-                operationID: operation.operationID
+                snapshot: IOSDocumentTextCodec.encode(operation.snapshotText), operationID: operation.operationID
             ) { disposition in
                 self.applySaveResult(entry, operation, disposition)
                 if !resumed {
@@ -164,146 +165,215 @@ extension IOSUIDocumentStore {
         }
         switch disposition {
         case .stored:
-            guard let acknowledgement = entry.lastAcknowledgement,
-                  acknowledgement.operationID == operation.operationID
-            else {
+            guard let ack = entry.lastAcknowledgement, ack.operationID == operation.operationID else {
                 throw IOSDocumentFailure.documentChanged
             }
-            return acknowledgement
-        case .failed:
-            throw IOSDocumentFailure.saveFailed
-        case .indeterminate:
-            throw IOSDocumentFailure.indeterminate
+            return ack
+        case .failed: throw IOSDocumentFailure.saveFailed
+        case .indeterminate: throw IOSDocumentFailure.indeterminate
         }
     }
 
-    /// Authority and the write barrier after the synchronous saving notification.
-    func refusalAfterSavingNotification(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation
-    ) -> IOSDocumentFailure? {
-        if !guardSaveAuthority(entry, operation) {
+    private func refreshIfLive(_ entry: IOSDocumentEntry) {
+        if entry.openFinished, !entry.closed, !entry.superseded, byResource[entry.resourceKey] === entry {
+            refreshWritableState(entry)
+        }
+    }
+
+    private func saveRefusal(_ entry: IOSDocumentEntry, _ op: IOSDocumentSaveOperation) -> IOSDocumentFailure? {
+        guard entry.identity == op.identity, guardCurrentAuthority(entry, generation: op.accessGeneration) else {
             return .documentChanged
         }
-        if writeBarrier(entry, allowsClosing: operation.allowsClosing) {
-            return .conflict
-        }
-        if !entry.allowsProviderWrite {
-            return .access(.readOnly)
-        }
-        return nil
-    }
-
-    func abandonUnstartedSave(_ entry: IOSDocumentEntry) {
-        entry.inFlightText = nil
-        guard entry.openFinished, !entry.closed, !entry.superseded, byResource[entry.resourceKey] === entry else {
-            return
-        }
-        refreshWritableState(entry)
-    }
-
-    func baselineAlreadyHolds(_ entry: IOSDocumentEntry, _ operation: IOSDocumentSaveOperation) -> Bool {
-        guard let baseline = entry.lastPersistedText, let session = entry.session else { return false }
-        return !session.isDirty
-            && ExactSourceText.matches(baseline, operation.snapshotText)
-            && ExactSourceText.matches(session.text, operation.snapshotText)
-    }
-
-    func acknowledgeWithoutWrite(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation
-    ) -> IOSSaveAcknowledgement {
-        entry.lastAcknowledgedSequence = max(entry.lastAcknowledgedSequence, operation.sequence)
-        let acknowledgement = acknowledgement(entry, operation)
-        entry.lastAcknowledgement = acknowledgement
-        emit(.saveCompleted(acknowledgement))
-        return acknowledgement
+        if writeBarrier(entry, allowsClosing: op.allowsClosing) { return .conflict }
+        return entry.allowsProviderWrite ? nil : .access(.readOnly)
     }
 
     /// A callback for an older or already finished operation cannot move the baseline.
-    func applySaveResult(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation,
-        _ disposition: IOSDocumentFileWriteDisposition
+    private func applySaveResult(
+        _ entry: IOSDocumentEntry, _ op: IOSDocumentSaveOperation, _ disposition: IOSDocumentFileWriteDisposition
     ) {
-        guard let acknowledged = entryForAcknowledgement(entry, operation) else {
+        guard entry.identity == op.identity, guardCurrentAuthority(entry, generation: op.accessGeneration),
+              byResource[entry.resourceKey] === entry
+        else {
             entry.inFlightText = nil
-            if entry.openFinished, !entry.closed, !entry.superseded, byResource[entry.resourceKey] === entry {
-                refreshWritableState(entry)
-            }
+            refreshIfLive(entry)
             return
         }
-        guard operation.sequence > acknowledged.lastAcknowledgedSequence else { return }
+        guard op.sequence > entry.lastAcknowledgedSequence else { return }
         switch disposition {
         case .stored:
-            acknowledgePersistedSnapshot(acknowledged, operation)
-        case .failed:
-            acknowledged.lastAcknowledgedSequence = operation.sequence
-            rejectSave(acknowledged, operation, .saveFailed)
-        case .indeterminate:
-            acknowledged.lastAcknowledgedSequence = operation.sequence
-            // The provider may have committed this snapshot. Until the file is reopened,
-            // even an Undo to lastPersistedText cannot prove that the session is saved.
-            if !acknowledged.fenced {
-                fenceUnavailable(acknowledged, .indeterminate)
-            }
-            acknowledged.session?.invalidateSavedText()
-            emitSnapshot(acknowledged)
-            rejectSave(acknowledged, operation, .indeterminate)
-        }
-    }
-
-    /// Returns the entry a provider completion is allowed to update.
-    /// A replaced root or released lease yields nil so the new session stays untouched.
-    func entryForAcknowledgement(
-        _ captured: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation
-    ) -> IOSDocumentEntry? {
-        guard guardSaveAuthority(captured, operation) else { return nil }
-        guard byResource[captured.resourceKey] === captured else { return nil }
-        return captured
-    }
-
-    func guardSaveAuthority(_ entry: IOSDocumentEntry, _ operation: IOSDocumentSaveOperation) -> Bool {
-        guard entry.identity == operation.identity else { return false }
-        return guardCurrentAuthority(entry, generation: operation.accessGeneration)
-    }
-
-    /// Baseline only. `markSaved(text:url:)` would replace live source with this snapshot.
-    func acknowledgePersistedSnapshot(_ entry: IOSDocumentEntry, _ operation: IOSDocumentSaveOperation) {
-        guard let session = entry.session else { return }
-        session.rebaseSavedText(to: operation.snapshotText)
-        entry.lastPersistedText = operation.snapshotText
-        entry.lastAcknowledgedSequence = operation.sequence
-        entry.inFlightText = nil
-        let acknowledgement = acknowledgement(entry, operation)
-        entry.lastAcknowledgement = acknowledgement
-        refreshWritableState(entry)
-        emit(.saveCompleted(acknowledgement))
-        emitSnapshot(entry)
-    }
-
-    func rejectSave(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation,
-        _ failure: IOSDocumentFailure
-    ) {
-        entry.inFlightText = nil
-        if guardSaveAuthority(entry, operation), !entry.fenced {
+            guard let session = entry.session else { return }
+            session.rebaseSavedText(to: op.snapshotText)
+            entry.lastPersistedText = op.snapshotText
+            entry.lastAcknowledgedSequence = op.sequence
+            entry.inFlightText = nil
+            let ack = makeAcknowledgement(entry, op)
+            entry.lastAcknowledgement = ack
             refreshWritableState(entry)
+            emit(.saveCompleted(ack))
+            emitSnapshot(entry)
+        case .failed:
+            entry.lastAcknowledgedSequence = op.sequence
+            entry.inFlightText = nil
+            if !entry.fenced { refreshWritableState(entry) }
+            emit(.failed(entry.identity, operationID: op.operationID, reason: .saveFailed))
+        case .indeterminate:
+            entry.lastAcknowledgedSequence = op.sequence
+            if !entry.fenced { fenceUnavailable(entry, .indeterminate) }
+            entry.session?.invalidateSavedText()
+            emitSnapshot(entry)
+            entry.inFlightText = nil
+            emit(.failed(entry.identity, operationID: op.operationID, reason: .indeterminate))
         }
-        emit(.failed(entry.identity, operationID: operation.operationID, reason: failure))
     }
 
-    func acknowledgement(
-        _ entry: IOSDocumentEntry,
-        _ operation: IOSDocumentSaveOperation
+    private func makeAcknowledgement(
+        _ entry: IOSDocumentEntry, _ op: IOSDocumentSaveOperation
     ) -> IOSSaveAcknowledgement {
         IOSSaveAcknowledgement(
-            operationID: operation.operationID,
-            revision: IOSDocumentRevision(documentID: operation.identity, version: operation.capturedVersion),
-            savedText: operation.snapshotText,
-            location: entry.location
+            operationID: op.operationID,
+            revision: IOSDocumentRevision(documentID: op.identity, version: op.capturedVersion),
+            savedText: op.snapshotText, location: entry.location
         )
+    }
+
+    func beginConflict(_ entry: IOSDocumentEntry, reason: IOSRecoveryReason, allowRetry: Bool) async {
+        guard guardCurrentAuthority(entry, generation: entry.accessGeneration), let session = entry.session else {
+            return
+        }
+        entry.fenced = true
+        entry.autosaveTask?.cancel()
+        let captured = session.text
+        guard let draft = buildRecoveryDraft(entry, reason: reason) else { return }
+        entry.retainedDraft = draft.record
+        do {
+            let receipt = try await recovery.persist(draft.record)
+            guard guardCurrentAuthority(entry, generation: entry.accessGeneration), !entry.hasUnresolvedVersions else {
+                return
+            }
+            guard ExactSourceText.matches(session.text, captured) else {
+                if allowRetry {
+                    await beginConflict(entry, reason: reason, allowRetry: false)
+                } else {
+                    publishRecoveryFailure(entry, operationID: draft.record.operationID)
+                }
+                return
+            }
+            entry.fenced = true
+            entry.recoveryReceipt = receipt
+            setState(.conflict(accessGeneration: entry.accessGeneration, recovery: receipt), entry: entry)
+            emit(.recoveryPersisted(receipt))
+        } catch {
+            if guardCurrentAuthority(entry, generation: entry.accessGeneration) {
+                publishRecoveryFailure(entry, operationID: draft.record.operationID)
+            }
+        }
+    }
+
+    func publishRecoveryFailure(_ entry: IOSDocumentEntry, operationID: UUID) {
+        entry.fenced = true
+        setState(.unavailable(accessGeneration: entry.accessGeneration, reason: .recoveryFailed), entry: entry)
+        emit(.failed(entry.identity, operationID: operationID, reason: .recoveryFailed))
+    }
+
+    private func buildRecoveryDraft(
+        _ entry: IOSDocumentEntry, reason: IOSRecoveryReason
+    ) -> (record: IOSRecoveryRecord, slot: RecoverySlot)? {
+        guard let session = entry.session else { return nil }
+        let slot: RecoverySlot = reason == .backgroundDeadline && !entry.fenced ? \.checkpoint : \.retainedDraft
+        if let existing = entry[keyPath: slot], existing.revisionVersion == session.version {
+            return (existing, slot)
+        }
+        let record = IOSRecoveryRecord(
+            recordID: UUID(), operationID: UUID(), documentID: entry.identity.rawValue,
+            revisionVersion: session.version, workspaceID: entry.location.workspaceID.rawValue,
+            accessGeneration: entry.accessGeneration, resourceID: entry.location.resourceID?.rawValue,
+            relativePathUTF8: Data(entry.location.relativePath.utf8),
+            fileURLPath: entry.location.fileURL.path(percentEncoded: false),
+            source: session.text, baseline: entry.lastPersistedText ?? "",
+            reason: entry.fenced && reason == .backgroundDeadline ? .closeIncomplete : reason
+        )
+        return (record, slot)
+    }
+
+    func persistRecovery(_ entry: IOSDocumentEntry, reason: IOSRecoveryReason) async throws -> IOSRecoveryReceipt {
+        guard let (record, slot) = buildRecoveryDraft(entry, reason: reason) else {
+            throw IOSDocumentFailure.recoveryFailed
+        }
+        let previous = entry[keyPath: slot]
+        // Set before the write, so an overlapping flush of the same revision reuses this record.
+        entry[keyPath: slot] = record
+        let receipt: IOSRecoveryReceipt
+        do {
+            // Written on every flush: the file of an earlier receipt may be gone.
+            receipt = try await recovery.persist(record)
+        } catch {
+            // Without a receipt for this record the older one is still the recovery copy.
+            if entry[keyPath: slot]?.recordID == record.recordID, entry.recoveryReceipt?.recordID != record.recordID {
+                entry[keyPath: slot] = previous
+            }
+            throw error
+        }
+        entry.recoveryReceipt = receipt
+        // An overlapping write of this record may have failed and put the older one back.
+        if (entry[keyPath: slot]?.revisionVersion ?? -1) < record.revisionVersion {
+            entry[keyPath: slot] = record
+        }
+        if slot == \.checkpoint {
+            entry.durableCheckpointIDs[record.recordID] = record.revisionVersion
+            let latestVersion = entry.durableCheckpointIDs.values.max() ?? record.revisionVersion
+            await discardSupersededCheckpoints(entry, newerVersion: latestVersion, requireClean: false)
+        }
+        emit(.recoveryPersisted(receipt))
+        return receipt
+    }
+
+    func persistStableRecovery(
+        _ entry: IOSDocumentEntry, reason: IOSRecoveryReason
+    ) async throws -> IOSRecoveryReceipt? {
+        guard let session = entry.session else { return nil }
+        for _ in 0 ..< 3 {
+            guard entry.needsCloseRecovery else { return entry.recoveryReceipt }
+            let (version, text) = (session.version, session.text)
+            let receipt = try await persistRecovery(entry, reason: reason)
+            if session.version == version, ExactSourceText.matches(session.text, text) { return receipt }
+        }
+        throw IOSDocumentFailure.sourceChanged
+    }
+}
+
+actor FlushGate {
+    private let fallback: IOSDocumentFlushOutcome
+    private var continuation: CheckedContinuation<IOSDocumentFlushOutcome, Never>?
+    private var value: IOSDocumentFlushOutcome?
+    init(fallback: IOSDocumentFlushOutcome) {
+        self.fallback = fallback
+    }
+
+    func resolve(_ outcome: IOSDocumentFlushOutcome) {
+        guard value == nil else { return }
+        value = outcome
+        continuation?.resume(returning: outcome)
+        continuation = nil
+    }
+
+    func result() async -> IOSDocumentFlushOutcome {
+        if let value { return value }
+        if Task.isCancelled {
+            resolve(fallback)
+            return value ?? fallback
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if let value {
+                    continuation.resume(returning: value)
+                } else if Task.isCancelled {
+                    self.value = fallback
+                    continuation.resume(returning: fallback)
+                } else {
+                    self.continuation = continuation
+                }
+            }
+        } onCancel: { Task { await self.resolve(self.fallback) } }
     }
 }

@@ -48,6 +48,7 @@ extension MarkdownTextViewCoordinator {
             publishObservedSelection(view.selectedRange())
             reportVisibleRangeIfNeeded(in: view)
             schedulePendingNavigationAfterInput(in: view)
+            scheduleDirectHighlight(in: view)
             scheduleDeferredDocumentTransitionRetry()
         }
         guard !isNativeSourceSynchronized else { return true }

@@ -24,6 +24,7 @@ extension AppBackedEditorPerformanceTests {
         var stable = false
         for replacement in ["x", "z", "x", "z", "x", "z"] {
             view.insertText(replacement, replacementRange: range)
+            await settleScheduledSwiftUIUpdate(in: editor)
             before = try await waitForHighlight(in: editor, after: before)
             let current = try XCTUnwrap(editor.coordinator.lastVisibleTextRange)
             if current == viewport, current.length > 0 {

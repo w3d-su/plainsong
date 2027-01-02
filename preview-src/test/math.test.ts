@@ -1,10 +1,8 @@
-import { VFile } from "vfile";
 import katex from "katex";
 import { describe, expect, it, vi } from "vitest";
 import mathFixture from "../../Fixtures/math.md?raw";
 import mathEdgeCases from "../../Fixtures/math-edge-cases.md?raw";
-import { rehypeMathDiagnostics } from "../src/math";
-import type { TreeNode } from "../src/mdx-placeholders";
+import { formatMathErrorHint } from "../src/math";
 import { renderMarkdown, renderMdx } from "../src/pipeline";
 
 describe("math preview", () => {
@@ -39,9 +37,7 @@ describe("math preview", () => {
   });
 
   it("keeps data-line and data-line-end on display math wrappers", async () => {
-    const html = await renderMarkdown(
-      "Before\n\n$$\na^2 + b^2 = c^2\n$$\n\nAfter\n\n```math\nx^2\n```\n",
-    );
+    const html = await renderMarkdown("Before\n\n$$\na^2 + b^2 = c^2\n$$\n\nAfter\n\n```math\nx^2\n```\n");
 
     expect(html).toContain(
       '<div class="plainsong-math-block" data-math-index="0" data-line="3" data-line-end="5">',
@@ -54,18 +50,14 @@ describe("math preview", () => {
   });
 
   it("keeps anchors on adjacent and boundary display math", async () => {
-    const html = await renderMarkdown(
-      "$$\na\n$$\n\n$$\nb\n$$\n",
-    );
+    const html = await renderMarkdown("$$\na\n$$\n\n$$\nb\n$$\n");
 
     expect(html).toContain('data-line="1" data-line-end="3"');
     expect(html).toContain('data-line="5" data-line-end="7"');
   });
 
   it("locates hand-written math inside lists and quotes", async () => {
-    const html = await renderMarkdown(
-      "- item\n\n  $$\n  x^2\n  $$\n\n> $$\n> y^2\n> $$\n\ntail\n",
-    );
+    const html = await renderMarkdown("- item\n\n  $$\n  x^2\n  $$\n\n> $$\n> y^2\n> $$\n\ntail\n");
 
     expect(html).toContain('data-line="3" data-line-end="5"');
     expect(html).toContain('data-line="7" data-line-end="9"');
@@ -97,9 +89,7 @@ describe("math preview", () => {
 
   it("shows a text hint for unknown commands that render as red text", async () => {
     for (const render of [renderMarkdown, renderMdx]) {
-      const html = await render(
-        "bad $\\notACommand{x}$ then $x$.\n\n$$\n\\notACommand{y}\n$$\n",
-      );
+      const html = await render("bad $\\notACommand{x}$ then $x$.\n\n$$\n\\notACommand{y}\n$$\n");
 
       // Unknown commands throw inside KaTeX and re-render as red markup with
       // no `.katex-error` element; diagnostics pair via the math wrapper's
@@ -108,26 +98,20 @@ describe("math preview", () => {
       expect(html.match(/class="math-error-hint"/g)).toHaveLength(2);
       expect(html).toContain("KaTeX: Undefined control sequence: \\notACommand");
       // The hint lands inside the failing formulas' wrappers, not the good one.
-      expect(html).toContain(
-        'class="plainsong-math-inline" data-math-index="0"',
-      );
+      expect(html).toContain('class="plainsong-math-inline" data-math-index="0"');
       expect(html).toContain(
         '<div class="plainsong-math-block" data-math-index="2" data-line="3" data-line-end="5">',
       );
-      expect(html).toMatch(
-        /math-index="1"[^>]*><span class="katex">/,
-      );
+      expect(html).toMatch(/math-index="1"[^>]*><span class="katex">/);
     }
   });
 
   it("trims KaTeX position suffix and underline marks from hints", async () => {
     for (const render of [renderMarkdown, renderMdx]) {
-      const html = await render(
-        "bad $\\foo$ here.\n\n```math\n\\foo\n```\n",
+      const html = await render("bad $\\foo$ here.\n\n```math\n\\foo\n```\n");
+      const hints = [...html.matchAll(/<span class="math-error-hint"[^>]*>([^<]*)<\/span>/g)].map(
+        (match) => match[1],
       );
-      const hints = [
-        ...html.matchAll(/<span class="math-error-hint"[^>]*>([^<]*)<\/span>/g),
-      ].map((match) => match[1]);
 
       expect(hints).toHaveLength(2);
       for (const hint of hints) {
@@ -139,15 +123,25 @@ describe("math preview", () => {
     }
   });
 
+  it.each([
+    ['<code className="math-inline">x^2</code>', "x^2", false],
+    ['<div className="math-inline">$x$ tail</div>', "x tail", false],
+    ['a <span class="note language-math">x^2</span> b', "x^2", false],
+    ['<div className="math-display">\n\nE=mc^2\n\n</div>', "E=mc^2", true],
+    ['<div className="math-display">\n\na=\\alpha\n\nb=\\beta\n\n</div>', "a=\\alpha\n\nb=\\beta", true],
+    ['<span className="math-inline">\\alpha<br />b</span>', "\\alpha\nb", false],
+    ['<pre><code className="language-math">\\alpha<br />b</code></pre>', "\\alpha\nb", true],
+  ])("typesets the MDX element %j", async (text, source, isDisplay) => {
+    const html = await renderMdx(text);
+    expect(html).toContain(`<annotation encoding="application/x-tex">${source}</annotation>`);
+    expect(html.includes("katex-display")).toBe(isDisplay);
+  });
+
   it("keeps math diagnostics local to the failing formula", async () => {
-    const html = await renderMarkdown(
-      "$$\n\\frac{1\n$$\n\nGood $a^2$ text.\n",
-    );
+    const html = await renderMarkdown("$$\n\\frac{1\n$$\n\nGood $a^2$ text.\n");
 
     expect(html).toContain("katex-error");
-    expect(html).toContain(
-      '<p data-line="5">Good <span class="plainsong-math-inline"',
-    );
+    expect(html).toContain('<p data-line="5">Good <span class="plainsong-math-inline"');
   });
 
   it("renders strict-mode LaTeX incompatibilities without console noise", async () => {
@@ -164,49 +158,12 @@ describe("math preview", () => {
     }
   });
 
-  it("pairs unplaced diagnostics with their own formula, once each", () => {
-    const errorA = new Error("KaTeX parse error: Alpha broke");
-    const errorB = new Error("KaTeX parse error: Beta broke");
-    const wrapper = (index: number, error: Error | undefined): TreeNode => ({
-      type: "element",
-      tagName: "span",
-      properties: { className: ["plainsong-math-inline"], dataMathIndex: String(index) },
-      children: [
-        {
-          type: "element",
-          tagName: "span",
-          properties: { className: ["katex-error"], title: String(error ?? "unknown") },
-          children: [{ type: "text", value: "src" }],
-        },
-      ],
-    });
-    const tree: TreeNode = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "p",
-          properties: {},
-          children: [wrapper(0, errorB), wrapper(1, errorA), wrapper(2, undefined)],
-        },
-      ],
-    };
-    const file = new VFile();
-    for (const cause of [errorA, errorB]) {
-      file.message("Could not render math with KaTeX", { cause, source: "rehype-katex" });
-    }
-
-    rehypeMathDiagnostics()(tree, file);
-
-    const hints = (tree.children?.[0].children ?? []).map((node) => {
-      const hint = node.children?.at(-1);
-      return hint?.properties?.className ? hint.children?.[0].value : undefined;
-    });
-    expect(hints).toEqual([
-      "KaTeX: Beta broke",
+  it("formats direct KaTeX diagnostics cleanly for each failing formula", () => {
+    expect(formatMathErrorHint(new Error("KaTeX parse error: Alpha broke at position 3: foo"))).toBe(
       "KaTeX: Alpha broke",
-      "KaTeX could not render this formula",
-    ]);
+    );
+    expect(formatMathErrorHint(new Error("KaTeX parse error: Beta broke"))).toBe("KaTeX: Beta broke");
+    expect(formatMathErrorHint(undefined)).toBe("KaTeX could not render this formula");
   });
 
   it("rejects untrusted KaTeX directives", async () => {
@@ -226,7 +183,7 @@ describe("math preview", () => {
       "Escaped \\$5 and \\$10 stay text.\n\nUnclosed $x + 1 stays literal.\n",
     );
 
-    expect(html).toContain("<p data-line=\"1\">Escaped $5 and $10 stay text.</p>");
+    expect(html).toContain('<p data-line="1">Escaped $5 and $10 stay text.</p>');
     expect(html).toContain("Unclosed $x + 1 stays literal.");
     expect(html).not.toContain("katex");
   });

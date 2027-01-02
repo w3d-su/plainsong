@@ -79,6 +79,31 @@ final class IOSRecoveryControllerTests: XCTestCase {
         XCTAssertNil(controller.completePicker(request, urls: [URL(fileURLWithPath: "/tmp/folder")]))
     }
 
+    /// The editor stays locked until `onDismissed`. SwiftUI reports no dismissal for a sheet
+    /// that never appeared, and reports its own for one that did.
+    func testDismissBeforeTheSheetAppearsStillReportsTheDismissal() throws {
+        let fixture = IOSSceneControllerFixture()
+        let controller = IOSRecoveryController(
+            list: { IOSRecoveryList(records: [], corruptNames: []) }, load: { _ in recoveryRecord() },
+            capture: fixture.controller.captureRecoveryRestore, restore: { _, _, _ in }
+        )
+        var dismissals = 0
+        controller.onDismissed = { dismissals += 1 }
+        controller.present()
+        controller.dismiss()
+        XCTAssertEqual(dismissals, 1)
+        controller.dismiss()
+        XCTAssertEqual(dismissals, 1)
+
+        controller.present()
+        let appeared = try XCTUnwrap(controller.presentationID)
+        XCTAssertTrue(controller.didAppear(appeared))
+        controller.dismiss()
+        XCTAssertEqual(dismissals, 1)
+        controller.didDismiss(appeared)
+        XCTAssertEqual(dismissals, 2)
+    }
+
     func testCorruptReadShowsAnErrorWithoutLosingReadableSiblings() async {
         let record = recoveryRecord()
         let fixture = IOSSceneControllerFixture()

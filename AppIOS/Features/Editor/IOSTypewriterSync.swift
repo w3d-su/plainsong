@@ -51,9 +51,5 @@ final class IOSTypewriterSync {
         deadline = now() &+ Self.ownerDecayNanoseconds
     }
 
-    private enum Owner {
-        case editor
-        case preview
-        case none
-    }
+    private enum Owner { case editor, preview, none }
 }

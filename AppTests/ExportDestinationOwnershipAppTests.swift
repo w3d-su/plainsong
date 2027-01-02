@@ -174,13 +174,25 @@ final class ExportDestinationOwnershipAppTests: XCTestCase {
         let root = try makeTemporaryDirectory()
         let exportURL = root.appendingPathComponent("untitled.html")
 
+        // A genuinely untitled session owns no file on disk and never blocks exporting (BUG-03).
+        XCTAssertEqual(
+            try untitledApp.exportArtifactDestinationOwnership(
+                for: inspection(of: exportURL),
+                exportSource: nil
+            ),
+            .permitted,
+            "an untitled session owns no disk identity and must not block exporting"
+        )
+        // An explicit `.unavailable(fileURL: nil)` proof still fails closed without source exemption.
+        let untitledIdentity = ObjectIdentifier(untitledApp.shownSession)
+        untitledApp.unanchoredManagedSessionOwnershipProofs[untitledIdentity] = .unavailable(fileURL: nil)
         XCTAssertEqual(
             try untitledApp.exportArtifactDestinationOwnership(
                 for: inspection(of: exportURL),
                 exportSource: nil
             ),
             .refused,
-            "without the source exemption the untitled session's unavailable proof fails closed"
+            "without the source exemption an unavailable proof fails closed"
         )
         let outcome = untitledApp.writeExportArtifact(
             ExportArtifactWriteRequest(
@@ -250,10 +262,6 @@ final class ExportDestinationOwnershipAppTests: XCTestCase {
         if listingDescriptor >= 0 { Darwin.close(listingDescriptor) }
         XCTAssertEqual(listingDescriptor, -1, "the fixture must deny listing the parent")
         XCTAssertEqual(listingError, EACCES)
-        XCTAssertThrowsError(
-            try WorkspaceNoFollowFileInspector.inspectFileTarget(at: WorkspaceFileSystemLocation(fileURL: linkURL)),
-            "the retired parent-anchored inspection cannot run under a leaf-only grant"
-        )
 
         XCTAssertEqual(
             try fixture.appState.exportArtifactDestinationOwnership(

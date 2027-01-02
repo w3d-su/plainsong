@@ -14,8 +14,8 @@ final class IOSShellLayoutTests: XCTestCase {
     // MARK: Named test 1
 
     /// Repeated compact ↔ wide transitions must reuse the one editor host view
-    /// and the one preview host view. The hosted-view cache keys on capability
-    /// identity, so a layout change can never run a factory twice.
+    /// and the one preview host view. The preview host is only requested while
+    /// the preview is visible, while the hosted-view cache still reuses it.
     func testShellUsesSingleEditorAndPreviewAcrossLayoutChanges() {
         var editorFactoryCalls = 0
         var previewFactoryCalls = 0
@@ -32,14 +32,20 @@ final class IOSShellLayoutTests: XCTestCase {
         scene.startObserving()
 
         let firstEditorHost = scene.editorHostView
-        let firstPreviewHost = scene.previewHostView
         XCTAssertTrue(firstEditorHost === editorView)
+        XCTAssertNil(scene.previewHostView)
+        scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
+        let firstPreviewHost = scene.previewHostView
         XCTAssertTrue(firstPreviewHost === previewView)
 
         for _ in 0 ..< 20 {
             scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024) // side by side
+            XCTAssertTrue(scene.previewHostView === firstPreviewHost)
             scene.updateLayout(prefersRegularWidth: true, contentWidth: 500) // narrow → toggle
+            XCTAssertNil(scene.previewHostView)
             scene.updateLayout(prefersRegularWidth: false, contentWidth: 1024) // compact → toggle
+            XCTAssertNil(scene.previewHostView)
+            scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
             XCTAssertTrue(scene.editorHostView === firstEditorHost)
             XCTAssertTrue(scene.previewHostView === firstPreviewHost)
         }
@@ -194,6 +200,40 @@ final class IOSShellLayoutTests: XCTestCase {
         XCTAssertNotNil(firstHost)
         XCTAssertNotNil(secondHost)
         XCTAssertFalse(firstHost === secondHost)
+    }
+
+    /// The native views keep the previous document's text until the next one is attached.
+    /// They leave the pane while it opens, and the same instances come back with it.
+    func testPreviousDocumentLeavesThePaneWhileTheNextOneOpens() {
+        let editorView = UIView()
+        let previewView = UIView()
+        var surfaces = IOSShellFeatureSurfaces()
+        surfaces.makeEditorView = { _ in editorView }
+        surfaces.makePreviewView = { _ in previewView }
+        let facade = FakeSceneFacade(
+            snapshot: ShellFixtures.sceneSnapshot(document: ShellFixtures.storedDocument(path: "first.md")),
+            capabilities: IOSSceneCapabilities(
+                editor: FakeEditorBinding(), documents: nil, workspace: nil,
+                preview: FakePreviewController(), assets: nil
+            )
+        )
+        let scene = IOSShellSceneState(facade: facade, surfaces: surfaces)
+        scene.startObserving()
+        defer { scene.stopObserving() }
+        scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
+        XCTAssertTrue(scene.editorHostView === editorView)
+        XCTAssertTrue(scene.previewHostView === previewView)
+
+        facade.emit(IOSAppSceneSnapshot(
+            document: nil, documentState: .opening(accessGeneration: 1), workspace: nil, unavailableReason: nil
+        ))
+        XCTAssertEqual(scene.chrome.status, .opening)
+        XCTAssertNil(scene.editorHostView)
+        XCTAssertNil(scene.previewHostView)
+
+        facade.emit(ShellFixtures.sceneSnapshot(document: ShellFixtures.storedDocument(path: "second.md")))
+        XCTAssertTrue(scene.editorHostView === editorView)
+        XCTAssertTrue(scene.previewHostView === previewView)
     }
 
     // MARK: Helpers

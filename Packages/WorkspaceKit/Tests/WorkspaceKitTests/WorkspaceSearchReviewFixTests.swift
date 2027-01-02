@@ -49,6 +49,35 @@ final class WorkspaceSearchReviewFixTests: XCTestCase {
         XCTAssertEqual(completedSummary(in: events)?.ignoredFileCount, 1)
     }
 
+    /// Every case but the last gives the answer of `git check-ignore`.
+    func testIgnoreRulesAreDecidedPerDirectoryLevel() async throws {
+        let cases: [(rules: String, isFound: [String: Bool])] = [
+            ("content/*\n!content/posts/", ["content/posts/a.md": true, "content/private/a.md": false]),
+            ("content/*\n!content/posts", ["content/posts/a.md": true, "content/private/a.md": false]),
+            ("/*\n!/docs/", ["a.md": false, "docs/a.md": true, "docs/sub/b.md": true, "other/a.md": false]),
+            ("/*\n!/foo\n/foo/*\n!/foo/bar", ["foo/a.md": false, "foo/bar/a.md": true, "foo/baz/a.md": false]),
+            ("draft*\n!drafts-public/", ["drafts-old/a.md": false, "drafts-public/a.md": true]),
+            ("*.md\n!docs/", ["docs/a.md": false]),
+            ("docs/**\n!docs/posts/", ["docs/posts/a.md": false]),
+            ("!docs/keep.md\ndocs/", ["docs/keep.md": false]),
+            ("  a.md\nb.md  \r\nc.md\t", ["a.md": true, "b.md": false, "c.md": true]),
+            ("a.md/**\ndocs/**", ["a.md": true, "docs/a.md": false, "docs/sub/a.md": false]),
+            ("*.md\r\n!docs/keep.md\r\n", ["a.md": false, "docs/a.md": false, "docs/keep.md": true]),
+            ("docs/\n!docs/sub/", ["docs/a.md": false, "docs/sub/a.md": true]),
+        ]
+        for (rules, isFound) in cases {
+            let root = try makeTemporaryDirectory()
+            let files = isFound.mapValues { _ in "needle" }.merging([".gitignore": rules]) { $1 }
+            let events = try await collectEvents(
+                WorkspaceSearchService(reader: MapReader(root: root, files: files)),
+                request: request(root: root, paths: Array(isFound.keys))
+            )
+            XCTAssertEqual(
+                fileResults(in: events).map(\.relativePath), isFound.filter(\.value).keys.sorted(), rules
+            )
+        }
+    }
+
     func testMissingIgnoreFilesDoNotConsumeTheIgnoreFileLimit() async throws {
         let root = try makeTemporaryDirectory()
         // 70 sibling directories without ignore files sort before `zz`, whose `.gitignore`

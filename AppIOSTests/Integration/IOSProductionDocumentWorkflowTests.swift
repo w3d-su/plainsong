@@ -58,6 +58,7 @@ final class IOSProductionDocumentWorkflowTests: XCTestCase {
         )), .applied(IOSDocumentRevision(documentID: handle.identity, version: snapshot.revision.version + 1)))
         XCTAssertEqual(handle.session.text, runtime.editor.textView.text)
         XCTAssertTrue(handle.session.isDirty)
+        runtime.preview.activate()
         try await waitUntil("real packaged preview ready") { runtime.preview.isReady }
         try await waitUntil("native source rendered") {
             try await self.bodyText(runtime.preview).contains("已修改")

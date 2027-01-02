@@ -1,86 +1,50 @@
 import Foundation
 
-public enum EditorReplaceBatchPreparationFailure: Equatable, Sendable, Error {
-    case cancelled
-    case invalidPlan(EditorReplacePlanRefusal)
-}
-
-/// Deterministic checkpoint evidence. Counts cover the entire preparation.
-public struct EditorReplacePreparationChunk: Equatable, Sendable {
-    public let plannedMatchCount: Int
-    public let copiedUTF16Count: Int
-}
-
-public struct EditorReplacePreparationProgress: Equatable, Sendable {
-    public let completedMatchCount: Int
-    public let totalMatchCount: Int
-}
-
-/// Everything required for B1's one minimal-enclosing native insertion.
-/// The caller owns source/authority fencing and runs preparation off-main.
-public struct EditorReplacePreparedBatch: Equatable, Sendable {
-    public let plan: EditorReplaceBatchPlan
-    public let replacementSlice: String?
-    public let sourceSnapshot: String
-    public let expectedSource: String
-    public let postSelection: NSRange
-}
-
 public enum EditorReplaceBatchPreparation {
     public static func prepare(
-        session: EditorFindSession,
-        source: String,
-        replacement: String,
-        selection: NSRange,
+        session: EditorFindSession, source: String, replacement: String, selection: NSRange,
         isCancelled: @escaping () -> Bool = { false },
         onChunk: @escaping (EditorReplacePreparationChunk) -> Void = { _ in },
         progress: (EditorReplacePreparationProgress) -> Void = { _ in }
     ) -> Result<EditorReplacePreparedBatch, EditorReplaceBatchPreparationFailure> {
-        var work = EditorReplacePreparationWork(
-            isCancelled: isCancelled,
-            onChunk: onChunk
-        )
+        var work = PrepWork(isCancelled: isCancelled, onChunk: onChunk)
         do {
             try work.checkpoint()
             let plan = try work.plan(session: session, source: source, replacement: replacement, progress: progress)
             guard !plan.isNoOp, let enclosing = plan.enclosingRange else {
                 try work.checkpoint()
-                progress(EditorReplacePreparationProgress(
-                    completedMatchCount: session.total,
-                    totalMatchCount: session.total
-                ))
-                try work.checkCancellation()
-                return .success(EditorReplacePreparedBatch(
-                    plan: plan, replacementSlice: nil, sourceSnapshot: source, expectedSource: source,
+                progress(.init(completedMatchCount: session.total, totalMatchCount: session.total))
+                try work.checkCancel()
+                return .success(.init(
+                    plan: plan,
+                    replacementSlice: nil,
+                    sourceSnapshot: source,
+                    expectedSource: source,
                     postSelection: selection
                 ))
             }
+            let ns = source as NSString
             let postSelection = try work.mappedSelection(
                 session: session,
                 plan: plan,
                 selection: selection,
-                sourceLength: (source as NSString).length
+                sourceLength: ns.length
             )
-            let slice = try work.buildSlice(source: source, plan: plan, enclosing: enclosing)
+            let slice = try work.buildSlice(ns: ns, plan: plan, enclosing: enclosing)
+            let end = NSMaxRange(enclosing)
             var expected = ""
-            try work.reserveUTF16Capacity(plan.projectedUTF16Length, for: &expected)
-            let nsSource = source as NSString
-            try work.append(nsSource, range: NSRange(location: 0, length: enclosing.location), to: &expected)
-            try work.append(
-                slice as NSString,
-                range: NSRange(location: 0, length: (slice as NSString).length),
-                to: &expected
-            )
-            let end = enclosing.location + enclosing.length // Validated by plan().
-            try work.append(nsSource, range: NSRange(location: end, length: nsSource.length - end), to: &expected)
+            expected.reserveCapacity(plan.projectedUTF16Length)
+            try work.append(ns, range: NSRange(0, enclosing.location), to: &expected)
+            try work.append(slice as NSString, range: NSRange(0, (slice as NSString).length), to: &expected)
+            try work.append(ns, range: NSRange(end, ns.length - end), to: &expected)
             try work.checkpoint()
-            progress(EditorReplacePreparationProgress(
-                completedMatchCount: session.total,
-                totalMatchCount: session.total
-            ))
-            try work.checkCancellation()
-            return .success(EditorReplacePreparedBatch(
-                plan: plan, replacementSlice: slice, sourceSnapshot: source, expectedSource: expected,
+            progress(.init(completedMatchCount: session.total, totalMatchCount: session.total))
+            try work.checkCancel()
+            return .success(.init(
+                plan: plan,
+                replacementSlice: slice,
+                sourceSnapshot: source,
+                expectedSource: expected,
                 postSelection: postSelection
             ))
         } catch let failure as EditorReplaceBatchPreparationFailure {
@@ -91,196 +55,139 @@ public enum EditorReplaceBatchPreparation {
     }
 }
 
-private struct EditorReplacePreparationWork {
-    let isCancelled: () -> Bool
-    let onChunk: (EditorReplacePreparationChunk) -> Void
-    var plannedMatchCount = 0
-    var copiedUTF16Count = 0
-    var matchesSinceCheck = 0
-    var copiedSinceCheck = 0
+private struct PrepWork {
+    let isCancelled: () -> Bool, onChunk: (EditorReplacePreparationChunk) -> Void
+    var planned = 0, copied = 0, matchesSince = 0, copiedSince = 0
 
     mutating func checkpoint() throws {
-        onChunk(EditorReplacePreparationChunk(plannedMatchCount: plannedMatchCount, copiedUTF16Count: copiedUTF16Count))
-        try checkCancellation()
-        matchesSinceCheck = 0
-        copiedSinceCheck = 0
+        onChunk(.init(plannedMatchCount: planned, copiedUTF16Count: copied))
+        try checkCancel()
+        matchesSince = 0
+        copiedSince = 0
     }
 
-    func checkCancellation() throws {
-        if isCancelled() {
-            throw EditorReplaceBatchPreparationFailure.cancelled
-        }
+    func checkCancel() throws {
+        if isCancelled() { throw EditorReplaceBatchPreparationFailure.cancelled }
     }
 
     mutating func plan(
-        session: EditorFindSession,
-        source: String,
-        replacement: String,
+        session: EditorFindSession, source: String, replacement: String,
         progress: (EditorReplacePreparationProgress) -> Void
     ) throws -> EditorReplaceBatchPlan {
-        let validity = EditorReplacePlanning.validateReplacement(replacement)
-        guard validity == .valid else { throw invalid(.invalidReplacement(validity)) }
-        guard !session.isTruncated else { throw invalid(.truncatedSession) }
-        guard session.total > 0 else { throw invalid(.emptySession) }
-        guard session.total <= EditorFindLimits.retainedMatchCeiling else { throw invalid(.truncatedSession) }
-        let nsSource = source as NSString
-        let replacementLength = (replacement as NSString).length
+        let val = EditorReplacePlanning.validateReplacement(replacement)
+        guard val == .valid else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.invalidReplacement(val)) }
+        guard !session.isTruncated, session.total <= EditorFindLimits.retainedMatchCeiling else {
+            throw EditorReplaceBatchPreparationFailure.invalidPlan(.truncatedSession)
+        }
+        guard session.total > 0 else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.emptySession) }
+        let ns = source as NSString, repLen = (replacement as NSString).length
         let milestones = EditorReplaceSourceConstruction.progressUpdateMilestones(totalMatchCount: session.total)
-        var milestoneIndex = 0
-        var allRanges: [NSRange] = []
-        var differing: [NSRange] = []
-        allRanges.reserveCapacity(session.total)
-        differing.reserveCapacity(session.total)
-        var previousEnd = 0
-        var removedLength = 0
+        var mIdx = 0, all: [NSRange] = [], diff: [NSRange] = [], prevEnd = 0, removed = 0
+        all.reserveCapacity(session.total)
+        diff.reserveCapacity(session.total)
         for match in session.matches {
-            let range = match.range
-            guard range.length > 0, range.location >= previousEnd,
-                  let end = EditorReplacePlanning.rangeEnd(range), end <= nsSource.length,
-                  nsSource.isScalarBoundary(at: range.location), nsSource.isScalarBoundary(at: end)
-            else { throw invalid(.noCurrentMatch) }
-            previousEnd = end
-            allRanges.append(range)
-            // Unequal lengths are already non-identical. Literal comparison never
-            // scans more than the bounded replacement value for equal lengths.
-            if range.length != replacementLength || nsSource
-                .compare(replacement, options: .literal, range: range) != .orderedSame
-            {
-                differing.append(range)
-                let (next, overflow) = removedLength.addingReportingOverflow(range.length)
-                guard !overflow else { throw invalid(.projectedLengthOverflow) }
-                removedLength = next
+            let (rng, end) = try validatedMatchRange(match.range, prevEnd: prevEnd, in: ns)
+            prevEnd = end
+            all.append(rng)
+            if !EditorReplacePlanning.isIdentical(ns, range: rng, replacement: replacement, repLen: repLen) {
+                diff.append(rng)
+                let (next, ov) = removed.addingReportingOverflow(rng.length)
+                guard !ov else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
+                removed = next
             }
-            plannedMatchCount += 1
-            matchesSinceCheck += 1
-            if matchesSinceCheck == EditorReplaceLimits.cancellationMatchChunk {
-                try checkpoint()
-            }
-            if milestoneIndex < milestones.count, plannedMatchCount == milestones[milestoneIndex] {
-                // Completion is emitted only after all construction has drained.
-                if plannedMatchCount < session.total {
-                    progress(EditorReplacePreparationProgress(
-                        completedMatchCount: plannedMatchCount,
-                        totalMatchCount: session.total
-                    ))
-                    try checkCancellation()
+            planned += 1
+            matchesSince += 1
+            if matchesSince == EditorReplaceLimits.cancellationMatchChunk { try checkpoint() }
+            if mIdx < milestones.count, planned == milestones[mIdx] {
+                if planned < session.total {
+                    progress(.init(completedMatchCount: planned, totalMatchCount: session.total))
+                    try checkCancel()
                 }
-                milestoneIndex += 1
+                mIdx += 1
             }
         }
         try checkpoint()
-        // All checked growth math precedes text-output allocation and construction.
-        let (addedLength, addedOverflow) = differing.count.multipliedReportingOverflow(by: replacementLength)
-        let (projected, projectedOverflow) = (nsSource.length - removedLength).addingReportingOverflow(addedLength)
-        guard !addedOverflow, !projectedOverflow,
-              projected <= nsSource.length || projected - nsSource.length <= EditorReplaceLimits.maximumGrowthUTF16
-        else { throw invalid(.projectedLengthOverflow) }
-        let enclosing: NSRange? = if let first = differing.first, let last = differing.last {
-            NSRange(location: first.location, length: last.location + last.length - first.location)
-        } else {
-            nil
-        }
+        guard let projected = EditorReplacePlanning.projectedLength(
+            sourceLength: ns.length, removed: removed, changedCount: diff.count, replacementLength: repLen
+        ) else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
+        let enclosing = diff.first.flatMap { first in diff.last.map { NSRange(
+            first.location,
+            NSMaxRange($0) - first.location
+        ) } }
         return EditorReplaceBatchPlan(
-            query: session.query, replacement: replacement, allRanges: allRanges,
-            differingRanges: differing, changedCount: differing.count, totalCount: session.total,
-            enclosingRange: enclosing, projectedUTF16Length: projected
+            query: session.query, replacement: replacement, allRanges: all, differingRanges: diff,
+            changedCount: diff.count, totalCount: session.total, enclosingRange: enclosing,
+            projectedUTF16Length: projected
         )
+    }
+
+    private func validatedMatchRange(_ rng: NSRange, prevEnd: Int, in ns: NSString) throws -> (NSRange, Int) {
+        guard rng.length > 0, rng.location >= prevEnd,
+              let end = EditorReplacePlanning.rangeEnd(rng), end <= ns.length,
+              ns.isScalarBoundary(at: rng.location), ns.isScalarBoundary(at: end)
+        else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.noCurrentMatch) }
+        return (rng, end)
     }
 
     mutating func mappedSelection(
         session: EditorFindSession, plan: EditorReplaceBatchPlan, selection: NSRange, sourceLength: Int
     ) throws -> NSRange {
-        guard let selectionEnd = EditorReplacePlanning.rangeEnd(selection),
-              selectionEnd <= sourceLength
-        else { throw invalid(.noCurrentMatch) }
-        let currentEnd = session.currentMatch.flatMap { EditorReplacePlanning.rangeEnd($0.range) }
-        let anchor = currentEnd ?? selection.location
-        let replacementLength = (plan.replacement as NSString).length
+        guard let selEnd = EditorReplacePlanning.rangeEnd(selection), selEnd <= sourceLength else {
+            throw EditorReplaceBatchPreparationFailure.invalidPlan(.noCurrentMatch)
+        }
+        let curEnd = session.currentMatch.flatMap { EditorReplacePlanning.rangeEnd($0.range) }
+        let anchor = curEnd ?? selection.location, repLen = (plan.replacement as NSString).length
         var mapped = anchor
-        for range in plan.differingRanges {
-            // A current match owns its trailing boundary, including adjacent hits.
-            if let currentEnd, range.location >= currentEnd {
+        for rng in plan.differingRanges {
+            if let curEnd, rng.location >= curEnd { break }
+            if anchor < rng.location { break }
+            if anchor < NSMaxRange(rng) {
+                mapped = mapped - (anchor - rng.location) + repLen
                 break
             }
-            if anchor < range.location {
-                break
-            }
-            if anchor < range.location + range.length {
-                mapped = mapped - (anchor - range.location) + replacementLength
-                break
-            }
-            let (next, overflow) = mapped.addingReportingOverflow(replacementLength - range.length)
-            guard !overflow else { throw invalid(.projectedLengthOverflow) }
+            let (next, ov) = mapped.addingReportingOverflow(repLen - rng.length)
+            guard !ov else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
             mapped = next
-            matchesSinceCheck += 1
-            if matchesSinceCheck == EditorReplaceLimits.cancellationMatchChunk {
-                try checkpoint()
-            }
+            matchesSince += 1
+            if matchesSince == EditorReplaceLimits.cancellationMatchChunk { try checkpoint() }
         }
         try checkpoint()
-        return NSRange(location: min(max(0, mapped), plan.projectedUTF16Length), length: 0)
+        return NSRange(min(max(0, mapped), plan.projectedUTF16Length), 0)
     }
 
-    mutating func buildSlice(source: String, plan: EditorReplaceBatchPlan, enclosing: NSRange) throws -> String {
-        let nsSource = source as NSString
-        let nsReplacement = plan.replacement as NSString
-        var result = ""
-        let untouchedLength = nsSource.length - enclosing.length
-        try reserveUTF16Capacity(plan.projectedUTF16Length - untouchedLength, for: &result)
-        var cursor = enclosing.location
-        for range in plan.differingRanges {
-            try append(nsSource, range: NSRange(location: cursor, length: range.location - cursor), to: &result)
-            try append(nsReplacement, range: NSRange(location: 0, length: nsReplacement.length), to: &result)
-            cursor = range.location + range.length
-            matchesSinceCheck += 1
-            if matchesSinceCheck == EditorReplaceLimits.cancellationMatchChunk {
-                try checkpoint()
-            }
+    mutating func buildSlice(ns: NSString, plan: EditorReplaceBatchPlan, enclosing: NSRange) throws -> String {
+        let nsRep = plan.replacement as NSString
+        var out = ""
+        out.reserveCapacity(max(0, plan.projectedUTF16Length - (ns.length - enclosing.length)))
+        var cur = enclosing.location
+        for rng in plan.differingRanges {
+            try append(ns, range: NSRange(cur, rng.location - cur), to: &out)
+            try append(nsRep, range: NSRange(0, nsRep.length), to: &out)
+            cur = NSMaxRange(rng)
+            matchesSince += 1
+            if matchesSince == EditorReplaceLimits.cancellationMatchChunk { try checkpoint() }
         }
-        try append(
-            nsSource,
-            range: NSRange(location: cursor, length: enclosing.location + enclosing.length - cursor),
-            to: &result
-        )
+        try append(ns, range: NSRange(cur, NSMaxRange(enclosing) - cur), to: &out)
         try checkpoint()
-        return result
+        return out
     }
 
-    mutating func append(_ source: NSString, range: NSRange, to result: inout String) throws {
-        var cursor = range.location
-        let end = range.location + range.length
-        while cursor < end {
-            let remaining = EditorReplaceLimits.cancellationUTF16Chunk - copiedSinceCheck
-            var count = min(end - cursor, remaining)
-            // A chunk may split a grapheme, but must preserve surrogate pairs.
-            if !source.isScalarBoundary(at: cursor + count) {
-                count -= 1
-            }
-            if count == 0 {
+    mutating func append(_ src: NSString, range: NSRange, to out: inout String) throws {
+        var cur = range.location, end = NSMaxRange(range)
+        while cur < end {
+            var cnt = min(end - cur, EditorReplaceLimits.cancellationUTF16Chunk - copiedSince)
+            if !src.isScalarBoundary(at: cur + cnt) { cnt -= 1 }
+            if cnt == 0 {
                 try checkpoint()
                 continue
             }
-            result.append(source.substring(with: NSRange(location: cursor, length: count)))
-            cursor += count
-            let (copied, overflow) = copiedUTF16Count.addingReportingOverflow(count)
-            guard !overflow else { throw invalid(.projectedLengthOverflow) }
-            copiedUTF16Count = copied
-            copiedSinceCheck += count
-            if copiedSinceCheck == EditorReplaceLimits.cancellationUTF16Chunk {
-                try checkpoint()
-            }
+            out.append(src.slice(cur, cnt))
+            cur += cnt
+            let (next, ov) = copied.addingReportingOverflow(cnt)
+            guard !ov else { throw EditorReplaceBatchPreparationFailure.invalidPlan(.projectedLengthOverflow) }
+            copied = next
+            copiedSince += cnt
+            if copiedSince == EditorReplaceLimits.cancellationUTF16Chunk { try checkpoint() }
         }
-    }
-
-    func reserveUTF16Capacity(_ length: Int, for result: inout String) throws {
-        // At most three UTF-8 bytes per UTF-16 unit. One checked reservation
-        // avoids a later append reallocating and recopying an unbounded prefix.
-        let (capacity, overflow) = length.multipliedReportingOverflow(by: 3)
-        guard length >= 0, !overflow else { throw invalid(.projectedLengthOverflow) }
-        result.reserveCapacity(capacity)
-    }
-
-    func invalid(_ reason: EditorReplacePlanRefusal) -> EditorReplaceBatchPreparationFailure {
-        .invalidPlan(reason)
     }
 }

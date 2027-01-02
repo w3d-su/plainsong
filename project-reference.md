@@ -288,11 +288,21 @@ revision.
   sibling staging. Any recovery artifact is reported at its staging-directory path;
   the emptied directory is removed. `Scripts/check-single-file-save-sandbox.sh` exercises
   this in a signed sandboxed probe under a LaunchServices file-only grant.
+- Replacements clear the staging file's inherited ACL and set owner-only `0600` before
+  writing bytes. They copy Finder tags and other extended attributes, the hidden flag and
+  creation date before restoring the original ACL and `rwx` bits. Metadata is best effort.
+  The final mode is required. New documents retain ACL inheritance and `0666 & ~umask`.
 - Before staging, a save reads the destination volume through the retained parent descriptor.
   It creates nothing and fails when the mount is read-only or the volume does not advertise
   `RENAME_EXCL` (and `RENAME_SWAP` when replacing): exFAT and FAT32 for every save, Mac OS
   Extended for a replacement. Write-path `errno` becomes a typed reason (unsupported volume,
   disk full, read-only, not permitted) that the save error names together with a next step.
+  File ▸ New uses the same write before it closes the current document, so a refused write
+  leaves that document open.
+- A document that has hard links keeps the link it was opened by. Another link's name never
+  replaces it when the folder reloads, even while another process reads that link.
+- A workspace folder moved away during a save, with a symlink to it left in its place, counts
+  as a changed location like any other move, so that save is not reported as done.
 - Window chrome: a native `NavigationSplitView` with a resizable, collapsible sidebar
   (Files / Search navigators; ⇧⌘F in a window whose sidebar is hidden reveals it in
   Search) on macOS 27+, a fixed-width sidebar in an `HStack` before
@@ -311,7 +321,11 @@ revision.
   The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
   skips descending into hidden directories while hidden entries are off.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
-  trash not hard delete). Move to Trash stages the item under its own name inside a hidden
+  trash not hard delete). Before journaling New File or New Folder, check that the
+  workspace root can stage and release the item, a cloned folder can be reopened and
+  listed, and the whole root-relative destination fits the rename call (at most
+  1,023 UTF-8 bytes). See [workspace item creation](docs/workspace-filesystem-contract.md#workspace-item-creation).
+  Move to Trash stages the item under its own name inside a hidden
   root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
   Trash under that name (Finder hides dot-prefixed names there); the manual
   `Scripts/check-trash-name-sandbox.sh` checks this against the real Trash in a signed
@@ -382,6 +396,16 @@ revision.
   is revoked. Quit waits for image placement and cleanup even if the originating window
   leaves its root. Root overlap and a root containing
   another window's installed standalone file refuse before installation and offer Show.
+  Opening one file alone closes the window's folder, so a file that cannot be shown alone is
+  refused before that close: one that another folder still holds, one with an uncertain last
+  operation, or one with an undecided outside change. Unsaved text of the same file that a
+  live editor holds through the folder is saved first. If saving at editor teardown
+  failed, opening the file through a different parent, another spelling of its name or a
+  hard link retries the save and finishes retirement before taking ownership. A shown or
+  retired document keeps its pending disk version or unconfirmed write even without a live
+  editor. The folder stays open if the previous owner cannot release the file to the new
+  authority. A close that would retire two sessions at one path is refused until the old
+  editor lets go.
   Same-file routing (WD1) and a user-facing New Window remain with D2.
 - With no attached workspace window, New File, Open, and Open Recent wait for a scene
   that has claimed the owner. A three-second attach timeout lets the next command retry;
@@ -393,7 +417,11 @@ revision.
   labels also forward completed taps to that same deduplicated selection path, because
   native List selection alone misses those clicks on macOS 15. Publish the tree
   selection only after activation succeeds; a failed read keeps the current file selected
-  and allows retrying the same row. Multiple open
+  and allows retrying the same row. A row that is a symbolic link opens the file it points
+  to and selects that file's own row if there is one; a link that leaves the folder is
+  refused. A scan installs its tree even when the file it would show cannot be read, and only
+  opening the folder reports that file. A shown file without a row, such as a hidden file,
+  stays shown after a refresh, with no row selected. Multiple open
   `DocumentSession`s stay in that global LRU, so switching files is instant.
   A failed or fenced eviction candidate is retained and protected for the whole trim
   pass; each candidate is tried at most once per pass. The cache may exceed 8 while
@@ -453,6 +481,9 @@ replacement local to EditorKit.
   every visible paragraph. Source runs without an explicit paragraph style keep the editor's
   default so highlighting a new viewport does not remove the configured line spacing
   and move the selected line offscreen.
+- On iOS, source installed in the editor and the first edit in an empty document carry the
+  theme's base font and color themselves. An empty text storage has nothing to inherit,
+  so plain text there would be black 12 pt text, invisible in dark mode.
 - Two-layer markdown grammar: `markdown` (block structure) with `markdown-inline`
   injected, then language injections inside fenced code blocks keyed by the info string.
 - Frontmatter fences (`---` or `+++`) start at column zero; a leading U+FEFF before the
@@ -614,7 +645,7 @@ Format Table advances the restored caret to the end of a scalar if the new paddi
 | Command | Shortcut | Behavior (toggle, selection-aware) |
 |---|---|---|
 | Bold | ⌘B | `**…**` |
-| Italic | ⌘I | `*…*`; a `*` that is half of a `**` pair is bold, so Italic on `**word**` gives `***word***` and on `***word***` gives `**word**` |
+| Italic | ⌘I | `*…*`. Italic on `**word**` gives `***word***` and on `***word***` gives `**word**`. A literal `*` between spaces, as in `2 * 3`, stays inside the selection when toggling italic off. |
 | Strikethrough | ⌃⌘X | `~~…~~` |
 | Inline code | (Format menu; ⌘E is Use Selection for Find) | `` `…` `` |
 | Use Selection for Find | ⌘E | set find pattern from selection; does not show bar |
@@ -710,6 +741,12 @@ old caret or window cannot revive an item. Only accept an item from the
 current request for the originating editor and selection. Writer authorization
 still applies at insertion.
 
+Inside fenced code only the language row above applies. A fence counts as open here when both the
+CommonMark rule and the any-indentation rule of `MarkdownFenceScanner` say so; under the second,
+a closing fence four or more columns deeper than its opener is content. An indented code block that
+shows an opening fence therefore does not end completion for the rest of the file, and one that
+shows a closing fence does not end the fence around it.
+
 Row labels keep their normal colors on the selected row: STTextView fills that row white in
 the light appearance and translucent in the dark one, so AppKit's emphasized (white) label
 style for a selected row would leave it looking empty.
@@ -790,6 +827,11 @@ the rendered slug.
   Only iOS arms the one-shot 2.5 s silent-initial-page retry; macOS retains its normal
   initial load. A retry with no navigation token probes the current page when ready
   arrives, and accepts only a protocol match from the current page generation.
+- iOS production keeps the preview provider available to the frozen scene contract,
+  while its first navigation is deferred until the preview pane is requested. The
+  source-only layout therefore avoids the bundled page startup path. iOS uses
+  `WKWebsiteDataStore.nonPersistent()` for this bundled, offline preview so its
+  website data stays in memory instead of accumulating a persistent WebKit cache.
 - **Security:** strict CSP (`default-src 'none'; script-src 'self'; style-src 'self'
   'unsafe-inline'; img-src asset: data: https:`), `isElementFullscreenEnabled` off, and
   no remote loads by default. Two layers enforce Allow Remote Images. The JS layer still
@@ -825,8 +867,8 @@ the rendered slug.
   retained image loads, and delayed requests with an obsolete token are rejected. The handler enforces path containment
   (reject `..` and symlink escapes outside the workspace). It serves PNG, JPEG, GIF, or
   WebP up to 10 MiB, and UTF-8 `.svg` up to 1 MiB when `SVGImageValidator` admits it:
-  no DOCTYPE or non-UTF-8 declared encoding, no script, foreign content, event handlers,
-  or external references (CSS is scanned after decoding escapes, SMIL values included),
+  no DOCTYPE or non-UTF-8 declared encoding, no script, `foreignObject`, XHTML elements, event
+  handlers, or external references (CSS is scanned after decoding escapes, SMIL values included),
   at most 50,000 elements and depth 256. An admitted SVG is served byte-for-byte as
   `image/svg+xml; charset=utf-8` with `X-Content-Type-Options: nosniff` and response
   `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'` (a
@@ -874,9 +916,15 @@ Two unified pipelines selected by `fileKind`:
 
 Both run through `SegmentedRenderer`. It cuts the text at verified block boundaries and
 re-renders only changed segments, returning the exact whole-render string. A cut inside an
-open construct retries past where it closes. Definitions, footnotes and documents that do
-not parse render whole, with no segment pass while that holds; ESM after an import merges
-segments (`docs/decisions/2026-10-24-preview-segmented-render.md`).
+open construct retries past where it closes. A document that does not parse
+renders whole, with no segment pass while that holds, and so does one with a footnote
+definition inside another block; ESM after an import merges segments
+(`docs/decisions/2026-10-24-preview-segmented-render.md`). A link definition may stand in
+any segment: each segment renders with the document's definitions it may refer to, and a
+changed definition re-renders only those
+(`docs/decisions/2026-12-31-link-definitions-in-segments.md`). Footnote calls are numbered when
+the segments are joined, and the footnote section is a last segment of its own
+(`docs/decisions/2026-12-31-footnotes-in-segments.md`).
 
 For segmented Markdown with ordinary blocks, the bridge parses and patches the changed
 range and shifts the retained suffix's source lines after insertions or deletions.
@@ -1421,10 +1469,13 @@ make diff-check       # check committed, staged, unstaged and untracked whitespa
 make test             # test-packages (swift test) + test-hosted (xcodebuild test) + test-preview (npm test)
 make test-parallel           # the full suite with two concurrent package test lanes
 make test-packages-parallel  # the package stage alone, including tooling and both signed probes
+make test-fast        # run the selected checks, or TEST_METHOD=Bundle/Class/method
+make test-method TEST_METHOD=Bundle/Class/method  # run one hosted XCTest method
+make verify           # lint + iOS tooling + full Mac tests + preview checks + diff check
 make test-hosted XCODE_TEST_TARGETS=PlainsongTests  # one hosted bundle subset
 make test-packages TEST_PACKAGES_JOBS=3 SHARED_PACKAGE_BUILD=1  # CI's single workspace build and three test lanes
 make release          # DMG pipeline (Scripts/release.sh); PLAINSONG_UNSIGNED=1 for the alpha path
-cd preview-src && npm run typecheck  # preview TypeScript check; CI runs this separately
+make test-preview-typecheck  # preview TypeScript check
 make format           # swiftformat . && swiftlint --fix
 ```
 
@@ -1514,6 +1565,27 @@ make format           # swiftformat . && swiftlint --fix
   A new package needs a `package-test-<name>` step in one lane
   (and `test-packages-tooling` must appear in one lane). `test-packages` checks these
   requirements before building the packages.
+- The local edit loop is `make test-changed`. It selects the owning package, hosted
+  test bundle, preview tests, tooling entry point or iOS entry point from the Git
+  changes, and accepts `TEST_FILE` or `TEST_BASE` for a narrower or branch-wide
+  selection. `make test-plan` prints the selection without running it, while
+  `make test-watch` repeats automatic checks after saves. `make test-fast` keeps the
+  same selector and accepts `TEST_METHOD=Bundle/Class/method` for one hosted XCTest
+  method. A changed hosted test file is narrowed to its XCTest classes, never to
+  single methods, while shared helpers select the whole test bundle.
+  `make test-method` validates and forwards that exact identifier to Xcode.
+  `make test-parallel` and `make test-packages-parallel` set the package lane count
+  to 2 for faster local feedback. A command-line `TEST_PACKAGES_JOBS` still takes
+  precedence. Only package test lanes overlap. Builds, signed probes, hosted tests
+  and preview tests keep their normal ordering. Use plain `make test` for timing
+  checks that need the default single lane.
+  Hosted local runs reuse incremental XcodeGen project generation. The watcher
+  remembers completed steps after a failure, so a later save reruns failed or newly
+  affected steps and leaves unrelated successful steps alone. The review command is
+  `make verify`, which runs lint, iOS tooling tests, the full Mac `make test`, preview
+  TypeScript typechecking, the committed preview bundle check and `git diff --check`.
+  iOS simulator and device gates remain explicit `ios-*` commands because they
+  require an installed destination or owner-operated hardware.
 - Xcode 16+. `.xcodeproj` is generated — **never hand-edit, never commit pbxproj
   conflicts; edit `project.yml`.**
   On a clean `make build`, the generator creates the app plists and entitlements

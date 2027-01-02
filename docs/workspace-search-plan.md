@@ -329,7 +329,10 @@ Reads are published in path order through a bounded window whose invariant is
 `inFlightReadCount + bufferedCompletedReadCount <= maximumConcurrentReads`. Scheduling a
 replacement read waits until the ordered consumer removes a completed payload when the
 window is full. Completion instrumentation reports maximum concurrent, buffered, and total
-outstanding read counts. Once decoding returns, the ordered buffer retains only the
+outstanding read counts. With 64 or more candidates and the production reader, one entry of
+the window is a batch of 16 to 128 files, read and matched by one task; below that it is one
+file. The root folder is checked again after each batch; if it moved away, every file of that
+batch is reported as unreadable, with or without unsaved edits. Once decoding returns, the ordered buffer retains only the
 `String` payload rather than a full `Data`/`String` pair, and releases that string after
 matching/publication; WS2 has no text cache.
 
@@ -380,7 +383,13 @@ rather than being read.
 
 Rules support blank lines, `#` comments, leading `/` rooted patterns, trailing `/`
 directory-only patterns, `*`, `?`, `**`, `!` negation, nested base directories, and
-last-matching-rule-wins behavior. `*` and `?` never span `/`; `**` spans zero or more path
+last-matching-rule-wins behavior. Lines may end in LF or CRLF, and as in
+Git only trailing spaces are not part of a name. `docs/**` names everything
+inside `docs`, not an entry called `docs` itself. Rules are decided per level, from the workspace root down:
+each rule applies to a folder or file by its own path, and an entry no rule matches keeps the
+answer of its folder. `content/*` with `!content/posts/` therefore finds the posts, while
+`*.md` with `!docs/` still excludes `docs/post.md`, and `docs/**` with `!docs/posts/` still
+excludes `docs/posts/a.md`, as in Git. `*` and `?` never span `/`; `**` spans zero or more path
 components. Literal pattern characters match only identical UTF-8 bytes; Swift's canonical
 equivalence therefore cannot make an NFC ignore rule suppress an NFD candidate (or vice versa).
 Pattern `*` is recognized as a wildcard before literal-byte comparison, so an identical `*` byte
@@ -694,6 +703,9 @@ retired session follows the same rule so rejection cannot strand cleanup behind 
 version. An explicit resolution intent survives or restarts only against a fresh coherent read
 under the newer generation; an older asynchronous result cannot finalize the observation or
 silently consume the user's choice.
+
+A result whose file has a second hard link in the folder, or is open under another name, stays
+closed. The alert says so and names the other path in the folder; nothing else changes.
 
 WS3B adds a multi-window convergence fence around that authority arbitration. Choosing Reload or
 Keep Mine captures the exact source revision and disk-event generation; input already authorized

@@ -3,7 +3,6 @@ import MarkdownCore
 
 public struct IOSWorkspaceIdentity: Hashable, Codable, Sendable {
     public let rawValue: UUID
-
     public init(rawValue: UUID) {
         self.rawValue = rawValue
     }
@@ -12,14 +11,12 @@ public struct IOSWorkspaceIdentity: Hashable, Codable, Sendable {
 /// Provider-supplied opaque bytes scoped to a workspace; never a Darwin inode proof.
 public struct IOSWorkspaceResourceIdentity: Hashable, Codable, Sendable {
     public let rawValue: Data
-
     public init(rawValue: Data) {
         self.rawValue = rawValue
     }
 }
 
-/// A descriptor, not a grant. Consumers must use the matching provider and lease.
-/// Preserve relativePath spelling. Do not use String/URL equality as authority.
+/// A descriptor, not a grant. Preserve relativePath spelling; never use String/URL equality as authority.
 public struct IOSFileLocation: Sendable {
     public let workspaceID: IOSWorkspaceIdentity
     public let accessGeneration: UInt64
@@ -63,14 +60,14 @@ public struct IOSWorkspaceEntry: Identifiable, Sendable {
     public let location: IOSFileLocation
     public let kind: Kind
     public let availability: IOSFileAvailability
-    public let children: [IOSWorkspaceEntry]
+    public let children: [Self]
 
     public init(
         id: UUID,
         location: IOSFileLocation,
         kind: Kind,
         availability: IOSFileAvailability,
-        children: [IOSWorkspaceEntry]
+        children: [Self]
     ) {
         self.id = id
         self.location = location

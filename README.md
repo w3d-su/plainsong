@@ -105,8 +105,10 @@ make build       # generates Plainsong.xcodeproj and builds
 make test-plan   # inspect the tests selected for local edits
 make test-changed # run that selection once
 make test-watch  # repeat on save until Ctrl-C
+make test-fast   # same selector, or one XCTest method with TEST_METHOD=Bundle/Class/testMethod
 make test        # Swift package tests + app tests + preview vitest suite
 cd preview-src && npm run typecheck
+make verify      # review gate: lint + tooling + full Mac tests + preview checks
 ```
 
 For the full suite with up to two package test lanes at once, run

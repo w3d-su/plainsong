@@ -32,6 +32,33 @@ final class EditorFindSessionTests: XCTestCase {
         XCTAssertEqual(many.matches.map(\.range.location), [2, 6, 10])
     }
 
+    func testSearchKeepsTheEngineRangesAndLinesWithoutBuildingPreviews() {
+        let text = String(repeating: "a needle, 針 and another needle\n", count: 200)
+        for wholeWord in [false, true] {
+            let query = TextSearchQuery(pattern: "needle", wholeWord: wholeWord)
+            let session = EditorFindSession.search(in: text, query: query)
+            let full = TextSearchEngine.matches(in: text, query: query, limit: EditorFindLimits.engineMatchLimit)
+            XCTAssertEqual(session.total, 400)
+            XCTAssertEqual(session.matches.map(\.range), full.map(\.range))
+            XCTAssertEqual(session.matches.map(\.line), full.map(\.line))
+            XCTAssertTrue(session.matches.allSatisfy(\.preview.isEmpty))
+        }
+    }
+
+    /// A shortened list would look like a complete count.
+    func testACancelledSearchStopsEarlyAndReturnsNoResult() {
+        let text = String(repeating: "needle\n", count: EditorFindLimits.engineMatchLimit)
+        let query = TextSearchQuery(pattern: "needle")
+        var checks = 0
+        let cancelled = EditorFindSession.search(in: text, query: query) {
+            checks += 1
+            return checks == 3
+        }
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(checks, 3, "the scan went on after it was cancelled")
+        XCTAssertEqual(EditorFindSession.search(in: text, query: query) { false }?.isTruncated, true)
+    }
+
     func testNextAndPreviousWrapAtBothEnds() {
         let text = "0aa1aa2aa3"
         // matches at 1, 4, 7

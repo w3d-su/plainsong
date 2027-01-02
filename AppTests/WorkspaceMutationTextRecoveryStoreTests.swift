@@ -201,7 +201,9 @@ final class WorkspaceMutationTextRecoveryStoreTests: XCTestCase {
         let first = fixture.directoryURL.appendingPathComponent(
             WorkspaceMutationTextRecoveryStore.recordFilename(for: record.id)
         )
-        let second = fixture.containerURL.appendingPathComponent(record.id.uuidString + ".plist")
+        let second = fixture.directoryURL.appendingPathComponent(
+            WorkspaceMutationTextRecoveryStore.recordFilename(for: UUID())
+        )
         let other = WorkspaceMutationTextRecoveryRecord(
             id: record.id, originalURL: record.originalURL, fileKind: record.fileKind,
             source: "Second draft", revision: 2, reason: record.reason
@@ -210,11 +212,7 @@ final class WorkspaceMutationTextRecoveryStoreTests: XCTestCase {
         let otherBytes = try PropertyListEncoder().encode(other)
         try otherBytes.write(to: second)
 
-        // Supply both spellings even on a case-insensitive test volume.
-        let store = WorkspaceMutationTextRecoveryStore(
-            directoryURL: fixture.directoryURL, fileManager: RecoveryDirectoryListing(entries: [first, second])
-        )
-        XCTAssertThrowsError(try store.load()) { error in
+        XCTAssertThrowsError(try fixture.store.load()) { error in
             XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
             XCTAssertEqual((error as NSError).code, CocoaError.fileReadCorruptFile.rawValue)
         }

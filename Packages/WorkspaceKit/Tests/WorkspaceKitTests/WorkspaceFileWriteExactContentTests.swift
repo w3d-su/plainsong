@@ -23,6 +23,25 @@ extension WorkspaceAnchoredFileSystemTests {
         }
     }
 
+    /// Permissions or a Finder tag set while a save is being prepared belong to a file the save has not seen.
+    func testAPermissionChangeWhileASaveIsPreparedStopsTheSwap() throws {
+        let fixture = try makeWriteFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parent) }
+        let read = try MarkdownFileStore().loadResult(at: fixture.location)
+        let path = fixture.destination.path(percentEncoded: false)
+        let mutation = SynchronousMutation { XCTAssertEqual(Darwin.chmod(path, 0o600), 0) }
+        let hooks = WorkspaceAnchoredFileSystem.Hooks(eventHandler: { event in
+            if event == .temporaryFilePrepared { mutation.run() }
+        })
+
+        let outcome = write(to: fixture, expecting: .existingContent(
+            read.metadata.identity, sha256Digest: read.sha256Digest
+        ), hooks: hooks)
+
+        _ = try XCTUnwrap(requireNotCommitted(outcome, reason: .unstable))
+        XCTAssertEqual(try String(contentsOf: fixture.destination, encoding: .utf8), "original")
+    }
+
     func testNoCopyInputKeepsStagedBytesAndDigestWhenBackingChanges() throws {
         let fixture = try makeWriteFixture(originalText: nil)
         defer { try? FileManager.default.removeItem(at: fixture.parent) }

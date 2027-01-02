@@ -124,10 +124,11 @@ final class IOSReplaceAllMainActorProbeTests: XCTestCase {
         let rescan = ms(mark)
         let guardCheck = applyGuardMS(host)
 
-        // The real command, end to end, synchronously on the main actor.
+        // The real command, end to end.
         timed.reset()
         mark = now()
         authoring.perform(.replaceAll, using: timed)
+        await authoring.replaceAllTask?.value
         let total = ms(mark)
         mark = now()
         host.controller.textView.layoutIfNeeded()

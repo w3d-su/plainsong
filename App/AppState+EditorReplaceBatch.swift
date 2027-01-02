@@ -86,6 +86,8 @@ extension AppState {
                 + "previousTask=\(previousTask != nil)"
         )
         let capture = start.starting(actionID: state.actionID)
+        // Set before the wait below, so the earlier action's `finish` leaves this one preparing.
+        state.preparationActionID = capture.actionID
         let observation = EditorReplaceCommandDispatcher.observeBatchSelectionChanges { [weak self] in
             guard self?.supersedeEditorReplacePlanIfEditorChanged(plan) != false else { return }
             token.cancel()
@@ -96,14 +98,29 @@ extension AppState {
         let selection = plan.editorStamp.selection
         let hook = state.onChunkForTesting
         let began = ContinuousClock.now
-        let worker = Task.detached(priority: .userInitiated) { [weak self] in
-            // Serial drain: a newer explicit action cancels the old one, then waits for
-            // its bounded checkpoint before allocating another source/slice.
-            if let previousTask {
-                host.traceReplaceBarActionOffMain("workerWaitingOnPrevious actionID=\(capture.actionID)")
-                _ = await previousTask.value
-                host.traceReplaceBarActionOffMain("workerPreviousDrained actionID=\(capture.actionID)")
+        // Drain any cancelled predecessor before spawning a new detached worker so rapid
+        // repeated triggers never chain N workers retaining N copies of `source`.
+        if let previousTask {
+            host.traceReplaceBarAction("workerWaitingOnPrevious actionID=\(capture.actionID)")
+            _ = await withTaskCancellationHandler {
+                await previousTask.value
+            } onCancel: {
+                token.cancel()
             }
+            host.traceReplaceBarAction("workerPreviousDrained actionID=\(capture.actionID)")
+            if token.isCancelled || Task.isCancelled || !isCurrentEditorReplaceBatch(capture) {
+                observation?.stop()
+                let earlyResult = finishEditorReplaceBatchPreparation(
+                    .failure(.cancelled),
+                    capture: capture,
+                    token: token
+                )
+                host.traceReplaceBarAction("replaceAllFinished result=\(earlyResult.replaceBatchTraceSummary)")
+                state.finish(action: capture.actionID, result: earlyResult)
+                return earlyResult
+            }
+        }
+        let worker = Task.detached(priority: .userInitiated) { [weak self] in
             host.traceReplaceBarActionOffMain("workerEnteringPrepare actionID=\(capture.actionID)")
             let ranOffMain = pthread_main_np() == 0
             let result = EditorReplaceBatchPreparation.prepare(
@@ -129,7 +146,6 @@ extension AppState {
             return result
         }
         state.preparationTask = worker
-        state.preparationActionID = capture.actionID
         let prepared = await withTaskCancellationHandler {
             await worker.value
         } onCancel: {
@@ -253,7 +269,8 @@ extension AppState {
             && EditorReplaceCommandDispatcher.captureKeyWindowEditorStamp() == .success(capture.plan.editorStamp)
     }
 
-    /// No await from this recheck through authorization, writer preflight and native insert.
+    // No await from this recheck through authorization, writer preflight and native insert.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func commitEditorReplaceBatch(
         _ batch: EditorReplacePreparedBatch,
         capture: EditorReplaceBatchCapture

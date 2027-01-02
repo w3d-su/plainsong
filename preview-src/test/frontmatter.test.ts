@@ -2,8 +2,13 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
-import { closedFrontmatterEnd, hasClosedFrontmatter, remarkClosedFrontmatter } from "../src/frontmatter";
-import { renderMarkdown, renderMdx } from "../src/pipeline";
+import {
+  closedFrontmatterEnd,
+  hasClosedFrontmatter,
+  remarkClosedFrontmatter,
+  renderMarkdown,
+  renderMdx,
+} from "../src/pipeline";
 
 const unclosedOpener = "---\n# Title\n\n- a\n- b\n\n> quote\n";
 
@@ -80,7 +85,7 @@ describe("leading frontmatter fence", () => {
     expect(html).toContain('<ul data-line="4">');
     expect(html).toContain('<li data-line="4">a</li>');
     expect(html).toContain('<blockquote data-line="7">');
-    expect(html).not.toContain("<p data-line=\"4\">");
+    expect(html).not.toContain('<p data-line="4">');
   });
 
   it.each([

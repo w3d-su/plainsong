@@ -372,6 +372,44 @@ final class WindowFacadeLifecycleAppTests: XCTestCase {
         XCTAssertEqual(owner.presentedError?.title, "Could Not Quit")
     }
 
+    /// The refusal of a quit whose last save failed must reach the user with every window closed.
+    func testQuitRefusedByAFailedSaveExplainsItselfWithNoWindow() throws {
+        let owner = makePrimary()
+        _ = WindowFacadeHolder(owner: owner)
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner)
+        try owner.activateFileSession(url: write("post.md", "saved\n"))
+        owner.replaceDocumentText("unsaved\n")
+        owner.registry.anchoredFileSaveOverride = { _, _, _ in throw LifecycleProbeError() }
+        KeyWindowRouter.shared.closeFacade(owner)
+        owner.presentedError = nil
+        var opened = 0
+        WorkspaceSceneReopener.shared.installOpenScene { opened += 1 }
+
+        XCTAssertFalse(owner.prepareForTermination())
+        XCTAssertEqual(opened, 1, "a window opens to show why Plainsong did not quit")
+
+        _ = WindowFacadeHolder(owner: owner)
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner)
+        XCTAssertEqual(owner.presentedError?.title, "Could Not Quit")
+        XCTAssertTrue(owner.shownSession.isDirty)
+    }
+
+    /// A background document's failed save is explained in the window that is open.
+    func testQuitRefusedByAWarmDocumentsFailedSaveSaysItCouldNotQuit() throws {
+        let owner = makePrimary()
+        _ = WindowFacadeHolder(owner: owner)
+        KeyWindowRouter.shared.attach(makeWindow(), to: owner)
+        try owner.activateFileSession(url: write("warm.md", "saved\n"))
+        owner.replaceDocumentText("unsaved\n")
+        try owner.activateFileSession(url: write("shown.md", "shown\n"))
+        owner.registry.anchoredFileSaveOverride = { _, _, _ in throw LifecycleProbeError() }
+
+        XCTAssertFalse(owner.prepareForTermination())
+
+        XCTAssertEqual(owner.presentedError?.title, "Could Not Quit")
+        XCTAssertTrue(KeyWindowRouter.shared.focusedWindowState === owner.windowState)
+    }
+
     func testRefusedSceneClosesWithoutAskingAVetoingDelegate() async throws {
         let owner = makePrimary()
         _ = WindowFacadeHolder(owner: owner)

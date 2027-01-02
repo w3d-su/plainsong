@@ -1,6 +1,126 @@
 import EditorKit
 import Foundation
+import MarkdownCore
 import WorkspaceKit
+
+struct UnanchoredManagedSessionFileProof: Equatable {
+    let location: WorkspaceFileSystemLocation
+    let identity: WorkspaceFileSystemIdentity
+    let sha256Digest: String
+    let installedWorkspaceLocation: WorkspaceFileSystemLocation?
+
+    var retainedLocations: [WorkspaceFileSystemLocation] {
+        if let installed = installedWorkspaceLocation, installed != location { return [location, installed] }
+        return [location]
+    }
+}
+
+enum UnanchoredManagedSessionOwnershipProof: Equatable {
+    case untitled
+    case proven(UnanchoredManagedSessionFileProof)
+    case unavailable(fileURL: URL?)
+}
+
+/// One coherent descriptor-bound disk version observed through a session's retained authority.
+/// The text, identity, and digest are inseparable: Reload/Keep Mine must never restore one
+/// observation while adopting the proof of another later read.
+struct ObservedRetainedFileVersion: Equatable {
+    let location: WorkspaceFileSystemLocation
+    let file: MarkdownFile
+    let identity: WorkspaceFileSystemIdentity
+    let sha256Digest: String
+    let preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority?
+
+    init(
+        location: WorkspaceFileSystemLocation, result: MarkdownFileReadResult,
+        preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority? = nil
+    ) {
+        self.init(
+            location: location, file: result.file, identity: result.metadata.identity,
+            sha256Digest: result.sha256Digest, preparedImageAssetAuthority: preparedImageAssetAuthority
+        )
+    }
+
+    init(
+        location: WorkspaceFileSystemLocation, file: MarkdownFile, identity: WorkspaceFileSystemIdentity,
+        sha256Digest: String, preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority? = nil
+    ) {
+        self.location = location
+        self.file = file
+        self.identity = identity
+        self.sha256Digest = sha256Digest
+        self.preparedImageAssetAuthority = preparedImageAssetAuthority
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.location == rhs.location && ExactSourceText.matches(lhs.file.text, rhs.file.text)
+            && lhs.file.fileKind == rhs.file.fileKind && lhs.identity == rhs.identity
+            && lhs.sha256Digest == rhs.sha256Digest
+            && lhs.preparedImageAssetAuthority?.location == rhs.preparedImageAssetAuthority?.location
+            && lhs.preparedImageAssetAuthority?.identity == rhs.preparedImageAssetAuthority?.identity
+    }
+}
+
+struct ExternalReloadTask {
+    let token: UUID
+    let generation: UInt64
+    let session: DocumentSession
+    let canonicalURL: URL
+    let location: WorkspaceFileSystemLocation
+    let lifecycleGeneration: UInt64
+    let sourceSnapshot: EditorDocumentSourceSnapshot
+    let diskEventGeneration: UInt64
+    let intent: DeferredExternalChangeResolution
+    let task: Task<Void, Never>
+}
+
+struct ExternalDiskInspectionTask {
+    let token: UUID
+    let session: DocumentSession
+    let canonicalURL: URL
+    let location: WorkspaceFileSystemLocation
+    let lifecycleGeneration: UInt64
+    let diskEventGeneration: UInt64
+    let sourceSnapshot: EditorDocumentSourceSnapshot
+    let task: Task<Void, Never>
+    /// How many transient read outcomes this inspection already looked past (M2).
+    var transientRetry = 0
+}
+
+/// Where and at which revision a clean session was detached (M2).
+struct CleanDetachedSessionRecord: Equatable {
+    let stateURL: URL
+    let revision: Int
+}
+
+struct PendingExternalReloadApplication {
+    let token: UUID
+    let generation: UInt64
+    let session: DocumentSession
+    let canonicalURL: URL
+    let payload: ExternalReloadApplicationPayload
+    let preparedImageAssetAuthority: PreparedEditorImageAssetDocumentAuthority?
+    let acceptedSourceSnapshot: EditorDocumentSourceSnapshot
+    let intent: DeferredExternalChangeResolution
+    var synchronizedInstallations: Set<EditorDocumentBindingInstallation>
+}
+
+struct ExternalReloadApplicationPayload {
+    let snapshot: WorkspaceCoherentFileSnapshot
+    let contentHash: String
+    let textTransition: DocumentSessionTextTransition
+
+    nonisolated static func preparingIfNotCancelled(
+        snapshot: WorkspaceCoherentFileSnapshot, sourceSnapshot: EditorDocumentSourceSnapshot
+    ) -> Self? {
+        guard !Task.isCancelled else { return nil }
+        let transition = DocumentSessionTextTransition(
+            sourceText: sourceSnapshot.source, sourceRevision: sourceSnapshot.revision, destinationText: snapshot.text
+        )
+        guard !Task.isCancelled else { return nil }
+        return Self(snapshot: snapshot, contentHash: snapshot.sha256Digest, textTransition: transition)
+    }
+}
 
 struct PreparedExternalFileRead: @unchecked Sendable {
     let outcome: WorkspaceCoherentFileReadOutcome
@@ -17,107 +137,91 @@ struct ExternalDiskInspectionReadContext {
     var transientRetry = 0
 }
 
+// swiftlint:disable:next cyclomatic_complexity function_body_length
 func prepareExternalFileRead(
     at location: WorkspaceFileSystemLocation,
     reader: any WorkspaceCoherentFileReading,
     applicationPreparer: any ExternalReloadApplicationPreparing,
     sourceSnapshot: EditorDocumentSourceSnapshot
 ) async -> PreparedExternalFileRead {
-    guard !Task.isCancelled else {
-        return cancelledExternalFileRead(imageAssetAuthority: nil)
-    }
-
+    guard !Task.isCancelled else { return PreparedExternalFileRead(
+        outcome: .cancelled,
+        payload: nil,
+        imageAssetAuthority: nil
+    ) }
     let authority: PreparedEditorImageAssetDocumentAuthority
     do {
-        authority = try await cancellableDetachedExternalFileOperation {
+        authority = try await cancellableDetachedExternalOp {
             try prepareEditorImageAssetDocumentAuthority(at: location)
         }
     } catch {
         if Task.isCancelled || error is CancellationError {
-            return cancelledExternalFileRead(imageAssetAuthority: nil)
+            return PreparedExternalFileRead(outcome: .cancelled, payload: nil, imageAssetAuthority: nil)
         }
-        return await externalFileReadWithoutAuthority(at: location, reader: reader)
+        let readOutcome = await reader.readCoherentFile(at: location)
+        guard !Task.isCancelled else { return PreparedExternalFileRead(
+            outcome: .cancelled,
+            payload: nil,
+            imageAssetAuthority: nil
+        ) }
+        let outcome: WorkspaceCoherentFileReadOutcome = if case .loaded = readOutcome {
+            .namespaceChanged
+        } else {
+            readOutcome
+        }
+        return PreparedExternalFileRead(outcome: outcome, payload: nil, imageAssetAuthority: nil)
     }
-
-    guard !Task.isCancelled else {
-        return cancelledExternalFileRead(imageAssetAuthority: authority)
-    }
+    guard !Task.isCancelled else { return PreparedExternalFileRead(
+        outcome: .cancelled,
+        payload: nil,
+        imageAssetAuthority: authority
+    ) }
     let readOutcome = await reader.readCoherentFile(at: location)
-    guard !Task.isCancelled else {
-        return cancelledExternalFileRead(imageAssetAuthority: authority)
-    }
+    guard !Task.isCancelled else { return PreparedExternalFileRead(
+        outcome: .cancelled,
+        payload: nil,
+        imageAssetAuthority: authority
+    ) }
 
     switch readOutcome {
     case let .loaded(snapshot):
-        let authorityIsValid: Bool
+        let isValid: Bool
         do {
-            authorityIsValid = try await cancellableDetachedExternalFileOperation {
+            isValid = try await cancellableDetachedExternalOp {
                 try SecurityScopedAccess.withAccess(to: authority.location.securityScopedURL) {
-                    try authority.validateLoadedIdentityAndNamespace(
-                        snapshot.metadata.identity
-                    )
+                    try authority.validateLoadedIdentityAndNamespace(snapshot.metadata.identity)
                 }
                 return true
             }
         } catch {
             if Task.isCancelled || error is CancellationError {
-                return cancelledExternalFileRead(imageAssetAuthority: authority)
+                return PreparedExternalFileRead(outcome: .cancelled, payload: nil, imageAssetAuthority: authority)
             }
-            authorityIsValid = false
+            isValid = false
         }
-        guard authorityIsValid else {
-            return PreparedExternalFileRead(
-                outcome: .namespaceChanged,
-                payload: nil,
-                imageAssetAuthority: authority
-            )
-        }
-
-        guard !Task.isCancelled else {
-            return cancelledExternalFileRead(imageAssetAuthority: authority)
-        }
-        let payload = await applicationPreparer.prepare(
-            snapshot: snapshot,
-            sourceSnapshot: sourceSnapshot
-        )
-        guard !Task.isCancelled else {
-            return cancelledExternalFileRead(imageAssetAuthority: authority)
-        }
-        return PreparedExternalFileRead(
-            outcome: readOutcome,
-            payload: payload,
-            imageAssetAuthority: authority
-        )
-    case .missing, .symbolicLink, .notRegularFile, .unreadable, .invalidUTF8,
-         .namespaceChanged, .unstable, .cancelled:
-        return PreparedExternalFileRead(
-            outcome: readOutcome,
+        guard isValid else { return PreparedExternalFileRead(
+            outcome: .namespaceChanged,
             payload: nil,
             imageAssetAuthority: authority
-        )
+        ) }
+        guard !Task.isCancelled else { return PreparedExternalFileRead(
+            outcome: .cancelled,
+            payload: nil,
+            imageAssetAuthority: authority
+        ) }
+        let payload = await applicationPreparer.prepare(snapshot: snapshot, sourceSnapshot: sourceSnapshot)
+        guard !Task.isCancelled else { return PreparedExternalFileRead(
+            outcome: .cancelled,
+            payload: nil,
+            imageAssetAuthority: authority
+        ) }
+        return PreparedExternalFileRead(outcome: readOutcome, payload: payload, imageAssetAuthority: authority)
+    case .missing, .symbolicLink, .notRegularFile, .unreadable, .invalidUTF8, .namespaceChanged, .unstable, .cancelled:
+        return PreparedExternalFileRead(outcome: readOutcome, payload: nil, imageAssetAuthority: authority)
     }
 }
 
-/// The authority could not be captured, so the read alone decides why. A deleted file or a
-/// symbolic link in its place is final and must detach at once; only a file that still
-/// reads is the replacement race the transient retries exist for.
-private func externalFileReadWithoutAuthority(
-    at location: WorkspaceFileSystemLocation,
-    reader: any WorkspaceCoherentFileReading
-) async -> PreparedExternalFileRead {
-    let readOutcome = await reader.readCoherentFile(at: location)
-    guard !Task.isCancelled else {
-        return cancelledExternalFileRead(imageAssetAuthority: nil)
-    }
-    let outcome: WorkspaceCoherentFileReadOutcome = switch readOutcome {
-    case .loaded: .namespaceChanged
-    case .missing, .symbolicLink, .notRegularFile, .unreadable, .invalidUTF8,
-         .namespaceChanged, .unstable, .cancelled: readOutcome
-    }
-    return PreparedExternalFileRead(outcome: outcome, payload: nil, imageAssetAuthority: nil)
-}
-
-private func cancellableDetachedExternalFileOperation<Value: Sendable>(
+private func cancellableDetachedExternalOp<Value: Sendable>(
     _ operation: @escaping @Sendable () throws -> Value
 ) async throws -> Value {
     try Task.checkCancellation()
@@ -131,17 +235,5 @@ private func cancellableDetachedExternalFileOperation<Value: Sendable>(
         let value = try await task.value
         try Task.checkCancellation()
         return value
-    } onCancel: {
-        task.cancel()
-    }
-}
-
-private func cancelledExternalFileRead(
-    imageAssetAuthority: PreparedEditorImageAssetDocumentAuthority?
-) -> PreparedExternalFileRead {
-    PreparedExternalFileRead(
-        outcome: .cancelled,
-        payload: nil,
-        imageAssetAuthority: imageAssetAuthority
-    )
+    } onCancel: { task.cancel() }
 }

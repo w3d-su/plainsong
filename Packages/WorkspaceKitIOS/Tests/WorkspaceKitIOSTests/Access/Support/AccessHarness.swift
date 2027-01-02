@@ -3,6 +3,20 @@ import WorkspaceCore
 @testable import WorkspaceKitIOS
 import XCTest
 
+struct IOSIdleWorkspaceWatcher: IOSWorkspaceChangeWatching {
+    func start(
+        root: URL,
+        identity: IOSWorkspaceIdentity,
+        sink: @escaping @Sendable (IOSExternalWorkspaceNotice) -> Void
+    ) {
+        _ = (root, identity, sink)
+    }
+
+    func stop(identity: IOSWorkspaceIdentity) {
+        _ = identity
+    }
+}
+
 final class ScriptedWorkspaceWatcher: IOSWorkspaceChangeWatching, @unchecked Sendable {
     private let lock = NSLock()
     private var sinks: [IOSWorkspaceIdentity: @Sendable (IOSExternalWorkspaceNotice) -> Void] = [:]

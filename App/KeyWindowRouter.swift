@@ -37,9 +37,7 @@ enum WindowOpenAdmission {
     }
 
     static func admits(_ window: WindowState) -> Bool {
-        guard let decision = decisions[ObjectIdentifier(window)], decision.window === window else {
-            return false
-        }
+        guard let decision = decisions[ObjectIdentifier(window)], decision.window === window else { return false }
         return decision.admits
     }
 
@@ -71,10 +69,7 @@ final class KeyWindowRouter: ObservableObject {
         weak var testingKeyWindow: NSWindow?
     #endif
 
-    private struct FacadeBox {
-        weak var facade: AppState?
-    }
-
+    private struct FacadeBox { weak var facade: AppState? }
     /// The scene that currently shows the owner. `token` fences a scene whose
     /// reopen wait expired: its later window must not attach as this claim.
     private struct OwnerClaim {
@@ -82,12 +77,10 @@ final class KeyWindowRouter: ObservableObject {
         let token: UUID
     }
 
-    private struct WindowBox {
-        weak var window: NSWindow?
-    }
+    private struct WindowBox { weak var window: NSWindow? }
 
     private var facades: [ObjectIdentifier: FacadeBox] = [:]
-    /// Insertion order. The first façade of a registry is its home window.
+    /// Insertion order. The first admitting façade of a registry is its home window.
     private var facadeOrder: [ObjectIdentifier] = []
     private var windowsByFacade: [ObjectIdentifier: WindowBox] = [:]
     private var closeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
@@ -96,6 +89,7 @@ final class KeyWindowRouter: ObservableObject {
     /// or when a reopen wait expires before the window attaches, so the next scene (Dock
     /// reopen, Finder open, or a retry) gets the owner back.
     private var claimedOwners: [ObjectIdentifier: OwnerClaim] = [:]
+    private var closedOwners: [ObjectIdentifier: FacadeBox] = [:]
     /// Owners whose window closed. The next claim restores prompts from registry state.
     private var closedOwnersNeedingPromptRestore: Set<ObjectIdentifier> = []
     private var resignObserver: NSObjectProtocol?
@@ -106,24 +100,14 @@ final class KeyWindowRouter: ObservableObject {
 
     private init() {
         resignObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification,
-            object: nil,
-            queue: .main
+            forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
         ) { notification in
             let window = notification.object as? NSWindow
-            MainActor.assumeIsolated {
-                KeyWindowRouter.shared.noteKeyChange(resigned: window)
-            }
+            MainActor.assumeIsolated { KeyWindowRouter.shared.noteKeyChange(resigned: window) }
         }
         becomeObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                KeyWindowRouter.shared.objectWillChange.send()
-            }
-        }
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { KeyWindowRouter.shared.objectWillChange.send() } }
     }
 
     /// Native tabbing stays off until PR F. The app delegate calls this in
@@ -143,13 +127,15 @@ final class KeyWindowRouter: ObservableObject {
     /// did before PR C.
     func claimOwner(_ owner: AppState) -> UUID? {
         prune()
-        let identifier = ObjectIdentifier(owner)
-        guard claimedOwners[identifier]?.facade !== owner else { return nil }
+        let id = ObjectIdentifier(owner)
+        guard claimedOwners[id]?.facade !== owner else { return nil }
         let token = UUID()
-        claimedOwners[identifier] = OwnerClaim(facade: owner, token: token)
+        claimedOwners[id] = OwnerClaim(facade: owner, token: token)
         WorkspaceSceneReopener.shared.remember(owner)
         track(owner)
-        if closedOwnersNeedingPromptRestore.remove(identifier) != nil {
+        if closedOwnersNeedingPromptRestore.remove(id) != nil {
+            closedOwners[id] = nil
+            owner.handlePreferencesChanged()
             owner.restoreRecoveryPrompt(for: owner.shownSession)
         }
         return token
@@ -159,20 +145,19 @@ final class KeyWindowRouter: ObservableObject {
     /// a later attach from that scene closes its window instead of sharing the owner.
     func releaseUnattachedClaim(_ owner: AppState) {
         prune()
-        let identifier = ObjectIdentifier(owner)
-        guard claimedOwners[identifier]?.facade === owner else { return }
-        guard !hasAttachedWindow(owner) else { return }
-        claimedOwners[identifier] = nil
+        let id = ObjectIdentifier(owner)
+        guard claimedOwners[id]?.facade === owner, !hasAttachedWindow(owner) else { return }
+        claimedOwners[id] = nil
     }
 
     func track(_ facade: AppState) {
         prune()
-        let identifier = ObjectIdentifier(facade)
-        if facades[identifier]?.facade !== facade {
-            facadeOrder.removeAll { $0 == identifier }
-            facadeOrder.append(identifier)
+        let id = ObjectIdentifier(facade)
+        if facades[id]?.facade !== facade {
+            facadeOrder.removeAll { $0 == id }
+            facadeOrder.append(id)
         }
-        facades[identifier] = FacadeBox(facade: facade)
+        facades[id] = FacadeBox(facade: facade)
     }
 
     /// Idempotent: SwiftUI reports the hosting window on every view update.
@@ -183,27 +168,21 @@ final class KeyWindowRouter: ObservableObject {
     /// attach directly; production workspace scenes pass the token from their holder.
     func attach(_ window: NSWindow, to facade: AppState, ownerClaimToken: UUID? = nil) {
         if let ownerClaimToken, !isCurrentOwnerClaim(ownerClaimToken, facade: facade) {
-            closeRetiredOwnerScene(window)
+            Task { @MainActor [weak window] in window?.close() }
             return
         }
-        let identifier = ObjectIdentifier(facade)
-        if isTracked(facade), windowsByFacade[identifier]?.window === window {
-            if WindowOpenAdmission.admits(facade.windowState) {
-                WorkspaceSceneReopener.shared.noteAttached(facade)
-            }
+        let id = ObjectIdentifier(facade)
+        if isTracked(facade), windowsByFacade[id]?.window === window {
+            if WindowOpenAdmission.admits(facade.windowState) { WorkspaceSceneReopener.shared.noteAttached(facade) }
             return
         }
         track(facade)
         window.tabbingMode = .disallowed
-        if let existing = closeObservers[identifier] {
-            NotificationCenter.default.removeObserver(existing)
-        }
-        windowsByFacade[identifier] = WindowBox(window: window)
+        if let existing = closeObservers[id] { NotificationCenter.default.removeObserver(existing) }
+        windowsByFacade[id] = WindowBox(window: window)
         _ = WindowCloseInterceptor.install(on: window)
-        closeObservers[identifier] = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: window,
-            queue: .main
+        closeObservers[id] = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
         ) { [weak facade] _ in
             MainActor.assumeIsolated {
                 guard let facade else { return }
@@ -214,9 +193,7 @@ final class KeyWindowRouter: ObservableObject {
         // A refused scene owns no document, so a delegate veto must not keep its empty
         // window. `close` does not ask `windowShouldClose`; attach does not try again.
         guard WindowOpenAdmission.admits(facade.windowState) else {
-            Task { @MainActor [weak window] in
-                window?.close()
-            }
+            Task { @MainActor [weak window] in window?.close() }
             return
         }
         WorkspaceSceneReopener.shared.noteAttached(facade)
@@ -229,17 +206,24 @@ final class KeyWindowRouter: ObservableObject {
     /// The first admitting façade of `registry`. A refused scene is never home: it closes
     /// itself, and errors or the foreground autosave must not land there.
     func home(for registry: AppDocumentRegistry) -> AppState? {
-        let peers = facades(in: registry)
-        return peers.first { WindowOpenAdmission.admits($0.windowState) }
+        facades(in: registry).first { WindowOpenAdmission.admits($0.windowState) }
     }
 
     func hasAttachedWindow(_ facade: AppState) -> Bool {
         windowsByFacade[ObjectIdentifier(facade)]?.window != nil
     }
 
+    func attachedWindow(for facade: AppState) -> NSWindow? {
+        windowsByFacade[ObjectIdentifier(facade)]?.window
+    }
+
+    func closedOwner(for registry: AppDocumentRegistry) -> AppState? {
+        prune()
+        return closedOwners.values.compactMap(\.facade).first { $0.registry === registry }
+    }
+
     func hasAttachedWindow(_ window: WindowState) -> Bool {
-        guard let facade = facadesInOrder.first(where: { $0.windowState === window }) else { return false }
-        return hasAttachedWindow(facade)
+        facadesInOrder.first { $0.windowState === window }.map(hasAttachedWindow(_:)) ?? false
     }
 
     func peers(of facade: AppState) -> [AppState] {
@@ -265,9 +249,7 @@ final class KeyWindowRouter: ObservableObject {
         #if DEBUG
             if let testingPin { return testingPin }
         #endif
-        if let key = routedKeyWindow() {
-            return facade(for: key.sheetParent ?? key.parent ?? key)
-        }
+        if let key = routedKeyWindow() { return facade(for: key.sheetParent ?? key.parent ?? key) }
         if let defaultFacade { return defaultFacade }
         let admitting = facadesInOrder.filter { WindowOpenAdmission.admits($0.windowState) }
         return admitting.count == 1 ? admitting.first : nil
@@ -281,17 +263,11 @@ final class KeyWindowRouter: ObservableObject {
     /// Finder/Dock/`onOpenURL` land on the frontmost admitting workspace window of this
     /// registry, never on a refused extra scene.
     func facadeForExternalOpen(fallback: AppState) -> AppState {
-        let admitting = facades(in: fallback.registry).filter {
-            WindowOpenAdmission.admits($0.windowState)
-        }
+        let admitting = facades(in: fallback.registry).filter { WindowOpenAdmission.admits($0.windowState) }
         for window in NSApp.orderedWindows {
-            if let facade = facade(for: window), admitting.contains(where: { $0 === facade }) {
-                return facade
-            }
+            if let facade = facade(for: window), admitting.contains(where: { $0 === facade }) { return facade }
         }
-        if let home = home(for: fallback.registry), admitting.contains(where: { $0 === home }) {
-            return home
-        }
+        if let home = home(for: fallback.registry), admitting.contains(where: { $0 === home }) { return home }
         return admitting.first ?? fallback
     }
 
@@ -301,17 +277,10 @@ final class KeyWindowRouter: ObservableObject {
     func focus(_ window: WindowState) {
         focusedWindowState = window
         guard let facade = facadesInOrder.first(where: { $0.windowState === window }),
-              let host = windowsByFacade[ObjectIdentifier(facade)]?.window
-        else {
-            return
-        }
-        // Hosted tests and an inactive dev session must not steal the owner's key window.
-        guard NSApp.isActive else { return }
+              let host = windowsByFacade[ObjectIdentifier(facade)]?.window,
+              NSApp.isActive
+        else { return }
         host.makeKeyAndOrderFront(nil)
-    }
-
-    func closeAttachedWindow(of facade: AppState) {
-        windowsByFacade[ObjectIdentifier(facade)]?.window?.performClose(nil)
     }
 
     func routeNotice(_ id: UUID, owner: AppState) {
@@ -325,9 +294,7 @@ final class KeyWindowRouter: ObservableObject {
     /// The façade that should show `id`, after its owner has closed.
     func noticeFacade(for id: UUID, registry: AppDocumentRegistry) -> AppState? {
         prune()
-        if let owner = noticeOwners[id]?.facade, owner.registry === registry, isTracked(owner) {
-            return owner
-        }
+        if let owner = noticeOwners[id]?.facade, owner.registry === registry, isTracked(owner) { return owner }
         return home(for: registry)
     }
 
@@ -336,26 +303,18 @@ final class KeyWindowRouter: ObservableObject {
     /// inventory. The app-owned façade stays registered: it keeps its document for the next
     /// scene, as the single `AppState` did before PR C.
     func closeFacade(_ facade: AppState) {
-        let identifier = ObjectIdentifier(facade)
-        guard isTracked(facade) || windowsByFacade[identifier] != nil else { return }
-        if isHome(facade) {
-            // The shared foreground timer captured this façade. Give its document the
-            // per-session background task before the home role moves.
-            facade.moveCurrentAutosaveToBackground(for: facade.shownSession)
-        }
-        let next = peers(of: facade).first {
-            $0 !== facade && WindowOpenAdmission.admits($0.windowState)
-        }
-        if let error = facade.presentedError, let next {
-            next.presentedError = error
-            facade.presentedError = nil
+        let id = ObjectIdentifier(facade)
+        guard isTracked(facade) || windowsByFacade[id] != nil else { return }
+        if isHome(facade) { facade.moveCurrentAutosaveToBackground(for: facade.shownSession) }
+        let next = peers(of: facade).first { $0 !== facade && WindowOpenAdmission.admits($0.windowState) }
+        if let error = facade.windowState.presentedError, let next {
+            next.windowState.presentedError = error
+            facade.windowState.presentedError = nil
         }
         for (noticeID, owner) in noticeOwners where owner.facade === facade {
             noticeOwners[noticeID] = next.map { FacadeBox(facade: $0) }
         }
-        if let observer = closeObservers.removeValue(forKey: identifier) {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        if let observer = closeObservers.removeValue(forKey: id) { NotificationCenter.default.removeObserver(observer) }
         // Prompts are visible-window state. A closed window stays out of
         // isSaveBlockedByWindowPrompt; pending external text stays on the registry.
         // The app-owned facade stays registered so its document remains in termination
@@ -363,16 +322,18 @@ final class KeyWindowRouter: ObservableObject {
         facade.windowState.externalChangePrompt = nil
         facade.windowState.missingFilePrompt = nil
         facade.windowState.indeterminateFileWriteReconciliationPrompt = nil
-        let isOwner = claimedOwners.removeValue(forKey: identifier)?.facade === facade
-        if isOwner {
-            closedOwnersNeedingPromptRestore.insert(identifier)
+        if claimedOwners.removeValue(forKey: id)?.facade === facade {
+            closedOwners[id] = FacadeBox(facade: facade)
+            closedOwnersNeedingPromptRestore.insert(id)
         } else {
             facade.registry.unregister(facade.windowState)
             WindowOpenAdmission.forget(facade.windowState)
         }
-        facades[identifier] = nil
-        windowsByFacade[identifier] = nil
-        facadeOrder.removeAll { $0 == identifier }
+        facades[id] = nil
+        windowsByFacade[id] = nil
+        facadeOrder.removeAll { $0 == id }
+        // A recovery copy that only the closed window showed is waiting again.
+        next?.refreshWorkspaceMutationReconciliationPrompt()
         objectWillChange.send()
     }
 
@@ -391,6 +352,7 @@ final class KeyWindowRouter: ObservableObject {
             windowsByFacade = [:]
             noticeOwners = [:]
             claimedOwners = [:]
+            closedOwners = [:]
             closedOwnersNeedingPromptRestore = []
             focusedWindowState = nil
             WorkspaceSceneReopener.shared.resetForTesting()
@@ -403,18 +365,8 @@ final class KeyWindowRouter: ObservableObject {
     }
 
     private func isCurrentOwnerClaim(_ token: UUID, facade: AppState) -> Bool {
-        guard let claim = claimedOwners[ObjectIdentifier(facade)], claim.facade === facade else {
-            return false
-        }
+        guard let claim = claimedOwners[ObjectIdentifier(facade)], claim.facade === facade else { return false }
         return claim.token == token
-    }
-
-    /// `close` does not ask `windowShouldClose`, matching a refused sibling. No close
-    /// observer is installed, so this window cannot release the replacement claim.
-    private func closeRetiredOwnerScene(_ window: NSWindow) {
-        Task { @MainActor [weak window] in
-            window?.close()
-        }
     }
 
     private var facadesInOrder: [AppState] {
@@ -424,9 +376,7 @@ final class KeyWindowRouter: ObservableObject {
 
     private func routedKeyWindow() -> NSWindow? {
         #if DEBUG
-            if testingUsesKeyWindowOverride {
-                return testingKeyWindow
-            }
+            if testingUsesKeyWindowOverride { return testingKeyWindow }
         #endif
         return NSApp.keyWindow
     }
@@ -434,26 +384,24 @@ final class KeyWindowRouter: ObservableObject {
     /// Drops released façades and everything keyed by their identifiers, so a reused address
     /// never inherits a window, close observer, notice, or owner claim.
     private func prune() {
-        for (identifier, box) in facades where box.facade == nil {
-            if let observer = closeObservers.removeValue(forKey: identifier) {
-                NotificationCenter.default.removeObserver(observer)
-            }
-            facades[identifier] = nil
+        for (id, box) in facades where box.facade == nil {
+            if let observer = closeObservers
+                .removeValue(forKey: id) { NotificationCenter.default.removeObserver(observer) }
+            facades[id] = nil
         }
         facadeOrder.removeAll { facades[$0]?.facade == nil }
         windowsByFacade = windowsByFacade.filter { facades[$0.key]?.facade != nil }
-        for identifier in closeObservers.keys where facades[identifier] == nil {
-            if let observer = closeObservers.removeValue(forKey: identifier) {
-                NotificationCenter.default.removeObserver(observer)
-            }
+        for id in closeObservers.keys where facades[id] == nil {
+            if let observer = closeObservers
+                .removeValue(forKey: id) { NotificationCenter.default.removeObserver(observer) }
         }
         claimedOwners = claimedOwners.filter { $0.value.facade != nil }
+        closedOwners = closedOwners.filter { $0.value.facade != nil }
         noticeOwners = noticeOwners.filter { $0.value.facade != nil }
     }
 
     private func noteKeyChange(resigned window: NSWindow?) {
         objectWillChange.send()
-        guard let window, let facade = facade(for: window) else { return }
-        facade.flushAutosaveAfterWindowResignedKey()
+        if let window, let facade = facade(for: window) { facade.flushAutosaveAfterWindowResignedKey() }
     }
 }

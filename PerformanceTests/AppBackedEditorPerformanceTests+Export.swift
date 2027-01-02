@@ -16,12 +16,12 @@ extension AppBackedEditorPerformanceTests {
         let source = try Self.fixtureText("Fixtures/large-1mb.md")
         let app = try await makeAppFixture(source: source, directoryPrefix: "ExportTypingE9", fileName: "large.md")
         defer { tearDownAppFixture(app) }
-        app.appState.exportHTMLOperations.panelWindowProvider = { [window = app.editor.window] in window }
+        app.appState.windowState.exportHTMLOperations.panelWindowProvider = { [window = app.editor.window] in window }
         cancelScheduledAppWork(in: app.appState)
         let destination = app.rootURL.appendingPathComponent("typing.html")
         var release: CheckedContinuation<Void, Never>?
-        app.appState.exportHTMLOperations.destinationChooser = { _ in destination }
-        app.appState.exportHTMLOperations.didInspectDestination = {
+        app.appState.windowState.exportHTMLOperations.destinationChooser = { _ in destination }
+        app.appState.windowState.exportHTMLOperations.didInspectDestination = {
             await withCheckedContinuation { release = $0 }
         }
         let export = try XCTUnwrap(app.appState.exportCurrentDocumentAsHTML())
@@ -36,7 +36,7 @@ extension AppBackedEditorPerformanceTests {
         }
         release.resume()
         await Task.yield()
-        XCTAssertNotNil(app.appState.exportHTMLOperations.activeOperationID)
+        XCTAssertNotNil(app.appState.windowState.exportHTMLOperations.activeOperationID)
         app.editor.textView.textSelection = NSRange(location: 0, length: 0)
         let latency = await measureHostedUpdate(in: app.editor) {
             app.editor.textView.insertText("a", replacementRange: .notFound)

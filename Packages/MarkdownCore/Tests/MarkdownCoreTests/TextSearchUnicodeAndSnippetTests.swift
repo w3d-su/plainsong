@@ -4,6 +4,25 @@ import XCTest
 final class TextSearchUnicodeAndSnippetTests: XCTestCase {
     // MARK: - CJK, emoji, combining marks
 
+    /// The fast paths have to leave these characters to Foundation.
+    func testRareMarksMatchAsInFoundation() {
+        func ranges(_ pattern: String, in text: String, wholeWord: Bool = false) -> [NSRange] {
+            TextSearchEngine.matches(
+                in: text,
+                query: TextSearchQuery(pattern: pattern, caseSensitivity: .sensitive, wholeWord: wholeWord),
+                limit: 9
+            ).map(\.range)
+        }
+        // A Cyrillic combining mark belongs to the letter before it.
+        XCTAssertEqual(ranges("\u{413}", in: "\u{413}\u{483} \u{413}"), [NSRange(location: 3, length: 1)])
+        // Two spellings of the same accent.
+        XCTAssertEqual(ranges("E\u{301}", in: "E\u{341}"), [NSRange(location: 0, length: 2)])
+        XCTAssertEqual(ranges("喜", in: "一\u{34F}喜 a", wholeWord: true), [])
+        // Unlike a letter, a digit is found with an accent after it.
+        XCTAssertEqual(ranges("3", in: "n3\u{365}"), [NSRange(location: 1, length: 1)])
+        XCTAssertEqual(ranges("n", in: "3n\u{365}"), [])
+    }
+
     func testCJKEmojiAndCombiningMarksUseExactUTF16Ranges() {
         let text = "前言 café 👨‍👩‍👧 尾"
         let nfdCafe = "cafe\u{0301}"
@@ -49,6 +68,15 @@ final class TextSearchUnicodeAndSnippetTests: XCTestCase {
     }
 
     // MARK: - Line endings and line numbers
+
+    /// Looking for the next line feed again on every line took time with the square of the length.
+    func testLinesThatEndInCarriageReturnsAreCountedInOnePass() {
+        let text = String(repeating: "x y z\r", count: 400_000) + "needle\nneedle"
+        let start = ContinuousClock.now
+        let session = EditorFindSession.search(in: text, query: TextSearchQuery(pattern: "needle"))
+        XCTAssertEqual(session.matches.map(\.line), [400_001, 400_002])
+        XCTAssertLessThan(start.duration(to: .now), .seconds(3))
+    }
 
     func testLFCRLFEmptyLinesAndNoTrailingNewlineLineNumbers() {
         let lf = "a\n\nneedle\nb"

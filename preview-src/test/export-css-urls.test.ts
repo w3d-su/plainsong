@@ -1,15 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExportHTMLResultPayload } from "../src/bridge";
-import { rewriteCSSURLs } from "../src/export-css-urls";
-import {
-  buildStaticExportHTML,
-  handleExportHTML,
-  resetExportHTMLSession,
-  sanitizeStaticClone,
-  sanitizeStyleText,
-} from "../src/export-html";
+import { rewriteCSSURLs, sanitizeStyleText } from "../src/css-sanitize";
+import { buildStaticExportHTML, handleExportHTML, resetExportHTMLSession } from "../src/export-html";
+import { sanitizeStaticClone } from "../src/export-sanitize";
 
-afterEach(() => { resetExportHTMLSession(); });
+afterEach(() => {
+  resetExportHTMLSession();
+});
 
 const font = "data:font/woff2;base64,QUFB";
 const allowed = new Set([font]);
@@ -35,55 +32,92 @@ function expectSafe(css: string): void {
 }
 
 describe("export CSS URL sinks", () => {
-  it.each([bypass, customBypass])("neutralizes %s in head CSS, SVG style, and style attributes", async (css) => {
-    expect(sanitizeStyleText(css, allowed)).not.toContain("evil.example");
+  it.each([bypass, customBypass])(
+    "neutralizes %s in head CSS, SVG style, and style attributes",
+    async (css) => {
+      expect(sanitizeStyleText(css, allowed)).not.toContain("evil.example");
 
-    const root = document.createElement("main");
-    const wrapper = document.createElement("div");
-    wrapper.className = "mermaid-rendered";
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    const svgStyle = document.createElementNS("http://www.w3.org/2000/svg", "style");
-    svgStyle.textContent = css;
-    svg.append(svgStyle);
-    wrapper.append(svg);
-    const paragraph = document.createElement("p");
-    paragraph.setAttribute("style", css.replace(/^li\{|\}$/gu, ""));
-    paragraph.textContent = "styled";
-    root.append(wrapper, paragraph);
+      const root = document.createElement("main");
+      const wrapper = document.createElement("div");
+      wrapper.className = "mermaid-rendered";
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const svgStyle = document.createElementNS("http://www.w3.org/2000/svg", "style");
+      svgStyle.textContent = css;
+      svg.append(svgStyle);
+      wrapper.append(svg);
+      const paragraph = document.createElement("p");
+      paragraph.setAttribute("style", css.replace(/^li\{|\}$/gu, ""));
+      paragraph.textContent = "styled";
+      root.append(wrapper, paragraph);
 
-    const results: ExportHTMLResultPayload[] = [];
-    const host = {
-      previewRoot: root, latestRenderID: 2, documentTheme: "light",
-      collectStyleText: () => css, waitForFonts: async () => {},
-      postResult: (result: ExportHTMLResultPayload) => results.push(result),
-    };
-    const payload = { exportID: 1, renderID: 2, phase: "discovery" as const, resourceOutcomes: [], documentTitle: null };
-    await handleExportHTML(payload, host);
-    await handleExportHTML({ ...payload, phase: "finalization" }, host);
-    const state = results.at(-1)!.state;
-    if (state.kind !== "ready") throw new Error(`expected ready, got ${JSON.stringify(state)}`);
-    expect(state.html).not.toContain("evil.example");
+      const results: ExportHTMLResultPayload[] = [];
+      const host = {
+        previewRoot: root,
+        latestRenderID: 2,
+        documentTheme: "light",
+        collectStyleText: () => css,
+        waitForFonts: async () => {},
+        postResult: (result: ExportHTMLResultPayload) => results.push(result),
+      };
+      const payload = {
+        exportID: 1,
+        renderID: 2,
+        phase: "discovery" as const,
+        resourceOutcomes: [],
+        documentTitle: null,
+      };
+      await handleExportHTML(payload, host);
+      await handleExportHTML({ ...payload, phase: "finalization" }, host);
+      const state = results.at(-1)!.state;
+      if (state.kind !== "ready") throw new Error(`expected ready, got ${JSON.stringify(state)}`);
+      expect(state.html).not.toContain("evil.example");
 
-    const doc = new DOMParser().parseFromString(state.html, "text/html");
-    const sinks = [
-      doc.head.querySelector("style")!.textContent ?? "",
-      doc.querySelector(".mermaid-rendered svg style")!.textContent ?? "",
-      doc.querySelector("p")!.getAttribute("style") ?? "",
-    ];
-    for (const sink of sinks) expectSafe(sink);
-  });
+      const doc = new DOMParser().parseFromString(state.html, "text/html");
+      const sinks = [
+        doc.head.querySelector("style")!.textContent ?? "",
+        doc.querySelector(".mermaid-rendered svg style")!.textContent ?? "",
+        doc.querySelector("p")!.getAttribute("style") ?? "",
+      ];
+      for (const sink of sinks) expectSafe(sink);
+    },
+  );
 
   it("re-scans sanitized output and finds only allowlisted URLs across tricky inputs", () => {
-    const prefixes = ["", "\\", "\\\\", "<", "\\<", "\\\\<", "/**/", "\\\n", "-", "--x:", "var(--a,", "\\3c ", "x\\"];
-    const sinks = ["url", "URL", "u\\72l", "\\75rl", "u\\rl", "\\55 RL", "u\\<rl", "image-set", "im\\61ge-set", "src"];
+    const prefixes = [
+      "",
+      "\\",
+      "\\\\",
+      "<",
+      "\\<",
+      "\\\\<",
+      "/**/",
+      "\\\n",
+      "-",
+      "--x:",
+      "var(--a,",
+      "\\3c ",
+      "x\\",
+    ];
+    const sinks = [
+      "url",
+      "URL",
+      "u\\72l",
+      "\\75rl",
+      "u\\rl",
+      "\\55 RL",
+      "u\\<rl",
+      "image-set",
+      "im\\61ge-set",
+      "src",
+    ];
     const argumentsList = [
       "(https://evil.example/x)",
-      "(\"https://evil.example/x\")",
+      '("https://evil.example/x")',
       "( 'https://evil.example/x' )",
       "(https://evil.example/x",
-      "(\"https://evil.example/x)\")",
+      '("https://evil.example/x)")',
       "(https://evil.example/\\)x)",
-      "(\"x\"\\)",
+      '("x"\\)',
       "(<https://evil.example/x>)",
       "(/**/https://evil.example/x)",
       `(${font})`,
@@ -98,7 +132,7 @@ describe("export CSS URL sinks", () => {
     const atRules = [
       "@import url(https://evil.example/x);",
       "@\\69mport 'https://evil.example/x';",
-      "@import\"https://evil.example/x\"",
+      '@import"https://evil.example/x"',
       "@\\<import url(https://evil.example/x);",
       "@IMPORT url(https://evil.example/x) screen{}",
     ];
@@ -120,8 +154,10 @@ describe("export CSS URL sinks", () => {
         }
       }
     }
-    expect(checked).toBe(atRules.length + wrappers.length * prefixes.length * sinks.length *
-      argumentsList.length * suffixes.length);
+    expect(checked).toBe(
+      atRules.length +
+        wrappers.length * prefixes.length * sinks.length * argumentsList.length * suffixes.length,
+    );
   });
 
   it("keeps later rules when a malformed url() or image-set() is followed by a closing brace", () => {
@@ -142,8 +178,15 @@ describe("export CSS URL sinks", () => {
     style.textContent = '.x::after{content:"</style><b>x</b>"}';
     root.append(style);
     sanitizeStaticClone(root);
-    expect(root.querySelector("style")!.textContent).toBe('.x::after{content:"\\3c /style>\\3c b>x\\3c /b>"}');
-    const built = buildStaticExportHTML({ bodyHTML: "", frozenTheme: "light", styleText: "a<b{}", title: "T" });
+    expect(root.querySelector("style")!.textContent).toBe(
+      '.x::after{content:"\\3c /style>\\3c b>x\\3c /b>"}',
+    );
+    const built = buildStaticExportHTML({
+      bodyHTML: "",
+      frozenTheme: "light",
+      styleText: "a<b{}",
+      title: "T",
+    });
     if (!("html" in built)) throw new Error("expected html");
     expect(built.html).toContain("<style>a\\3c b{}</style>");
   });

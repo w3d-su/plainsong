@@ -4,25 +4,6 @@ import Foundation
 import MarkdownCore
 import WorkspaceKit
 
-struct RetainedEditorImageAssetDocumentAuthority {
-    let location: WorkspaceFileSystemLocation
-    let identity: WorkspaceFileSystemIdentity
-    let authority: EditorImageAssetDocumentAuthority
-
-    func matches(
-        location candidateLocation: WorkspaceFileSystemLocation,
-        identity candidateIdentity: WorkspaceFileSystemIdentity
-    ) -> Bool {
-        location == candidateLocation && identity == candidateIdentity
-    }
-
-    init(_ prepared: PreparedEditorImageAssetDocumentAuthority) {
-        location = prepared.location
-        identity = prepared.identity
-        authority = prepared.authority
-    }
-}
-
 struct EditorImageAssetPlacement {
     let relativePaths: [String]
     let createdAssets: [CreatedEditorImageAsset]
@@ -31,50 +12,91 @@ struct EditorImageAssetPlacement {
 }
 
 enum EditorImageAssetPlacementEvent: Equatable {
-    case willPublish(URL)
-    case didRenameBeforeValidation(URL)
-    case didPublish(URL)
-    case didCaptureWorkspaceReference(URL)
+    case willPublish(URL), didRenameBeforeValidation(URL), didPublish(URL), didCaptureWorkspaceReference(URL)
 }
 
-typealias EditorImageAssetPlacementEventHandler = @Sendable (
-    EditorImageAssetPlacementEvent
-) throws -> Void
-
-struct EditorImageAssetContentProof: Equatable {
-    let identity: WorkspaceFileSystemIdentity
-    let byteCount: Int64
-    let sha256Digest: String
-}
+typealias EditorImageAssetPlacementEventHandler = @Sendable (EditorImageAssetPlacementEvent) throws -> Void
 
 struct RetainedEditorImageAssetReference {
     let authority: EditorImageAssetDocumentAuthority
     let proof: EditorImageAssetContentProof
 }
 
+/// Holds the asset folder open while an insertion is in flight, so publishing and cleanup keep
+/// acting on that folder if its path moves. Only created assets own one: a document's own
+/// authority stays free of descriptors.
+final class EditorImageAssetDirectoryLease: Sendable {
+    let directoryURL: URL
+    private let lineage: EditorImageDirectoryLineage
+    private let directory: EditorImageDescriptor
+
+    var descriptor: Int32 {
+        directory.rawValue
+    }
+
+    var rootAuthority: WorkspaceFileSystemRootAuthority {
+        lineage.rootAuthority
+    }
+
+    /// Creates the folders missing below the document's own folder.
+    init(document: EditorImageAssetDocumentAuthority, assetFolderComponents: [String]) throws {
+        try document.validateNamespaceBinding()
+        let root = document.rootAuthority
+        let parents = document.parentLineage
+        let components = parents.components + assetFolderComponents
+        func openDirectory(_ path: String, in parent: EditorImageDescriptor? = nil) -> Int32 {
+            parent.map { openEditorImageAssetDirectory(parentDescriptor: $0.rawValue, path: path) }
+                ?? openEditorImageAssetDirectory(path: path, noFollowAny: true)
+        }
+        var raw = openDirectory(root.canonicalRootURL.path(percentEncoded: false))
+        guard raw >= 0 else { throw editorImagePOSIXError() }
+        var current = EditorImageDescriptor(raw)
+        var identities = try [EditorImageDirectoryLineage.directoryIdentity(descriptor: raw)]
+        for (index, component) in components.enumerated() {
+            raw = openDirectory(component, in: current)
+            if raw < 0, errno == ENOENT, index >= parents.components.count {
+                let created = component.withCString { Darwin.mkdirat(current.rawValue, $0, 0o755) }
+                guard created == 0 || errno == EEXIST else { throw editorImagePOSIXError() }
+                raw = openDirectory(component, in: current)
+            }
+            guard raw >= 0 else { throw editorImagePOSIXError() }
+            current = EditorImageDescriptor(raw)
+            try identities.append(EditorImageDirectoryLineage.directoryIdentity(descriptor: raw))
+        }
+        guard identities.starts(with: parents.identities) else {
+            throw WorkspaceAnchoredFileSystemError.namespaceChanged
+        }
+        directory = current
+        lineage = EditorImageDirectoryLineage(rootAuthority: root, components: components, identities: identities)
+        directoryURL = components.reduce(root.canonicalRootURL) { $0.appendingPathComponent($1, isDirectory: true) }
+        try validateNamespaceBinding()
+    }
+
+    func validateNamespaceBinding() throws {
+        try lineage.validateNamespaceBinding()
+    }
+}
+
 final class CreatedEditorImageAsset: @unchecked Sendable {
     let directory: EditorImageAssetDirectoryLease
-    let descriptor: Int32
     let leafName: String
     let proof: EditorImageAssetContentProof
-
+    private let file: EditorImageDescriptor
     private let lock = NSLock()
     private var isDiscardClaimed = false
 
     init(
-        directory: EditorImageAssetDirectoryLease,
-        descriptor: Int32,
-        leafName: String,
+        directory: EditorImageAssetDirectoryLease, file: EditorImageDescriptor, leafName: String,
         proof: EditorImageAssetContentProof
     ) {
         self.directory = directory
-        self.descriptor = descriptor
+        self.file = file
         self.leafName = leafName
         self.proof = proof
     }
 
-    deinit {
-        Darwin.close(descriptor)
+    var descriptor: Int32 {
+        file.rawValue
     }
 
     var fileURL: URL {
@@ -82,11 +104,18 @@ final class CreatedEditorImageAsset: @unchecked Sendable {
     }
 
     func claimDiscard() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isDiscardClaimed else { return false }
-        isDiscardClaimed = true
-        return true
+        lock.withLock {
+            guard !isDiscardClaimed else { return false }
+            isDiscardClaimed = true
+            return true
+        }
+    }
+
+    func validateNamespaceBinding() throws {
+        try directory.validateNamespaceBinding()
+        try validateEditorImageNamespaceEntry(
+            directoryDescriptor: directory.descriptor, leafName: leafName, expectedIdentity: proof.identity
+        )
     }
 }
 
@@ -95,904 +124,231 @@ struct EditorImageAssetPlacementRollbackError: LocalizedError {
     let cleanupDescriptions: [String]
     let didChangeWorkspace: Bool
 
-    init(
-        wrapping error: Error,
-        cleanupDescriptions: [String],
-        didChangeWorkspace: Bool
-    ) {
-        if let prior = error as? EditorImageAssetPlacementRollbackError {
-            originalDescription = prior.originalDescription
-            self.cleanupDescriptions = prior.cleanupDescriptions + cleanupDescriptions
-            self.didChangeWorkspace = prior.didChangeWorkspace
-                || didChangeWorkspace
-                || !self.cleanupDescriptions.isEmpty
-        } else {
-            originalDescription = error.localizedDescription
-            self.cleanupDescriptions = cleanupDescriptions
-            self.didChangeWorkspace = didChangeWorkspace || !cleanupDescriptions.isEmpty
-        }
-    }
-
-    var needsPropagation: Bool {
-        didChangeWorkspace || !cleanupDescriptions.isEmpty
+    init(wrapping error: Error, cleanupDescriptions: [String], didChangeWorkspace: Bool) {
+        let prior = error as? Self
+        originalDescription = prior?.originalDescription ?? error.localizedDescription
+        self.cleanupDescriptions = (prior?.cleanupDescriptions ?? []) + cleanupDescriptions
+        self.didChangeWorkspace = prior?.didChangeWorkspace == true || didChangeWorkspace
+            || !self.cleanupDescriptions.isEmpty
     }
 
     var errorDescription: String? {
-        guard !cleanupDescriptions.isEmpty else { return originalDescription }
-        return "\(originalDescription) Cleanup also needs attention: " +
-            cleanupDescriptions.joined(separator: "; ")
+        cleanupDescriptions.isEmpty
+            ? originalDescription
+            : "\(originalDescription) Cleanup also needs attention: \(cleanupDescriptions.joined(separator: "; "))"
+    }
+
+    /// `nil` when cleanup neither changed the workspace nor left anything to report, so the
+    /// original error says it all.
+    var errorToThrow: Error? {
+        didChangeWorkspace ? self : nil
     }
 }
 
 func placeEditorImageAssets(
-    assets: [EditorImageAsset],
-    assetFolderRelativePath: String,
-    rootURL: URL,
-    currentFileURL: URL,
+    assets: [EditorImageAsset], assetFolderRelativePath: String, rootURL: URL, currentFileURL: URL,
     rootAuthority capturedRootAuthority: WorkspaceFileSystemRootAuthority? = nil,
     eventHandler: EditorImageAssetPlacementEventHandler? = nil
 ) throws -> EditorImageAssetPlacement {
-    let securityScopedURL = capturedRootAuthority?.securityScopedURL ?? rootURL
-    return try SecurityScopedAccess.withAccess(to: securityScopedURL) {
-        let rootAuthority = try capturedRootAuthority ?? WorkspaceFileSystemRootAuthority(
-            rootURL: rootURL,
-            securityScopedURL: securityScopedURL
-        )
-        try rootAuthority.proveSelectedSpellingNamesCapturedIdentity(
-            selectedRootURL: rootURL
-        )
-        let currentLocation = try rootAuthority.canonicalizedLocation(
-            forFileURL: currentFileURL
-        )
-        let documentAuthority = try EditorImageAssetDocumentAuthority(
-            location: currentLocation
-        )
+    let scopedURL = capturedRootAuthority?.securityScopedURL ?? rootURL
+    return try SecurityScopedAccess.withAccess(to: scopedURL) {
+        let rootAuthority = try capturedRootAuthority
+            ?? WorkspaceFileSystemRootAuthority(rootURL: rootURL, securityScopedURL: scopedURL)
+        try rootAuthority.proveSelectedSpellingNamesCapturedIdentity(selectedRootURL: rootURL)
+        let currentLocation = try rootAuthority.canonicalizedLocation(forFileURL: currentFileURL)
         return try placeEditorImageAssets(
-            assets: assets,
-            assetFolderRelativePath: assetFolderRelativePath,
-            documentAuthority: documentAuthority,
-            eventHandler: eventHandler,
-            managesSecurityScope: false
+            assets: assets, assetFolderRelativePath: assetFolderRelativePath,
+            documentAuthority: EditorImageAssetDocumentAuthority(location: currentLocation),
+            eventHandler: eventHandler, managesSecurityScope: false
         )
     }
 }
 
 func placeEditorImageAssets(
-    assets: [EditorImageAsset],
-    assetFolderRelativePath: String,
+    assets: [EditorImageAsset], assetFolderRelativePath: String,
     documentAuthority: EditorImageAssetDocumentAuthority,
-    eventHandler: EditorImageAssetPlacementEventHandler? = nil
+    eventHandler: EditorImageAssetPlacementEventHandler? = nil, managesSecurityScope: Bool = true
 ) throws -> EditorImageAssetPlacement {
-    try placeEditorImageAssets(
-        assets: assets,
-        assetFolderRelativePath: assetFolderRelativePath,
-        documentAuthority: documentAuthority,
-        eventHandler: eventHandler,
-        managesSecurityScope: true
+    let scopedURL = documentAuthority.location.securityScopedURL
+    guard !managesSecurityScope else {
+        return try SecurityScopedAccess.withAccess(to: scopedURL) {
+            try placeEditorImageAssets(
+                assets: assets, assetFolderRelativePath: assetFolderRelativePath,
+                documentAuthority: documentAuthority, eventHandler: eventHandler, managesSecurityScope: false
+            )
+        }
+    }
+    try documentAuthority.validateNamespaceBinding()
+    var placer = try EditorImageAssetPlacer(
+        document: documentAuthority, folderComponents: editorImageAssetFolderComponents(assetFolderRelativePath),
+        eventHandler: eventHandler
+    )
+    do {
+        for asset in assets {
+            try documentAuthority.validateNamespaceBinding()
+            try placer.append(asset)
+            try documentAuthority.validateNamespaceBinding()
+        }
+    } catch {
+        let outcome = discardEditorImageAssets(placer.createdAssets, rootURL: scopedURL)
+        throw EditorImageAssetPlacementRollbackError(
+            wrapping: error, cleanupDescriptions: outcome.issues, didChangeWorkspace: outcome.didChangeWorkspace
+        ).errorToThrow ?? error
+    }
+    return EditorImageAssetPlacement(
+        relativePaths: placer.relativePaths, createdAssets: placer.createdAssets,
+        documentAuthority: documentAuthority, retainedReferences: placer.retainedReferences
     )
 }
 
-func placeEditorImageAssets(
-    assets: [EditorImageAsset],
-    assetFolderRelativePath: String,
-    documentAuthority: EditorImageAssetDocumentAuthority,
-    eventHandler: EditorImageAssetPlacementEventHandler?,
-    managesSecurityScope: Bool
-) throws -> EditorImageAssetPlacement {
-    let operation = {
-        try documentAuthority.validateNamespaceBinding()
-        let context = try EditorImageAssetPlacementContext(
-            documentAuthority: documentAuthority,
-            assetFolderComponents: editorImageAssetFolderComponents(assetFolderRelativePath),
-            eventHandler: eventHandler
-        )
-        var state = EditorImageAssetPlacementState()
-
-        do {
-            for asset in assets {
-                try documentAuthority.validateNamespaceBinding()
-                try appendEditorImageAsset(asset, context: context, state: &state)
-                try documentAuthority.validateNamespaceBinding()
-            }
-        } catch {
-            let outcome = discardEditorImageAssets(
-                state.createdAssets,
-                rootURL: documentAuthority.location.securityScopedURL
-            )
-            let rollbackError = EditorImageAssetPlacementRollbackError(
-                wrapping: error,
-                cleanupDescriptions: outcome.issues,
-                didChangeWorkspace: outcome.didChangeWorkspace
-            )
-            if rollbackError.needsPropagation { throw rollbackError }
-            throw error
-        }
-
-        return EditorImageAssetPlacement(
-            relativePaths: state.relativePaths,
-            createdAssets: state.createdAssets,
-            documentAuthority: documentAuthority,
-            retainedReferences: state.retainedReferences
-        )
-    }
-
-    if managesSecurityScope {
-        return try SecurityScopedAccess.withAccess(
-            to: documentAuthority.location.securityScopedURL,
-            operation
-        )
-    }
-    return try operation()
-}
-
-private struct EditorImageAssetPlacementContext {
-    let documentAuthority: EditorImageAssetDocumentAuthority
-    let assetFolderComponents: [String]
+private struct EditorImageAssetPlacer {
+    let document: EditorImageAssetDocumentAuthority
+    let folderComponents: [String]
     let eventHandler: EditorImageAssetPlacementEventHandler?
-
-    var rootAuthority: WorkspaceFileSystemRootAuthority {
-        documentAuthority.rootAuthority
-    }
-
-    var currentDirectoryComponents: [String] {
-        documentAuthority.currentDirectoryComponents
-    }
-}
-
-private struct EditorImageAssetPlacementState {
     var relativePaths: [String] = []
     var createdAssets: [CreatedEditorImageAsset] = []
     var retainedReferences: [RetainedEditorImageAssetReference] = []
     var assetDirectory: EditorImageAssetDirectoryLease?
-}
 
-private func appendEditorImageAsset(
-    _ asset: EditorImageAsset,
-    context: EditorImageAssetPlacementContext,
-    state: inout EditorImageAssetPlacementState
-) throws {
-    switch asset {
-    case let .tiff(data, _):
-        let png = try editorImagePNG(fromTIFF: data)
-        try appendEditorImageAsset(.data(png, suggestedFilename: "image.png"), context: context, state: &state)
-    case let .data(data, suggestedFilename):
-        try validateEditorImageData(data, suggestedFilename: suggestedFilename)
-        try appendCreatedEditorImageAsset(
-            data,
-            filename: sanitizedEditorImageFilename(suggestedFilename),
-            context: context,
-            state: &state
-        )
-    case let .file(sourceURL):
-        try appendEditorImageFile(sourceURL, context: context, state: &state)
-    }
-}
-
-private func appendEditorImageFile(
-    _ sourceURL: URL,
-    context: EditorImageAssetPlacementContext,
-    state: inout EditorImageAssetPlacementState
-) throws {
-    try SecurityScopedAccess.withAccess(to: sourceURL) {
-        // Keep the supplied literal spelling. `resolvingSymlinksInPath()` can rewrite the
-        // descriptor-canonical `/private/var/...` spelling back through the `/var` symlink;
-        // that both loses workspace containment and makes the no-follow import open fail.
-        if let sourceLocation = try? context.rootAuthority.canonicalizedLocation(
-            forFileURL: sourceURL
-        ) {
-            let sourceAuthority = try EditorImageAssetDocumentAuthority(
-                location: sourceLocation
-            )
-            try context.eventHandler?(
-                .didCaptureWorkspaceReference(sourceLocation.fileURL)
-            )
-            let retainedProof = try validatedRetainedEditorImageAssetProof(
-                authority: sourceAuthority
-            )
-            try context.documentAuthority.validateNamespaceBinding()
-            try sourceAuthority.validateNamespaceBinding()
-            state.retainedReferences.append(RetainedEditorImageAssetReference(
-                authority: sourceAuthority,
-                proof: retainedProof
-            ))
-            state.relativePaths.append(editorImageRelativePath(
-                from: context.currentDirectoryComponents,
-                to: sourceLocation.relativePath
-                    .split(separator: "/", omittingEmptySubsequences: true)
-                    .map(String.init)
-            ))
-            return
+    mutating func append(_ asset: EditorImageAsset) throws {
+        switch asset {
+        case let .tiff(data, _): try create(editorImagePNG(fromTIFF: data), suggestedFilename: "image.png")
+        case let .data(data, suggestedFilename): try create(data, suggestedFilename: suggestedFilename)
+        case let .file(sourceURL):
+            // Keep the supplied spelling. Resolving symlinks can turn `/private/var` back into the
+            // `/var` symlink, which loses workspace containment and fails the no-follow open.
+            try SecurityScopedAccess.withAccess(to: sourceURL) {
+                if let location = try? document.rootAuthority.canonicalizedLocation(forFileURL: sourceURL) {
+                    try reference(location)
+                } else {
+                    try create(readEditorImageFile(at: sourceURL), suggestedFilename: sourceURL.lastPathComponent)
+                }
+            }
         }
+    }
 
-        let importedData = try withValidatedEditorImageFile(at: sourceURL) {
-            try readEditorImageFile(from: $0)
+    private mutating func reference(_ location: WorkspaceFileSystemLocation) throws {
+        let authority = try EditorImageAssetDocumentAuthority(location: location)
+        try eventHandler?(.didCaptureWorkspaceReference(location.fileURL))
+        try validateEditorImageFilename(authority.leafName)
+        // The parent chain is checked on both sides of the read, so no other bytes get authorized.
+        try authority.validateNamespaceBinding()
+        let proof = try authority.contentProof()
+        try document.validateNamespaceBinding()
+        try authority.validateNamespaceBinding()
+        retainedReferences.append(.init(authority: authority, proof: proof))
+        relativePaths.append(editorImageRelativePath(
+            from: document.currentDirectoryComponents,
+            to: authority.currentDirectoryComponents + [authority.leafName]
+        ))
+    }
+
+    private mutating func create(_ data: Data, suggestedFilename: String) throws {
+        try validateEditorImageFilename(suggestedFilename)
+        try validateEditorImageByteCount(Int64(data.count), filename: suggestedFilename)
+        let directory = try assetDirectory
+            ?? EditorImageAssetDirectoryLease(document: document, assetFolderComponents: folderComponents)
+        assetDirectory = directory
+        let created = try publish(
+            data, filename: URL(fileURLWithPath: suggestedFilename).lastPathComponent, in: directory
+        )
+        createdAssets.append(created)
+        try eventHandler?(.didPublish(created.fileURL))
+        try document.validateNamespaceBinding()
+        try directory.validateNamespaceBinding()
+        relativePaths.append((folderComponents + [created.leafName]).joined(separator: "/"))
+    }
+
+    /// Writes a hidden staging file, then renames it to the first free name without replacing
+    /// anything. A failure moves whatever was written to a visible recovery name.
+    private func publish(
+        _ data: Data, filename: String, in directory: EditorImageAssetDirectoryLease
+    ) throws -> CreatedEditorImageAsset {
+        try document.validateNamespaceBinding()
+        try directory.validateNamespaceBinding()
+        let stagingName = ".plainsong-image-stage-\(UUID().uuidString)"
+        let raw = stagingName.withCString {
+            Darwin.openat(directory.descriptor, $0, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
         }
-        try appendCreatedEditorImageAsset(
-            importedData,
-            filename: sanitizedEditorImageFilename(sourceURL.lastPathComponent),
-            context: context,
-            state: &state
+        guard raw >= 0 else { throw editorImagePOSIXError() }
+        let file = EditorImageDescriptor(raw)
+        func asset(named leafName: String, _ proof: EditorImageAssetContentProof) -> CreatedEditorImageAsset {
+            CreatedEditorImageAsset(directory: directory, file: file, leafName: leafName, proof: proof)
+        }
+        var written: CreatedEditorImageAsset?
+        do {
+            try writeEditorImageData(data, to: raw)
+            guard Darwin.fchmod(raw, 0o644) == 0, Darwin.fsync(raw) == 0 else { throw editorImagePOSIXError() }
+            let proof = try editorImageAssetContentProof(descriptor: raw)
+            let staged = asset(named: stagingName, proof)
+            written = staged
+            for index in 0 ..< Int.max {
+                let published = asset(named: uniqueEditorImageFilename(filename, index: index), proof)
+                try eventHandler?(.willPublish(published.fileURL))
+                try validate(staged)
+                guard secureEditorImageRename(
+                    parentDescriptor: directory.descriptor, from: stagingName, to: published.leafName
+                ) == 0 else {
+                    if errno == EEXIST { continue }
+                    throw editorImagePOSIXError()
+                }
+                written = published
+                try eventHandler?(.didRenameBeforeValidation(published.fileURL))
+                try validate(published)
+                return published
+            }
+            throw WorkspaceImageAssetStoreError.couldNotCreateAssetFile(filename)
+        } catch {
+            if written == nil, let proof = try? editorImageAssetContentProof(descriptor: raw) {
+                written = asset(named: stagingName, proof)
+            }
+            let disposition = written.map { EditorImageAssetDiscard(asset: $0).run() } ?? .init(artifacts: [.init(
+                location: editorImageAssetPreservedLocation(descriptor: raw, leafNameHint: stagingName),
+                reason: "could not establish stable staging content proof", isRecovery: false
+            )])
+            let description = disposition.artifacts.map { $0.description(of: "staging file") }.joined(separator: "; ")
+            throw EditorImageAssetPlacementRollbackError(
+                wrapping: error, cleanupDescriptions: description.isEmpty ? [] : [description],
+                didChangeWorkspace: disposition.didChangeWorkspace
+            ).errorToThrow ?? error
+        }
+    }
+
+    private func validate(_ asset: CreatedEditorImageAsset) throws {
+        try validateEditorImageNamespaceEntry(
+            directoryDescriptor: asset.directory.descriptor, leafName: asset.leafName,
+            expectedIdentity: asset.proof.identity
         )
+        guard try editorImageAssetContentProof(descriptor: asset.descriptor) == asset.proof else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        try document.validateNamespaceBinding()
+        try asset.directory.validateNamespaceBinding()
     }
 }
 
-private func validatedRetainedEditorImageAssetProof(
-    authority: EditorImageAssetDocumentAuthority
-) throws -> EditorImageAssetContentProof {
-    let fileURL = authority.location.fileURL
-    guard fileURL.isFileURL,
-          !fileURL.path(percentEncoded: false).utf8.contains(0)
-    else {
-        throw WorkspaceImageAssetStoreError.unsupportedImageType(fileURL.lastPathComponent)
+func validateEditorImageAssetPlacementForCommit(_ placement: EditorImageAssetPlacement) throws {
+    func validateNamespace() throws {
+        try placement.documentAuthority.validateNamespaceBinding()
+        for reference in placement.retainedReferences {
+            try reference.authority.validateNamespaceBinding()
+        }
+        for asset in placement.createdAssets {
+            try asset.validateNamespaceBinding()
+        }
     }
-    try validateEditorImageFilename(fileURL.lastPathComponent)
-
-    // The authority retains both the leaf and every parent descriptor. Validate that chain
-    // before and after reading so no path lookup can substitute the bytes being authorized.
-    try authority.validateNamespaceBinding()
-    let metadata = try editorImageAssetStableMetadata(descriptor: authority.descriptor)
-    guard metadata.byteCount <= MarkdownImageAssetPolicy.maximumFileSizeBytes else {
-        throw WorkspaceImageAssetStoreError.importedImageTooLarge(
-            fileURL.lastPathComponent,
-            maximumBytes: MarkdownImageAssetPolicy.maximumFileSizeBytes
-        )
-    }
-    let proof = try editorImageAssetContentProof(descriptor: authority.descriptor)
-    guard proof.identity == authority.identity else {
-        throw WorkspaceAnchoredFileSystemError.namespaceChanged
-    }
-    try authority.validateNamespaceBinding()
-    return proof
-}
-
-private func appendCreatedEditorImageAsset(
-    _ data: Data,
-    filename: String,
-    context: EditorImageAssetPlacementContext,
-    state: inout EditorImageAssetPlacementState
-) throws {
-    let directory = try state.assetDirectory ?? makeEditorImageAssetDirectory(
-        documentAuthority: context.documentAuthority,
-        assetFolderComponents: context.assetFolderComponents
-    )
-    state.assetDirectory = directory
-    let created = try placeCreatedEditorImageAsset(
-        filename: filename,
-        directory: directory,
-        documentAuthority: context.documentAuthority,
-        eventHandler: context.eventHandler
-    ) {
-        try writeEditorImageData(data, to: $0)
-    }
-    state.createdAssets.append(created)
-    try context.eventHandler?(.didPublish(created.fileURL))
-    try context.documentAuthority.validateNamespaceBinding()
-    try directory.validateNamespaceBinding()
-    state.relativePaths.append(editorImageAssetRelativePath(
-        folderComponents: context.assetFolderComponents,
-        leafName: created.leafName
-    ))
-}
-
-func validateEditorImageAssetPlacementForCommit(
-    _ placement: EditorImageAssetPlacement
-) throws {
-    try placement.documentAuthority.validateNamespaceBinding()
-
+    try validateNamespace()
     for reference in placement.retainedReferences {
-        try reference.authority.validateNamespaceBinding()
-        guard try editorImageAssetContentProof(
-            descriptor: reference.authority.descriptor
-        ) == reference.proof else {
+        guard try reference.authority.contentProof() == reference.proof else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
     }
-
     for asset in placement.createdAssets {
-        try asset.directory.validateNamespaceBinding()
-        try validateEditorImageNamespaceEntry(
-            directoryDescriptor: asset.directory.descriptor,
-            leafName: asset.leafName,
-            expectedIdentity: asset.proof.identity
-        )
         guard try editorImageAssetContentProof(descriptor: asset.descriptor) == asset.proof else {
             throw WorkspaceAnchoredFileSystemError.changedContent
         }
     }
-
-    // Hashing one receipt can give another namespace time to move. Finish with a complete
-    // namespace-only pass immediately before EditorKit performs the synchronous Markdown edit.
-    try placement.documentAuthority.validateNamespaceBinding()
-    for reference in placement.retainedReferences {
-        try reference.authority.validateNamespaceBinding()
-    }
-    for asset in placement.createdAssets {
-        try asset.directory.validateNamespaceBinding()
-        try validateEditorImageNamespaceEntry(
-            directoryDescriptor: asset.directory.descriptor,
-            leafName: asset.leafName,
-            expectedIdentity: asset.proof.identity
-        )
-    }
-}
-
-private func makeEditorImageAssetDirectory(
-    documentAuthority: EditorImageAssetDocumentAuthority,
-    assetFolderComponents: [String]
-) throws -> EditorImageAssetDirectoryLease {
-    try documentAuthority.validateNamespaceBinding()
-    let currentDirectoryComponents = documentAuthority.currentDirectoryComponents
-    return try makeEditorImageDirectoryLease(
-        rootAuthority: documentAuthority.rootAuthority,
-        directoryComponents: currentDirectoryComponents + assetFolderComponents,
-        createMissingFromIndex: currentDirectoryComponents.count
-    )
-}
-
-private func placeCreatedEditorImageAsset(
-    filename: String,
-    directory: EditorImageAssetDirectoryLease,
-    documentAuthority: EditorImageAssetDocumentAuthority,
-    eventHandler: EditorImageAssetPlacementEventHandler?,
-    writeContents: (Int32) throws -> Void
-) throws -> CreatedEditorImageAsset {
-    try documentAuthority.validateNamespaceBinding()
-    try directory.validateNamespaceBinding()
-    let stagingName = ".plainsong-image-stage-\(UUID().uuidString)"
-    let stagingDescriptor = stagingName.withCString {
-        Darwin.openat(
-            directory.descriptor,
-            $0,
-            O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
-            mode_t(S_IRUSR | S_IWUSR)
-        )
-    }
-    guard stagingDescriptor >= 0 else { throw editorImagePOSIXError() }
-    var stagingProof: EditorImageAssetContentProof?
-    var publishedAsset: CreatedEditorImageAsset?
-    do {
-        try writeContents(stagingDescriptor)
-        guard Darwin.fchmod(
-            stagingDescriptor,
-            mode_t(S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
-        ) == 0 else {
-            throw editorImagePOSIXError()
-        }
-        guard Darwin.fsync(stagingDescriptor) == 0 else { throw editorImagePOSIXError() }
-        let proof = try editorImageAssetContentProof(descriptor: stagingDescriptor)
-        stagingProof = proof
-        try validateEditorImageNamespaceEntry(
-            directoryDescriptor: directory.descriptor,
-            leafName: stagingName,
-            expectedIdentity: proof.identity
-        )
-
-        return try publishStagedEditorImageAsset(
-            filename: filename,
-            stagingName: stagingName,
-            stagingDescriptor: stagingDescriptor,
-            proof: proof,
-            directory: directory,
-            documentAuthority: documentAuthority,
-            eventHandler: eventHandler,
-            publishedAsset: &publishedAsset
-        )
-    } catch {
-        let proof = stagingProof ?? (try? editorImageAssetContentProof(descriptor: stagingDescriptor))
-        let cleanupDisposition: EditorImageAssetDiscardDisposition = if let publishedAsset {
-            discardCreatedEditorImageAsset(publishedAsset, eventHandler: nil)
-        } else if let proof {
-            discardCreatedEditorImageAsset(CreatedEditorImageAsset(
-                directory: directory,
-                descriptor: stagingDescriptor,
-                leafName: stagingName,
-                proof: proof
-            ), eventHandler: nil)
-        } else {
-            .preservedOriginal(
-                editorImageAssetPreservedLocation(
-                    descriptor: stagingDescriptor,
-                    leafNameHint: stagingName
-                ),
-                reason: "could not establish stable staging content proof"
-            )
-        }
-        if publishedAsset == nil, proof == nil {
-            Darwin.close(stagingDescriptor)
-        }
-        let rollbackError = EditorImageAssetPlacementRollbackError(
-            wrapping: error,
-            cleanupDescriptions: editorImageAssetCleanupDescription(cleanupDisposition).map {
-                [$0]
-            } ?? [],
-            didChangeWorkspace: editorImageAssetDiscardDidChangeWorkspace(cleanupDisposition)
-        )
-        if rollbackError.needsPropagation { throw rollbackError }
-        throw error
-    }
-}
-
-private func publishStagedEditorImageAsset(
-    filename: String,
-    stagingName: String,
-    stagingDescriptor: Int32,
-    proof: EditorImageAssetContentProof,
-    directory: EditorImageAssetDirectoryLease,
-    documentAuthority: EditorImageAssetDocumentAuthority,
-    eventHandler: EditorImageAssetPlacementEventHandler?,
-    publishedAsset: inout CreatedEditorImageAsset?
-) throws -> CreatedEditorImageAsset {
-    for index in 0 ..< Int.max {
-        let candidate = uniqueEditorImageFilename(filename, index: index)
-        let candidateURL = directory.directoryURL.appendingPathComponent(
-            candidate,
-            isDirectory: false
-        )
-        try eventHandler?(.willPublish(candidateURL))
-        try validateEditorImageNamespaceEntry(
-            directoryDescriptor: directory.descriptor,
-            leafName: stagingName,
-            expectedIdentity: proof.identity
-        )
-        guard try editorImageAssetContentProof(descriptor: stagingDescriptor) == proof else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        try documentAuthority.validateNamespaceBinding()
-        try directory.validateNamespaceBinding()
-        let renameResult = secureEditorImageRename(
-            parentDescriptor: directory.descriptor,
-            from: stagingName,
-            to: candidate,
-            flags: UInt32(RENAME_EXCL)
-        )
-        if renameResult == 0 {
-            let created = CreatedEditorImageAsset(
-                directory: directory,
-                descriptor: stagingDescriptor,
-                leafName: candidate,
-                proof: proof
-            )
-            publishedAsset = created
-            try eventHandler?(.didRenameBeforeValidation(candidateURL))
-            try documentAuthority.validateNamespaceBinding()
-            try directory.validateNamespaceBinding()
-            try validateEditorImageNamespaceEntry(
-                directoryDescriptor: directory.descriptor,
-                leafName: candidate,
-                expectedIdentity: proof.identity
-            )
-            guard try editorImageAssetContentProof(descriptor: stagingDescriptor) == proof else {
-                throw CocoaError(.fileReadUnknown)
-            }
-            return created
-        }
-        guard errno == EEXIST else { throw editorImagePOSIXError() }
-    }
-    throw WorkspaceImageAssetStoreError.couldNotCreateAssetFile(filename)
-}
-
-private func editorImageAssetDiscardPreflightDisposition(
-    _ asset: CreatedEditorImageAsset,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector
-) -> EditorImageAssetDiscardDisposition? {
-    var publishedStatus = stat()
-    let publishedStatusResult = asset.leafName.withCString {
-        Darwin.fstatat(
-            asset.directory.descriptor,
-            $0,
-            &publishedStatus,
-            AT_SYMLINK_NOFOLLOW
-        )
-    }
-    guard publishedStatusResult == 0 else {
-        let failure = errno
-        if failure == ENOENT {
-            return preservedLinkedCreatedEditorImageAssetDisposition(
-                asset,
-                reason: "published name is missing, but the created asset remains linked elsewhere",
-                descriptorLinkInspector: descriptorLinkInspector
-            ) ?? .missing
-        }
-        return .preservedOriginal(
-            editorImageAssetPreservedLocation(
-                descriptor: asset.descriptor,
-                leafNameHint: asset.leafName
-            ),
-            reason: editorImageErrorDescription(failure)
-        )
-    }
-    let publishedIdentity = WorkspaceFileSystemIdentity(
-        device: UInt64(UInt32(bitPattern: publishedStatus.st_dev)),
-        inode: UInt64(publishedStatus.st_ino)
-    )
-    guard (publishedStatus.st_mode & S_IFMT) == S_IFREG,
-          publishedIdentity == asset.proof.identity
-    else {
-        var artifacts = [EditorImageAssetPreservedArtifact(
-            location: editorImageAssetPreservedLocationForNamespaceEntry(
-                directoryDescriptor: asset.directory.descriptor,
-                leafName: asset.leafName,
-                fallbackIdentity: publishedIdentity
-            ),
-            reason: "namespace entry no longer names the created asset",
-            isRecovery: false
-        )]
-        if let createdArtifact = preservedLinkedCreatedEditorImageAssetArtifact(
-            asset,
-            reason: "created asset remains linked outside its published name",
-            isRecovery: false,
-            descriptorLinkInspector: descriptorLinkInspector
-        ) {
-            artifacts.append(createdArtifact)
-        }
-        return .preservedArtifacts(artifacts, didChangeWorkspace: false)
-    }
-    return nil
-}
-
-func discardCreatedEditorImageAsset(
-    _ asset: CreatedEditorImageAsset,
-    directorySynchronizer: EditorImageAssetDirectorySynchronizer =
-        synchronizeEditorImageAssetDirectory,
-    namespaceInspector: EditorImageAssetNamespaceInspector =
-        inspectEditorImageAssetNamespaceEntry,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector =
-        inspectEditorImageAssetDescriptorLinks,
-    eventHandler: EditorImageAssetDiscardEventHandler?
-) -> EditorImageAssetDiscardDisposition {
-    if let disposition = editorImageAssetDiscardPreflightDisposition(
-        asset,
-        descriptorLinkInspector: descriptorLinkInspector
-    ) {
-        return disposition
-    }
-
-    // Darwin does not expose an atomic compare-identity-and-unlink operation. Acquire the
-    // namespace entry with an exclusive descriptor-relative rename, then retain the acquired
-    // vnode under a visible recovery name. Never name-delete from a prior identity check: a
-    // watcher could replace that entry between validation and unlink.
-    let preservationName = editorImageAssetPreservationName(for: asset.leafName)
-    do {
-        try eventHandler?(.willRename(originalLeafName: asset.leafName))
-    } catch {
-        return .preservedOriginal(
-            editorImageAssetPreservedLocation(
-                descriptor: asset.descriptor,
-                leafNameHint: asset.leafName
-            ),
-            reason: error.localizedDescription
-        )
-    }
-    let renameResult = secureEditorImageRename(
-        parentDescriptor: asset.directory.descriptor,
-        from: asset.leafName,
-        to: preservationName,
-        flags: UInt32(RENAME_EXCL)
-    )
-    guard renameResult == 0 else {
-        let failure = errno
-        if failure == ENOENT {
-            return preservedLinkedCreatedEditorImageAssetDisposition(
-                asset,
-                reason: "published name disappeared before cleanup, but the created asset " +
-                    "remains linked elsewhere",
-                descriptorLinkInspector: descriptorLinkInspector
-            ) ?? .missing
-        }
-        if let currentDisposition = editorImageAssetDiscardPreflightDisposition(
-            asset,
-            descriptorLinkInspector: descriptorLinkInspector
-        ) {
-            return currentDisposition
-        }
-        return .preservedOriginal(
-            editorImageAssetPreservedLocation(
-                descriptor: asset.descriptor,
-                leafNameHint: asset.leafName
-            ),
-            reason: editorImageErrorDescription(failure)
-        )
-    }
-
-    let disposition = preserveRenamedEditorImageAsset(
-        asset,
-        preservationName: preservationName,
-        directorySynchronizer: directorySynchronizer,
-        namespaceInspector: namespaceInspector,
-        descriptorLinkInspector: descriptorLinkInspector,
-        eventHandler: eventHandler
-    )
-    return addingUnknownAcquiredEditorImageAssetRecovery(
-        to: disposition,
-        preservationName: preservationName
-    )
-}
-
-private func preserveRenamedEditorImageAsset(
-    _ asset: CreatedEditorImageAsset,
-    preservationName: String,
-    directorySynchronizer: EditorImageAssetDirectorySynchronizer,
-    namespaceInspector: EditorImageAssetNamespaceInspector,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector,
-    eventHandler: EditorImageAssetDiscardEventHandler?
-) -> EditorImageAssetDiscardDisposition {
-    do {
-        try directorySynchronizer(asset.directory.descriptor)
-    } catch {
-        return preservedUnsynchronizedEditorImageAssetDisposition(
-            asset,
-            preservationName: preservationName,
-            reason: "could not durably record recovery path: \(error.localizedDescription)",
-            namespaceInspector: namespaceInspector,
-            descriptorLinkInspector: descriptorLinkInspector
-        )
-    }
-    let acquiredSnapshot: EditorImageAssetNamespaceEntrySnapshot
-    switch inspectAcquiredEditorImageAssetRecovery(
-        asset,
-        preservationName: preservationName,
-        namespaceInspector: namespaceInspector,
-        descriptorLinkInspector: descriptorLinkInspector
-    ) {
-    case let .snapshot(snapshot):
-        acquiredSnapshot = snapshot
-    case let .disposition(disposition):
-        return disposition
-    }
-    let acquiredDescriptor = retainEditorImageAssetNamespaceEntry(
-        directoryDescriptor: asset.directory.descriptor,
-        leafName: preservationName,
-        expecting: acquiredSnapshot
-    )
-    defer {
-        if acquiredDescriptor >= 0 { Darwin.close(acquiredDescriptor) }
-    }
-    do {
-        try eventHandler?(.didRename(
-            originalLeafName: asset.leafName,
-            recoveryLeafName: preservationName
-        ))
-    } catch {
-        return .preservedRecovery(
-            preservedEditorImageAssetNamespaceEntryLocation(
-                directoryDescriptor: asset.directory.descriptor,
-                leafName: preservationName,
-                snapshot: acquiredSnapshot,
-                retainedDescriptor: acquiredDescriptor
-            ),
-            reason: error.localizedDescription
-        )
-    }
-    guard acquiredSnapshot.fileType == S_IFREG,
-          acquiredSnapshot.identity == asset.proof.identity
-    else {
-        return preserveRacingEditorImageAssetNamespaceEntry(
-            asset,
-            preservationName: preservationName,
-            acquiredSnapshot: acquiredSnapshot,
-            acquiredDescriptor: acquiredDescriptor,
-            descriptorLinkInspector: descriptorLinkInspector
-        )
-    }
-    switch validatePreservedEditorImageAsset(
-        descriptor: asset.descriptor,
-        expectedProof: asset.proof,
-        directoryDescriptor: asset.directory.descriptor,
-        preservationName: preservationName
-    ) {
-    case .exact:
-        return preserveValidatedEditorImageAsset(
-            asset,
-            preservationName: preservationName,
-            acquiredSnapshot: acquiredSnapshot,
-            acquiredDescriptor: acquiredDescriptor,
-            eventHandler: eventHandler
-        )
-
-    case .changed:
-        return .preservedRecovery(
-            editorImageAssetPreservedLocation(
-                descriptor: asset.descriptor,
-                leafNameHint: preservationName
-            ),
-            reason: "acquired namespace entry did not contain the exact created bytes"
-        )
-
-    case let .indeterminate(reason):
-        return .preservedRecovery(
-            editorImageAssetPreservedLocation(
-                descriptor: asset.descriptor,
-                leafNameHint: preservationName
-            ),
-            reason: reason
-        )
-    }
-}
-
-func synchronizeEditorImageAssetDirectory(_ descriptor: Int32) throws {
-    guard Darwin.fsync(descriptor) == 0 else { throw editorImagePOSIXError() }
-}
-
-private func preserveValidatedEditorImageAsset(
-    _ asset: CreatedEditorImageAsset,
-    preservationName: String,
-    acquiredSnapshot: EditorImageAssetNamespaceEntrySnapshot,
-    acquiredDescriptor: Int32,
-    eventHandler: EditorImageAssetDiscardEventHandler?
-) -> EditorImageAssetDiscardDisposition {
-    do {
-        try eventHandler?(.didValidateRecovery(recoveryLeafName: preservationName))
-    } catch {
-        return .preservedRecovery(
-            preservedEditorImageAssetNamespaceEntryLocation(
-                directoryDescriptor: asset.directory.descriptor,
-                leafName: preservationName,
-                snapshot: acquiredSnapshot,
-                retainedDescriptor: acquiredDescriptor
-            ),
-            reason: error.localizedDescription
-        )
-    }
-    guard case .exact = validatePreservedEditorImageAsset(
-        descriptor: asset.descriptor,
-        expectedProof: asset.proof,
-        directoryDescriptor: asset.directory.descriptor,
-        preservationName: preservationName
-    ) else {
-        return .preservedRecovery(
-            preservedEditorImageAssetNamespaceEntryLocation(
-                directoryDescriptor: asset.directory.descriptor,
-                leafName: preservationName,
-                snapshot: acquiredSnapshot,
-                retainedDescriptor: acquiredDescriptor
-            ),
-            reason: "recovery entry changed after validation; no file was removed"
-        )
-    }
-    return .preservedRecovery(
-        preservedEditorImageAssetNamespaceEntryLocation(
-            directoryDescriptor: asset.directory.descriptor,
-            leafName: preservationName,
-            snapshot: acquiredSnapshot,
-            retainedDescriptor: acquiredDescriptor
-        ),
-        reason: "exact created bytes retained because identity-conditional unlink is unavailable"
-    )
-}
-
-private func preserveRacingEditorImageAssetNamespaceEntry(
-    _ asset: CreatedEditorImageAsset,
-    preservationName: String,
-    acquiredSnapshot: EditorImageAssetNamespaceEntrySnapshot,
-    acquiredDescriptor: Int32,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector
-) -> EditorImageAssetDiscardDisposition {
-    let directoryDescriptor = asset.directory.descriptor
-    var artifacts = [
-        EditorImageAssetPreservedArtifact(
-            location: EditorImageAssetPreservedLocation(
-                currentPath: nil,
-                identity: nil,
-                leafNameHint: preservationName
-            ),
-            reason: "the entry acquired by the recovery rename has no atomic provenance proof",
-            isRecovery: true
-        ),
-        EditorImageAssetPreservedArtifact(
-            location: preservedEditorImageAssetNamespaceEntryLocation(
-                directoryDescriptor: directoryDescriptor,
-                leafName: preservationName,
-                snapshot: acquiredSnapshot,
-                retainedDescriptor: acquiredDescriptor
-            ),
-            reason: "current recovery namespace occupant was observed after the durable rename " +
-                "and is not proof of the entry acquired by rename",
-            isRecovery: true
-        ),
-    ]
-    if let createdArtifact = preservedLinkedCreatedEditorImageAssetArtifact(
-        asset,
-        reason: "created asset remains linked outside its published name",
-        isRecovery: false,
-        descriptorLinkInspector: descriptorLinkInspector
-    ) {
-        artifacts.append(createdArtifact)
-    }
-    return .preservedArtifacts(artifacts, didChangeWorkspace: true)
-}
-
-private func preservedLinkedCreatedEditorImageAssetDisposition(
-    _ asset: CreatedEditorImageAsset,
-    reason: String,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector
-) -> EditorImageAssetDiscardDisposition? {
-    guard let artifact = preservedLinkedCreatedEditorImageAssetArtifact(
-        asset,
-        reason: reason,
-        isRecovery: false,
-        descriptorLinkInspector: descriptorLinkInspector
-    ) else {
-        return nil
-    }
-    return .preservedArtifacts([artifact], didChangeWorkspace: false)
-}
-
-func preservedLinkedCreatedEditorImageAssetArtifact(
-    _ asset: CreatedEditorImageAsset,
-    reason: String,
-    isRecovery: Bool,
-    descriptorLinkInspector: EditorImageAssetDescriptorLinkInspector
-) -> EditorImageAssetPreservedArtifact? {
-    let location: EditorImageAssetPreservedLocation
-    let artifactReason: String
-    switch descriptorLinkInspector(asset.descriptor) {
-    case .linked:
-        location = editorImageAssetPreservedLocation(
-            descriptor: asset.descriptor,
-            leafNameHint: asset.leafName
-        )
-        artifactReason = reason
-
-    case .unlinked:
-        return nil
-
-    case let .indeterminate(inspectionReason):
-        location = EditorImageAssetPreservedLocation(
-            currentPath: nil,
-            identity: asset.proof.identity,
-            leafNameHint: asset.leafName
-        )
-        artifactReason = "cleanup could not prove the created asset was unlinked: " +
-            inspectionReason
-    }
-    return EditorImageAssetPreservedArtifact(
-        location: location,
-        reason: artifactReason,
-        isRecovery: isRecovery
-    )
-}
-
-private func retainEditorImageAssetNamespaceEntry(
-    directoryDescriptor: Int32,
-    leafName: String,
-    expecting snapshot: EditorImageAssetNamespaceEntrySnapshot?
-) -> Int32 {
-    guard let snapshot else { return -1 }
-    let descriptor = leafName.withCString {
-        Darwin.openat(
-            directoryDescriptor,
-            $0,
-            O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK
-        )
-    }
-    guard descriptor >= 0 else { return -1 }
-    guard editorImageAssetNamespaceEntrySnapshot(descriptor: descriptor) == snapshot else {
-        Darwin.close(descriptor)
-        return -1
-    }
-    return descriptor
-}
-
-private func preservedEditorImageAssetNamespaceEntryLocation(
-    directoryDescriptor: Int32,
-    leafName: String,
-    snapshot: EditorImageAssetNamespaceEntrySnapshot?,
-    retainedDescriptor: Int32
-) -> EditorImageAssetPreservedLocation {
-    if retainedDescriptor >= 0 {
-        let retained = editorImageAssetPreservedLocation(
-            descriptor: retainedDescriptor,
-            leafNameHint: leafName
-        )
-        if retained.identity == snapshot?.identity,
-           retained.currentPath != nil
-        {
-            return retained
-        }
-    }
-    return editorImageAssetPreservedLocationForNamespaceEntry(
-        directoryDescriptor: directoryDescriptor,
-        leafName: leafName,
-        fallbackIdentity: snapshot?.identity
-    )
+    // Hashing takes time in which a name can move, so the last check before EditorKit edits the
+    // Markdown reads names only.
+    try validateNamespace()
 }

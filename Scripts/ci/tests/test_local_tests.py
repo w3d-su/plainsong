@@ -68,9 +68,8 @@ class SelectionTests(unittest.TestCase):
                                           "PlainsongTests/ExportHTMLCommandAppTests"))
 
     def test_conditional_compilation_does_not_hide_indented_test_classes(self):
-        hosted, = planner.plan(["AppTests/DebugEditorFindFixtureQuarantineRaceTests.swift", "project-reference.md"])
-        self.assertEqual(hosted.xctests, ("PlainsongTests/EditorFindQuarantineLiveRaceTests",
-                                          "PlainsongTests/EditorFindQuarantineStaleRaceTests"))
+        hosted, = planner.plan(["AppTests/DebugWorkspaceSearchFixtureTests.swift", "project-reference.md"])
+        self.assertEqual(hosted.xctests, ("PlainsongTests/DebugWorkspaceSearchFixtureTests",))
 
     def test_preview_test_files_can_be_focused_but_support_and_sources_widen(self):
         focused, = planner.plan([PREVIEW_TEST, "README.md"])

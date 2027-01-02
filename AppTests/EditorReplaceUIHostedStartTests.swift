@@ -44,6 +44,49 @@ extension EditorFindHostedGateTests {
         XCTAssertFalse(editor.undoManager?.canUndo == true)
     }
 
+    func testHostedSmallReplaceAllShowsApplying() async throws {
+        let hosted = try await makeHostedReplaceRow()
+        let app = hosted.appState
+        let state = app.editorFindHost.replaceBatch
+        let publish = try XCTUnwrap(state.onPresentationChange)
+        var activities: [EditorReplaceActivity] = []
+        state.onPresentationChange = { [weak state] in
+            if let state { activities.append(state.activity) }
+            publish()
+        }
+
+        XCTAssertTrue(EditorFindCommandDelivery.performReplaceAll())
+        await awaitBarReplaceAll(app)
+
+        XCTAssertTrue(activities.contains(.applying), "\(activities)")
+        XCTAssertEqual(app.shownSession.text, "NEW one NEW two")
+    }
+
+    /// A new plan waits for the earlier worker to stop. The earlier action's end is not its end.
+    func testHostedEarlierReplaceAllEndingLeavesTheWaitingPlanCancellable() async throws {
+        let hosted = try await makeHostedReplaceRow(source: String(repeating: "hit ", count: 200))
+        let app = hosted.appState
+        let state = app.editorFindHost.replaceBatch
+        let hold = try await startHeldBarReplaceAll(hosted) {
+            XCTAssertTrue(EditorFindCommandDelivery.performReplaceAll())
+        }
+        let earlier = state.actionID
+        XCTAssertTrue(EditorFindCommandDelivery.performReplaceAll())
+        try await waitUntil("the second plan waits for the first worker") {
+            state.actionID > earlier && state.isPreparing
+        }
+
+        state.finish(action: earlier, result: .superseded)
+
+        XCTAssertTrue(state.isPreparing, "the waiting plan still shows its progress")
+        XCTAssertNotNil(state.cancellation, "Cancel still reaches the waiting plan")
+        app.cancelEditorReplaceAll()
+        hold.release()
+        await awaitBarReplaceAll(app)
+        XCTAssertEqual(state.lastResult, .cancelled)
+        XCTAssertEqual(app.shownSession.text, String(repeating: "hit ", count: 200))
+    }
+
     func testHostedReplaceAllMenuRefusesCompositionEndingBeforeFirstTurn() async throws {
         let hosted = try await makeHostedReplaceRow()
         let app = hosted.appState

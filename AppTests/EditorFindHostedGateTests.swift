@@ -8,13 +8,8 @@ import SwiftUI
 import WebKit
 import XCTest
 
-/// Hosted production-path evidence for the Editor Find gates that cannot be closed by
-/// AppState-only tests. These tests deliberately do not claim physical keyboard, real IME,
-/// or Full Keyboard Access evidence.
 @MainActor
-final class EditorFindHostedGateTests: XCTestCase {
-    var hostedTimeoutDiagnostics: [@MainActor () -> String] = []
-
+extension EditorFindHostedGateTests {
     func testHostedFindBarSurvivesExternalReloadAndUnmountsAfterMissingFileClose() async throws {
         let fixture = try makeWorkspaceFixture(files: ["post.md": "hit one"])
         let appState = fixture.appState

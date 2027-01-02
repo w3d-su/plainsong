@@ -294,8 +294,7 @@ final class E0OffscreenPDFProbe {
         start: (E0BoundedRequestGate<Value>) -> Void
     ) async throws -> Value {
         try Task.checkCancellation()
-        let value = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<Value, Error>) in
+        let value = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Value, Error>) in
             let gate = E0BoundedRequestGate(continuation: continuation)
             start(gate)
             Task { @MainActor [weak gate] in

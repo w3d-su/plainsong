@@ -22,18 +22,32 @@ enum EditorReplaceBatchProductSupport {
         replacement: String,
         prepared: EditorReplacePreparedBatch,
         authorization: EditorReplaceAuthorization = .allowed(),
-        recheck: @MainActor () -> EditorReplaceBatchRefusal? = { nil }
+        recheck: @escaping @MainActor () -> EditorReplaceBatchRefusal? = { nil }
     ) -> EditorReplaceBatchOutcome {
-        ready.fixture.coordinator.performBatchReplace(
-            EditorReplaceSingleSupport.request(
+        let dummyStamp = EditorReplaceEditorStamp(
+            window: ObjectIdentifier(ready.fixture.window),
+            installation: ready.fixture.coordinator.currentDocumentBindingInstallation
+                ?? EditorDocumentBindingInstallation(
+                    bindingID: EditorDocumentBindingID(),
+                    installationID: EditorDocumentBindingInstallationID()
+                ),
+            sourceRevision: ready.fixture.coordinator.currentInstalledSourceSnapshot?.revision,
+            selection: ready.fixture.textView.selectedRange()
+        )
+        return ready.fixture.coordinator.performBatchReplace(
+            EditorReplaceBatchCommand(
+                request: EditorReplaceSingleSupport.request(
+                    controller: ready.controller,
+                    session: ready.session,
+                    replacement: replacement
+                ),
+                prepared: prepared,
+                authorization: authorization,
                 controller: ready.controller,
-                session: ready.session,
-                replacement: replacement
+                editorStamp: dummyStamp,
+                installations: [],
+                recheck: recheck
             ),
-            prepared: prepared,
-            authorization: authorization,
-            controller: ready.controller,
-            recheck: recheck,
             in: ready.fixture.textView
         )
     }

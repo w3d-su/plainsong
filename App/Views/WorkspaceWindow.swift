@@ -1,4 +1,5 @@
 import AppKit
+import MarkdownCore
 import SwiftUI
 
 /// Main window: native split view on macOS 27+ (fixed `HStack` shell before, R17), the
@@ -59,8 +60,9 @@ private struct WorkspaceWindowContent: View {
         self.shellOverride = shellOverride
         self.sidebarIdealWidth = sidebarIdealWidth
         self.sidebarMinimumWidth = sidebarMinimumWidth
-        _inspectorVisibility =
-            StateObject(wrappedValue: visibility ?? InspectorVisibility(userIntent: inspectorIntent.wrappedValue))
+        _inspectorVisibility = StateObject(
+            wrappedValue: visibility ?? InspectorVisibility(userIntent: inspectorIntent.wrappedValue)
+        )
     }
 
     var body: some View {
@@ -76,28 +78,20 @@ private struct WorkspaceWindowContent: View {
                     )
                 )
             }
-            .onChange(of: inspectorVisibility.userIntent) { _, intent in
-                inspectorIntent = intent
+            .onChange(of: inspectorVisibility.userIntent) { _, intent in inspectorIntent = intent }
+            .onChange(of: inspectorIntent) { _, intent in inspectorVisibility.setUserIntent(intent) }
+            .onChange(of: isSidebarHidden) { _, hidden in
+                if let window = hostWindow.window { appState.setWorkspaceSidebarHidden(hidden, in: window) }
             }
-            .onChange(of: inspectorIntent) { _, intent in
-                inspectorVisibility.setUserIntent(intent)
-            }
-            .alert(
-                appState.presentedError?.title ?? "Error",
-                isPresented: errorIsPresented
-            ) {
-                if let showWindow = appState.presentedError?.showWindow {
+            .alert(appState.windowState.presentedError?.title ?? "Error", isPresented: errorIsPresented) {
+                if let showWindow = appState.windowState.presentedError?.showWindow {
                     Button("Show") {
                         showWindow()
                         appState.dismissError()
                     }
                 }
-                Button("OK") {
-                    appState.dismissError()
-                }
-            } message: {
-                Text(appState.presentedError?.message ?? "")
-            }
+                Button("OK") { appState.dismissError() }
+            } message: { Text(appState.windowState.presentedError?.message ?? "") }
             .background(
                 WindowMetadataAccessor(
                     session: appState.shownSession,
@@ -105,11 +99,7 @@ private struct WorkspaceWindowContent: View {
                         inspectorVisibility.attach(to: window)
                         hostWindow.window = window
                         appState.setWorkspaceSidebarHidden(isSidebarHidden, in: window)
-                        KeyWindowRouter.shared.attach(
-                            window,
-                            to: appState,
-                            ownerClaimToken: ownerClaimToken
-                        )
+                        KeyWindowRouter.shared.attach(window, to: appState, ownerClaimToken: ownerClaimToken)
                     }
                 )
             )
@@ -133,15 +123,13 @@ private struct WorkspaceWindowContent: View {
                 WorkspaceSidebar()
                     .navigationSplitViewColumnWidth(min: sidebarMinimumWidth, ideal: sidebarIdealWidth, max: 320)
                     .workspaceFrameProbe("sidebar")
-            } detail: {
-                documentColumn
-            }
-            .onChange(of: appState.workspaceSearchUI.focusRequestID) { _, _ in
-                // ⇧⌘F focuses the Search query field, which a hidden sidebar keeps offscreen.
-                if isSidebarHidden, appState.isWorkspaceSearchFocusKeyWindow(hostWindow.window) {
-                    columnVisibility = .all
+            } detail: { documentColumn }
+                .onChange(of: appState.windowState.workspaceSearchUI.focusRequestID) { _, _ in
+                    // ⇧⌘F focuses the Search query field, which a hidden sidebar keeps offscreen.
+                    if isSidebarHidden, appState.isWorkspaceSearchFocusKeyWindow(hostWindow.window) {
+                        columnVisibility = .all
+                    }
                 }
-            }
         } else {
             HStack(spacing: 0) {
                 WorkspaceSidebar()
@@ -155,17 +143,8 @@ private struct WorkspaceWindowContent: View {
     }
 
     private var documentColumn: some View {
-        // R17: all column widths derive from this proxy and constants, never child minima.
-        // Visibility is `inspectorVisibility.isPresented` only, and its geometry publish is
-        // deferred so it does not run inside this reader. The width gate below hides the
-        // inspector in the same pass once the column no longer fits it — a stale `true`
-        // must never keep the reservation for a frame (29b); showing still waits for the
-        // publish, so auto-restore and intent persistence are unchanged.
         GeometryReader { proxy in
             let contentMinimum = WorkspaceLayout.contentMinimum(preview: appState.isPreviewVisible)
-            // Store the measured column without publishing. Show reads this during the same
-            // layout; `applyRecordedLayout` still waits until the next turn.
-            // `let _` is required: a bare discard is not a ViewBuilder statement.
             // swiftlint:disable:next redundant_discardable_let
             let _ = inspectorVisibility.recordLayout(
                 availableWidth: proxy.size.width,
@@ -173,18 +152,13 @@ private struct WorkspaceWindowContent: View {
                 contentMinimum: contentMinimum,
                 hasDocument: appState.hasOpenDocument
             )
-            let reserved = CGFloat(
-                InspectorLayout.clamped(inspectorWidth) + InspectorLayout.handleWidth
-            )
+            let reserved = CGFloat(InspectorLayout.clamped(inspectorWidth) + InspectorLayout.handleWidth)
             // Geometry and the open document gate hiding in this same pass; a closed
             // document must not leave the inspector drawn while the publish catches up.
             let presented = inspectorVisibility.isPresented
                 && appState.hasOpenDocument
                 && proxy.size.width >= contentMinimum + reserved
             HStack(spacing: 0) {
-                // Clipped to the column in both axes: with no window minimum, the jump bar,
-                // notices, Find bar, and status bar must not draw over the sidebar or the
-                // toolbar. Top-aligned, so in a very short window the bottom leaves first.
                 detail
                     .frame(
                         width: max(0, proxy.size.width - (presented ? reserved : 0)),
@@ -208,11 +182,7 @@ private struct WorkspaceWindowContent: View {
             .onChange(of: appState.isPreviewVisible) { _, _ in publishInspectorLayout(width: proxy.size.width) }
             .onChange(of: appState.hasOpenDocument) { _, _ in publishInspectorLayout(width: proxy.size.width) }
         }
-        // Behind the panes, the inspector and the toolbar, like the window's own background.
-        .background {
-            ThemeBackdropBackground(backdrop: appState.preferences.themeBackdrop)
-                .ignoresSafeArea()
-        }
+        .background { ThemeBackdropBackground(backdrop: appState.preferences.themeBackdrop).ignoresSafeArea() }
     }
 
     /// Records the column immediately and publishes visibility on the next turn, so a view
@@ -245,11 +215,7 @@ private struct WorkspaceWindowContent: View {
             }
             GeometryReader { proxy in
                 Group {
-                    if appState.hasOpenDocument {
-                        EditorWorkspace()
-                    } else {
-                        EmptyEditorState()
-                    }
+                    if appState.hasOpenDocument { EditorWorkspace() } else { EmptyEditorState() }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
@@ -257,32 +223,19 @@ private struct WorkspaceWindowContent: View {
     }
 
     private var documentTitle: String {
-        if let fileURL = appState.shownSession.fileURL {
-            return fileURL.lastPathComponent
-        }
-        if appState.hasOpenDocument {
-            return "Untitled"
-        }
+        if let fileURL = appState.shownSession.fileURL { return fileURL.lastPathComponent }
+        if appState.hasOpenDocument { return "Untitled" }
         return appState.workspaceRootURL?.lastPathComponent ?? "Plainsong"
     }
 
     private var documentSubtitle: String {
         guard appState.hasOpenDocument else { return "" }
-        if let rootURL = appState.workspaceRootURL {
-            return rootURL.lastPathComponent
-        }
-        return appState.shownSession.fileURL?.deletingLastPathComponent().lastPathComponent ?? ""
+        return appState.workspaceRootURL?.lastPathComponent
+            ?? appState.shownSession.fileURL?.deletingLastPathComponent().lastPathComponent ?? ""
     }
 
     private var errorIsPresented: Binding<Bool> {
-        Binding(
-            get: { appState.presentedError != nil },
-            set: { isPresented in
-                if !isPresented {
-                    appState.dismissError()
-                }
-            }
-        )
+        Binding(get: { appState.windowState.presentedError != nil }, set: { if !$0 { appState.dismissError() } })
     }
 }
 
@@ -292,7 +245,77 @@ private final class HostWindowReference {
     weak var window: NSWindow?
 }
 
+/// Registers the workspace window for export and mirrors document state onto it.
+///
+/// The title comes from `navigationTitle`/`navigationSubtitle`; this only owns the window
+/// identifier, the proxy icon (`representedURL`), and the edited dot.
+struct WindowMetadataAccessor: NSViewRepresentable {
+    /// Observed here, so the edited dot follows the session without a window-wide update.
+    @ObservedObject var session: DocumentSession
+    /// Hands the hosting window to window-scoped chrome (the inspector's menu routing).
+    var onWindow: (NSWindow) -> Void = { _ in }
+
+    func makeNSView(context _: Context) -> MetadataView {
+        let view = MetadataView()
+        view.update(representedURL: session.fileURL, isDocumentEdited: session.isDirty, onWindow: onWindow)
+        return view
+    }
+
+    func updateNSView(_ nsView: MetadataView, context _: Context) {
+        nsView.update(representedURL: session.fileURL, isDocumentEdited: session.isDirty, onWindow: onWindow)
+    }
+
+    @MainActor
+    final class MetadataView: NSView {
+        private var pendingURL: URL?
+        private var pendingEdited = false
+        private var onWindow: ((NSWindow) -> Void)?
+        private weak var lastAppliedWindow: NSWindow?
+        private var lastAppliedURL: URL?
+        private var lastAppliedEdited: Bool?
+        private var applyTask: Task<Void, Never>?
+
+        func update(representedURL: URL?, isDocumentEdited: Bool, onWindow: @escaping (NSWindow) -> Void) {
+            self.onWindow = onWindow
+            let changed = pendingURL != representedURL || pendingEdited != isDocumentEdited
+                || lastAppliedWindow !== window || lastAppliedURL != representedURL || lastAppliedEdited !=
+                isDocumentEdited
+            pendingURL = representedURL
+            pendingEdited = isDocumentEdited
+            guard changed else { return }
+            scheduleApply()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleApply()
+        }
+
+        private func scheduleApply() {
+            applyTask?.cancel()
+            applyTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled, let window else { return }
+                applyTask = nil
+                if window.identifier != AppState.exportHTMLWorkspaceWindowIdentifier {
+                    window.identifier = AppState.exportHTMLWorkspaceWindowIdentifier
+                    NotificationCenter.default.post(name: AppState.exportHTMLWindowRegistered, object: window)
+                }
+                if lastAppliedWindow !== window || lastAppliedURL != pendingURL { window.representedURL = pendingURL }
+                if lastAppliedWindow !== window || lastAppliedEdited != pendingEdited {
+                    window.isDocumentEdited = pendingEdited
+                }
+                let windowChanged = lastAppliedWindow !== window
+                lastAppliedWindow = window
+                lastAppliedURL = pendingURL
+                lastAppliedEdited = pendingEdited
+                if windowChanged { onWindow?(window) }
+            }
+        }
+
+        deinit { applyTask?.cancel() }
+    }
+}
+
 #Preview {
-    WorkspaceWindow()
-        .environmentObject(AppState())
+    WorkspaceWindow().environmentObject(AppState())
 }

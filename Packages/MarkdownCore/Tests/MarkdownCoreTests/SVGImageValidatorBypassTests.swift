@@ -162,6 +162,72 @@ final class SVGImageValidatorBypassTests: XCTestCase {
         XCTAssertEqual(SVGImageValidator.contentType, "image/svg+xml; charset=utf-8")
     }
 
+    /// CSS reads no comment inside an unquoted `url(`, so a check that removes comments first misses
+    /// the second load here.
+    func testCSSCommentsCannotHideALoad() {
+        let hidden = "fill:url(/*);background:url(https://evil.invalid/a.png);x:*/#a)"
+        assertRejected(.externalStyle, [
+            "load behind a comment opener": "<style>a{\(hidden)}</style>",
+            "load behind a comment opener in an attribute": "<rect style=\"\(hidden)\"/>",
+            "escaped load behind a comment opener":
+                #"<style>a{fill:\75rl(/*);x:u\72l(//evil.invalid);y:*/#a)}</style>"#,
+            "empty comment before a fragment": "<style>a{fill:url(/**/#a)}</style>",
+            "comment before a fragment": "<style>rect{fill:url(/* ok */#a)}</style>",
+        ])
+        XCTAssertEqual(admission(body: "<style>/* ok */ rect{fill:url(#a)}</style>"), .admit)
+    }
+
+    /// Design tools leave metadata in their own namespaces. It draws nothing, and every element still
+    /// passes the name, attribute and CSS checks.
+    func testForeignMetadataStaysAdmitted() {
+        let rdf = #"xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#""#
+        let work = #"<cc:Work xmlns:cc="http://web.resource.org/cc/" rdf:about=""/>"#
+        let event = #"xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#""#
+        for body in [
+            #"<defs><bx:grid xmlns:bx="https://boxy-svg.com" x="0" y="0" width="5" height="5"/></defs>"#,
+            #"<metadata><rdf:RDF \#(rdf)>\#(work)</rdf:RDF></metadata>"#,
+            #"<metadata><sfw xmlns="http://ns.adobe.com/SaveForWeb/1.0/"><slices/></sfw></metadata>"#,
+            #"<metadata><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF \#(rdf)/></x:xmpmeta></metadata>"#,
+            #"<metadata><rdf:RDF \#(rdf)><rdf:li \#(event) stEvt:action="saved"/></rdf:RDF></metadata>"#,
+            #"<g xmlns="http://vendor.invalid/ns"/>"#,
+            #"<g content="&lt;mxfile&gt;fill=url(https://x.invalid/a.png)&lt;/mxfile&gt;"/>"#,
+            // HTML attributes that load nothing on an SVG element.
+            ##"<svg background="#fff"/>"##,
+            #"<image srcset="https://x.invalid/a.png 2x"/>"#,
+        ] {
+            XCTAssertEqual(admission(body: body), .admit, body)
+        }
+        XCTAssertEqual(
+            admission(body: #"<v:script xmlns:v="http://vendor.invalid/ns"/>"#), .reject(.forbiddenElement("script"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<v:g xmlns:v="http://vendor.invalid/ns" href="https://x.invalid/"/>"#),
+            .reject(.externalReference("href"))
+        )
+    }
+
+    func testXHTMLElementsExternalAttributesAndCSSCommentsAreRejected() {
+        XCTAssertEqual(
+            admission(body: #"<img xmlns="http://www.w3.org/1999/xhtml" srcset="https://x.invalid/a.png"/>"#),
+            .reject(.forbiddenElement("img"))
+        )
+        XCTAssertEqual(
+            admission(body: #"<video xmlns="http://www.w3.org/1999/xhtml" poster="https://x.invalid/a.png"/>"#),
+            .reject(.forbiddenElement("video"))
+        )
+        XCTAssertEqual(
+            admission(body: ##"<g xml:base="https://x.invalid/"><use href="#a"/></g>"##),
+            .reject(.externalReference("base"))
+        )
+        assertRejected(.externalStyle, [
+            "background-image attr": #"<rect background-image="url(https://x.invalid/a.png)"/>"#,
+            "mask-image attr": #"<rect mask-image="url(https://x.invalid/a.png)"/>"#,
+            "shape-outside attr": #"<rect shape-outside="url(https://x.invalid/a.png)"/>"#,
+            "css comment closing paren": #"<style>rect{fill:url(/*)*/https://x.invalid/a)}</style>"#,
+            "quoted comment open does not hide url": #"<style>a{content:"/*"} b{fill:url(https://x.invalid/a)}</style>"#,
+        ])
+    }
+
     private func admission(body: String) -> SVGImageAdmission {
         SVGImageValidator.admission(of: Data((Self.open + body + "</svg>").utf8))
     }

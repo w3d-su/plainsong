@@ -150,6 +150,15 @@ final class WorkspaceSingleFileAccessTests: XCTestCase {
         }
     }
 
+    func testHardLinkedFileIsNamedWithoutListingItsParentDirectory() throws {
+        let root = try makeUnlistableDirectory("plainsong-hard-link", files: ["a.md"])
+        defer { removeTemporaryDirectory(root) }
+        XCTAssertEqual(Darwin.link(root.path + "/a.md", root.path + "/b.md"), 0)
+
+        let authority = try WorkspaceFileSystemRootAuthority(rootURL: root)
+        XCTAssertEqual(try authority.canonicalizedLocation(relativePath: "a.md").relativePath, "a.md")
+    }
+
     /// A search-only (`0o300`) directory holding the literal entries, as `~/.Trash` is to a
     /// sandboxed app: lookup works, listing is refused.
     private func makeUnlistableDirectory(

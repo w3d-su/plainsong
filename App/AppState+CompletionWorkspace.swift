@@ -11,10 +11,7 @@ extension WorkspaceSearchService: WorkspaceSearchStreamProviding {}
 
 struct WorkspaceSearchState: Equatable {
     enum Phase: Equatable {
-        case idle
-        case debouncing
-        case searching
-        case completed
+        case idle, debouncing, searching, completed
         case validationFailure(WorkspaceSearchValidationError)
         case serviceFailure(WorkspaceSearchServiceFailure)
     }
@@ -29,14 +26,10 @@ struct WorkspaceSearchState: Equatable {
     var summary: WorkspaceSearchSummary?
 
     init(
-        activeQuery: TextSearchQuery? = nil,
-        queryGeneration: UInt64 = 0,
-        activeContext: WorkspaceSearchContext? = nil,
-        phase: Phase = .idle,
-        fileResults: [WorkspaceSearchFileResult] = [],
-        skippedFiles: [WorkspaceSearchSkippedFile] = [],
-        progress: WorkspaceSearchProgress? = nil,
-        summary: WorkspaceSearchSummary? = nil
+        activeQuery: TextSearchQuery? = nil, queryGeneration: UInt64 = 0,
+        activeContext: WorkspaceSearchContext? = nil, phase: Phase = .idle,
+        fileResults: [WorkspaceSearchFileResult] = [], skippedFiles: [WorkspaceSearchSkippedFile] = [],
+        progress: WorkspaceSearchProgress? = nil, summary: WorkspaceSearchSummary? = nil
     ) {
         self.activeQuery = activeQuery
         self.queryGeneration = queryGeneration
@@ -61,6 +54,75 @@ struct WorkspaceSearchState: Equatable {
     }
 }
 
+/// Workspace-derived completion metadata for one installed capture and current file.
+/// `base == nil` records that the capture could not supply paths (an entry escaped the root).
+struct CompletionWorkspaceBaseCache {
+    let captureGeneration: UInt64
+    let currentFileLocation: WorkspaceFileSystemLocation
+    let base: CompletionWorkspaceBase?
+}
+
+enum CompletionWorkspaceBaseLookup: Sendable { case cached(CompletionWorkspaceBase?), uncached }
+enum ComputedCompletionWorkspaceBase: Sendable { case computed(CompletionWorkspaceBase?), notComputed }
+
+/// Off-main half of `AppState.scheduleCompletionWorkspaceRefresh`.
+enum CompletionWorkspaceRefresh {
+    /// Builds completion metadata, reading the workspace only when `baseLookup` has no
+    /// base for this capture and file. The second value is the base to cache, if one was read.
+    /// `currentFileLocation` carries the root authority; `nil` means no workspace capture
+    /// (or a current file outside it).
+    static func workspace(
+        currentFileLocation: WorkspaceFileSystemLocation?, snapshot: WorkspaceFileSnapshot?,
+        fileURL: URL?, text: String, baseLookup: CompletionWorkspaceBaseLookup
+    ) -> (CompletionWorkspace, ComputedCompletionWorkspaceBase) {
+        let provider = CompletionWorkspaceProvider()
+        guard let currentFileLocation, let snapshot else {
+            let ws = (try? provider.workspace(rootURL: nil, currentFileURL: fileURL, currentText: text, tree: nil))
+                ?? CompletionWorkspace(currentFilePath: fileURL?.lastPathComponent, currentFileHeadingAnchors: [])
+            return (ws, .notComputed)
+        }
+        let (base, computed): (CompletionWorkspaceBase?, ComputedCompletionWorkspaceBase)
+        switch baseLookup {
+        case let .cached(cached): (base, computed) = (cached, .notComputed)
+        case .uncached:
+            let computedBase = try? provider.workspaceBase(
+                rootAuthority: currentFileLocation.rootAuthority, currentFileLocation: currentFileLocation,
+                snapshot: snapshot
+            )
+            (base, computed) = (computedBase, .computed(computedBase))
+        }
+        guard let base else {
+            return (
+                CompletionWorkspace(currentFilePath: currentFileLocation.fileURL.lastPathComponent,
+                                    currentFileHeadingAnchors: []),
+                computed
+            )
+        }
+        return (provider.workspace(base: base, currentText: text), computed)
+    }
+}
+
+extension CompletionWorkspace {
+    /// `==` compares strings by canonical equivalence; a rename between NFC and NFD
+    /// spellings must still republish the path the completion inserts.
+    func isLiterallyIdentical(to other: CompletionWorkspace) -> Bool {
+        func same(_ lhs: [String], _ rhs: [String]) -> Bool {
+            lhs.elementsEqual(rhs) { ExactSourceText.matches($0, $1) }
+        }
+        let pathMatches = switch (currentFilePath, other.currentFilePath) {
+        case (nil, nil): true
+        case let (lhs?, rhs?): ExactSourceText.matches(lhs, rhs)
+        default: false
+        }
+        return pathMatches && same(markdownFilePaths, other.markdownFilePaths)
+            && same(imageFilePaths, other.imageFilePaths)
+            && same(currentFileHeadingAnchors, other.currentFileHeadingAnchors)
+            && same(frontmatterKeys, other.frontmatterKeys)
+            && same(componentNames, other.componentNames)
+            && same(recentlyUsedCompletionIDs, other.recentlyUsedCompletionIDs)
+    }
+}
+
 private struct WorkspaceSearchDirtyOverlayInput: Sendable {
     let fileURL: URL
     let fileKind: FileKind
@@ -73,175 +135,107 @@ extension AppState {
     /// installed capture and current file; a typing pause recomputes only heading anchors and
     /// MDX component names, and republishes only when the result literally changed.
     func scheduleCompletionWorkspaceRefresh(
-        debounceNanoseconds: UInt64 = 0,
-        workspaceGeneration expectedWorkspaceGeneration: UInt64? = nil
+        debounceNanoseconds: UInt64 = 0, workspaceGeneration expectedGeneration: UInt64? = nil
     ) {
-        completionWorkspaceTask?.cancel()
-
-        let snapshot = workspaceSnapshot
-        let rootAuthority = workspaceSearchRootAuthority
-        let captureGeneration = workspaceInstalledCaptureGeneration
-        let workspaceGeneration = expectedWorkspaceGeneration ?? workspaceGeneration
+        windowState.completionWorkspaceTask?.cancel()
+        let snapshot = workspaceRootContext.workspaceSnapshot
+        let rootAuthority = workspaceRootContext.workspaceSearchRootAuthority
+        let captureGeneration = workspaceRootContext.workspaceInstalledCaptureGeneration
+        let generation = expectedGeneration ?? workspaceRootContext.workspaceGeneration
         let fileURL = shownSession.fileURL
         let text = shownSession.text
-        let currentFileLocation = completionCurrentFileLocation(rootAuthority: rootAuthority)
-        let baseLookup = completionWorkspaceBaseLookup(
-            captureGeneration: captureGeneration,
-            currentFileLocation: currentFileLocation
-        )
+        let currentLocation = completionCurrentFileLocation(rootAuthority: rootAuthority)
+        let baseLookup: CompletionWorkspaceBaseLookup =
+            if let cache = windowState.completionWorkspaceBaseCache, let captureGeneration, let currentLocation,
+            cache.captureGeneration == captureGeneration, cache.currentFileLocation == currentLocation
+            { .cached(cache.base) } else { .uncached }
 
-        completionWorkspaceTask = Task { @MainActor [weak self] in
+        windowState.completionWorkspaceTask = Task { @MainActor [weak self] in
             if debounceNanoseconds > 0 {
-                do {
-                    try await Task.sleep(nanoseconds: debounceNanoseconds)
-                } catch {
-                    return
-                }
+                do { try await Task.sleep(nanoseconds: debounceNanoseconds) } catch { return }
             }
-
             let (workspace, computedBase) = await Task.detached(priority: .utility) {
                 CompletionWorkspaceRefresh.workspace(
-                    currentFileLocation: currentFileLocation,
-                    snapshot: snapshot,
-                    fileURL: fileURL,
-                    text: text,
-                    baseLookup: baseLookup
+                    currentFileLocation: currentLocation, snapshot: snapshot,
+                    fileURL: fileURL, text: text, baseLookup: baseLookup
                 )
             }.value
-
-            guard let self,
-                  !Task.isCancelled,
-                  self.workspaceGeneration == workspaceGeneration,
-                  rootAuthority == nil || (
-                      workspaceInstalledCaptureGeneration == workspaceGeneration
-                          && workspaceSearchRootAuthority == rootAuthority
-                  )
-            else {
-                return
-            }
-            if case let .computed(base) = computedBase,
-               let captureGeneration,
-               let currentFileLocation,
-               workspaceInstalledCaptureGeneration == captureGeneration
+            guard let self, !Task.isCancelled, workspaceRootContext.workspaceGeneration == generation,
+                  rootAuthority == nil ||
+                  (workspaceRootContext.workspaceInstalledCaptureGeneration == generation
+                      && workspaceRootContext.workspaceSearchRootAuthority == rootAuthority)
+            else { return }
+            if case let .computed(base) = computedBase, let captureGeneration, let currentLocation,
+               workspaceRootContext.workspaceInstalledCaptureGeneration == captureGeneration
             {
-                completionWorkspaceBaseCache = CompletionWorkspaceBaseCache(
-                    captureGeneration: captureGeneration,
-                    currentFileLocation: currentFileLocation,
-                    base: base
+                windowState.completionWorkspaceBaseCache = CompletionWorkspaceBaseCache(
+                    captureGeneration: captureGeneration, currentFileLocation: currentLocation, base: base
                 )
             }
-            // An unchanged value must not publish: every AppState observer re-renders.
-            guard !completionWorkspace.isLiterallyIdentical(to: workspace) else { return }
-            completionWorkspace = workspace
+            guard !windowState.completionWorkspace.isLiterallyIdentical(to: workspace) else { return }
+            windowState.completionWorkspace = workspace
         }
     }
 
-    private func completionCurrentFileLocation(
-        rootAuthority: WorkspaceFileSystemRootAuthority?
-    ) -> WorkspaceFileSystemLocation? {
-        if let retainedLocation = retainedAnchoredSessionLocation(for: shownSession) {
-            guard retainedLocation.rootAuthority == rootAuthority else { return nil }
-            return retainedLocation
+    private func completionCurrentFileLocation(rootAuthority: WorkspaceFileSystemRootAuthority?)
+        -> WorkspaceFileSystemLocation?
+    {
+        if let loc = retainedAnchoredSessionLocation(for: shownSession) {
+            return loc.rootAuthority == rootAuthority ? loc : nil
         }
         guard let rootAuthority, let fileURL = shownSession.fileURL,
-              let relativePath = try? rootAuthority.relativePath(forFileURL: fileURL)
-        else {
-            return nil
-        }
-        return try? rootAuthority.location(relativePath: relativePath)
+              let rel = try? rootAuthority.relativePath(forFileURL: fileURL)
+        else { return nil }
+        return try? rootAuthority.location(relativePath: rel)
     }
 
-    private func completionWorkspaceBaseLookup(
-        captureGeneration: UInt64?,
-        currentFileLocation: WorkspaceFileSystemLocation?
-    ) -> CompletionWorkspaceBaseLookup {
-        guard let cache = completionWorkspaceBaseCache,
-              let captureGeneration,
-              let currentFileLocation,
-              cache.captureGeneration == captureGeneration,
-              cache.currentFileLocation == currentFileLocation
-        else {
-            return .uncached
+    func workspaceSearchDirtyOverlays(rootAuthority: WorkspaceFileSystemRootAuthority) async throws
+        -> WorkspaceSearchOverlayCollection
+    {
+        let cached = registry.warmSessionEntries.sorted {
+            Self.workspaceSearchPathLessThan($0.url.absoluteString, $1.url.absoluteString)
         }
-        return .cached(cache.base)
-    }
-
-    func workspaceSearchDirtyOverlays(
-        rootAuthority: WorkspaceFileSystemRootAuthority
-    ) async throws -> WorkspaceSearchOverlayCollection {
-        let cachedSessions = registry.warmSessionEntries
-            .sorted { first, second in
-                Self.workspaceSearchPathLessThan(
-                    first.url.absoluteString,
-                    second.url.absoluteString
-                )
-            }
-            .map(\.session)
-        let candidateSessions = registry.sessions(from: [.windowDocuments]) + cachedSessions
-        var seenSessions: Set<ObjectIdentifier> = []
+        .map(\.session)
+        var seen: Set<ObjectIdentifier> = []
         var inputs: [WorkspaceSearchDirtyOverlayInput] = []
-
-        for session in candidateSessions where session.isDirty {
-            let sessionIdentity = ObjectIdentifier(session)
-            let anchoredBinding = anchoredSessionFileBinding(for: session)
-            let unanchoredWorkspaceLocation: WorkspaceFileSystemLocation? =
-                if case let .proven(proof)? =
-                unanchoredManagedSessionOwnershipProofs[sessionIdentity] {
+        for session in registry.sessions(from: [.windowDocuments]) + cached where session.isDirty {
+            let id = ObjectIdentifier(session)
+            let unanchored: WorkspaceFileSystemLocation? =
+                if case let .proven(proof)? = registry.table[session: id]
+                        .unanchoredOwnershipProof
+                {
                     proof.installedWorkspaceLocation
                 } else {
                     nil
                 }
-            let retainedLocation = anchoredBinding?.location ?? unanchoredWorkspaceLocation
-            guard seenSessions.insert(sessionIdentity).inserted,
-                  retainedLocation?.rootAuthority == rootAuthority,
-                  let fileURL = retainedLocation?.fileURL,
-                  !detachedSessionURLs.contains(fileURL),
-                  let inferredKind = FileKind(url: fileURL),
-                  inferredKind == session.fileKind
-            else {
-                continue
-            }
-
+            let retained = anchoredSessionFileBinding(for: session)?.location ?? unanchored
+            guard seen.insert(id).inserted, retained?.rootAuthority == rootAuthority,
+                  let fileURL = retained?.fileURL, !registry.table[url: fileURL].isDetached,
+                  FileKind(url: fileURL) == session.fileKind
+            else { continue }
             inputs.append(WorkspaceSearchDirtyOverlayInput(
                 fileURL: fileURL,
                 fileKind: session.fileKind,
                 text: session.text
             ))
         }
-
-        return try await withThrowingTaskGroup(
-            of: WorkspaceSearchOverlayCollection.self
-        ) { group in
+        return try await withThrowingTaskGroup(of: WorkspaceSearchOverlayCollection.self) { group in
             group.addTask(priority: .utility) { [inputs] in
-                var seenRelativePaths: [String] = []
+                var seenPaths: [String] = []
                 var overlays: [WorkspaceSearchOverlay] = []
-
                 for input in inputs {
                     try Task.checkCancellation()
-                    guard let location = try? rootAuthority.canonicalizedLocation(
-                              forFileURL: input.fileURL
-                          ),
-                          FileKind(url: location.fileURL) == input.fileKind,
-                          !seenRelativePaths.contains(where: {
-                              ExactSourceText.matches($0, location.relativePath)
-                          })
-                    else {
-                        continue
-                    }
-
-                    seenRelativePaths.append(location.relativePath)
-                    try overlays.append(WorkspaceSearchOverlay(
-                        relativePath: location.relativePath,
-                        text: input.text
-                    ))
+                    guard let loc = try? rootAuthority.canonicalizedLocation(forFileURL: input.fileURL),
+                          FileKind(url: loc.fileURL) == input.fileKind,
+                          !seenPaths.contains(where: { ExactSourceText.matches($0, loc.relativePath) })
+                    else { continue }
+                    seenPaths.append(loc.relativePath)
+                    try overlays.append(WorkspaceSearchOverlay(relativePath: loc.relativePath, text: input.text))
                 }
-
                 return try WorkspaceSearchOverlayCollection(overlays)
             }
             defer { group.cancelAll() }
-            guard let overlays = try await group.next() else {
-                throw CancellationError()
-            }
+            guard let overlays = try await group.next() else { throw CancellationError() }
             return overlays
         }
     }
@@ -251,72 +245,77 @@ extension AppState {
         expectedContext: WorkspaceSearchContext,
         taskToken: UUID
     ) {
-        guard workspaceSearchTaskToken == taskToken,
-              workspaceSearchContextsMatch(event.context, expectedContext),
-              isActiveWorkspaceSearchContext(event.context),
-              workspaceSearchState.phase == .searching
-        else {
-            return
-        }
+        applyWorkspaceSearchEvents([event], expectedContext: expectedContext, taskToken: taskToken)
+    }
 
-        switch event {
-        case let .fileResult(_, result):
-            applyWorkspaceSearchFileResult(result)
-        case let .skippedFile(_, skippedFile):
-            applyWorkspaceSearchSkippedFile(skippedFile)
-        case let .progress(_, progress):
-            workspaceSearchState.progress = progress
-        case let .completed(_, summary):
-            workspaceSearchState.summary = summary
-            workspaceSearchState.skippedFiles = summary.skippedFiles.sorted {
-                Self.workspaceSearchPathLessThan($0.relativePath, $1.relativePath)
+    func applyWorkspaceSearchEvents(
+        _ events: [WorkspaceSearchEvent],
+        expectedContext: WorkspaceSearchContext,
+        taskToken: UUID
+    ) {
+        guard !events.isEmpty, windowState.workspaceSearchTaskToken == taskToken,
+              windowState.workspaceSearchState.phase == .searching else { return }
+        var state = windowState.workspaceSearchState
+        var mutated = false
+        for event in events {
+            guard state.phase == .searching,
+                  workspaceSearchContextsMatch(event.context, expectedContext),
+                  isActiveWorkspaceSearchContext(event.context)
+            else { continue }
+            mutated = true
+            switch event {
+            case let .fileResult(_, result): Self.upsertSorted(result, path: \.relativePath, into: &state.fileResults)
+            case let .skippedFile(_, skipped): Self.upsertSorted(
+                    skipped,
+                    path: \.relativePath,
+                    into: &state.skippedFiles
+                )
+            case let .progress(_, progress): state.progress = progress
+            case let .completed(_, summary):
+                state.summary = summary
+                state.skippedFiles = summary.skippedFiles.sorted { Self.workspaceSearchPathLessThan(
+                    $0.relativePath,
+                    $1.relativePath
+                ) }
+                state.phase = .completed
+            case let .failed(_, failure): state.phase = .serviceFailure(failure)
+            case let .validationFailure(_, error): state.phase = .validationFailure(error)
             }
-            workspaceSearchState.phase = .completed
-        case let .failed(_, failure):
-            workspaceSearchState.phase = .serviceFailure(failure)
-        case let .validationFailure(_, validationError):
-            workspaceSearchState.phase = .validationFailure(validationError)
         }
+        if mutated { windowState.workspaceSearchState = state }
     }
 
     /// `fileResults` stays sorted by path, so a result is placed by binary search instead of
     /// a linear lookup plus a full re-sort per event (quadratic over a large result set).
     func applyWorkspaceSearchFileResult(_ result: WorkspaceSearchFileResult) {
-        let results = workspaceSearchState.fileResults
-        var lower = 0
-        var upper = results.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if Self.workspaceSearchPathLessThan(results[middle].relativePath, result.relativePath) {
-                lower = middle + 1
-            } else {
-                upper = middle
-            }
-        }
-        var index = lower
-        while index < results.count,
-              !Self.workspaceSearchPathLessThan(result.relativePath, results[index].relativePath)
-        {
-            if ExactSourceText.matches(results[index].relativePath, result.relativePath) {
-                workspaceSearchState.fileResults[index] = result
-                return
-            }
-            index += 1
-        }
-        workspaceSearchState.fileResults.insert(result, at: lower)
+        Self.upsertSorted(result, path: \.relativePath, into: &windowState.workspaceSearchState.fileResults)
     }
 
-    func applyWorkspaceSearchSkippedFile(_ skippedFile: WorkspaceSearchSkippedFile) {
-        if let existingIndex = workspaceSearchState.skippedFiles.firstIndex(where: {
-            ExactSourceText.matches($0.relativePath, skippedFile.relativePath)
-        }) {
-            workspaceSearchState.skippedFiles[existingIndex] = skippedFile
-        } else {
-            workspaceSearchState.skippedFiles.append(skippedFile)
+    func applyWorkspaceSearchSkippedFile(_ skipped: WorkspaceSearchSkippedFile) {
+        Self.upsertSorted(skipped, path: \.relativePath, into: &windowState.workspaceSearchState.skippedFiles)
+    }
+
+    private static func upsertSorted<Element>(
+        _ item: Element,
+        path: KeyPath<Element, String>,
+        into list: inout [Element]
+    ) {
+        let target = item[keyPath: path]
+        var lo = 0
+        var hi = list.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if workspaceSearchPathLessThan(list[mid][keyPath: path], target) { lo = mid + 1 } else { hi = mid }
         }
-        workspaceSearchState.skippedFiles.sort {
-            Self.workspaceSearchPathLessThan($0.relativePath, $1.relativePath)
+        var idx = lo
+        while idx < list.count, !workspaceSearchPathLessThan(target, list[idx][keyPath: path]) {
+            if ExactSourceText.matches(list[idx][keyPath: path], target) {
+                list[idx] = item
+                return
+            }
+            idx += 1
         }
+        list.insert(item, at: lo)
     }
 
     static func workspaceSearchPathLessThan(_ first: String, _ second: String) -> Bool {
@@ -327,13 +326,8 @@ extension AppState {
 private extension WorkspaceSearchEvent {
     var context: WorkspaceSearchContext {
         switch self {
-        case let .fileResult(context, _),
-             let .skippedFile(context, _),
-             let .progress(context, _),
-             let .completed(context, _),
-             let .failed(context, _),
-             let .validationFailure(context, _):
-            context
+        case let .fileResult(ctx, _), let .skippedFile(ctx, _), let .progress(ctx, _),
+             let .completed(ctx, _), let .failed(ctx, _), let .validationFailure(ctx, _): ctx
         }
     }
 }

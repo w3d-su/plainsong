@@ -1,5 +1,6 @@
 import ImageIO
 @testable import PlainsongIOS
+import UniformTypeIdentifiers
 import XCTest
 
 @MainActor
@@ -22,6 +23,24 @@ final class IOSImageRasterValidationTests: XCTestCase {
             )
             XCTAssertEqual(payload.bytes, bytes, filename)
         }
+    }
+
+    /// A scrolling screenshot is taller than 16,384 pixels but small in bytes.
+    func testLongScreenshotIsAcceptedUnchanged() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 2, height: 20000, bitsPerComponent: 8, bytesPerRow: 2,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        let encoded = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(encoded, UTType.png.identifier as CFString, 1, nil)
+        )
+        try CGImageDestinationAddImage(destination, XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let payload = try IOSImagePayloadNormalizer().normalize(
+            bytes: encoded as Data, contentType: "image/png", preferredFilename: "screenshot.png"
+        )
+        XCTAssertEqual(payload.bytes, encoded as Data)
     }
 
     func testSignatureOnlyRastersNeverReachPersistence() async throws {

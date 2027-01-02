@@ -190,8 +190,7 @@ final class IOSWorkspaceSnapshotRaceTests: XCTestCase {
             isSymlink: false,
             fileSize: nil,
             availability: .available(canWrite: true),
-            providerIdentity: nil,
-            bytes: nil
+            providerIdentity: nil
         )
     }
 
@@ -210,8 +209,7 @@ final class IOSWorkspaceSnapshotRaceTests: XCTestCase {
             isSymlink: false,
             fileSize: 4,
             availability: availability,
-            providerIdentity: identity,
-            bytes: nil
+            providerIdentity: identity
         )
     }
 }

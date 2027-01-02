@@ -148,7 +148,7 @@ extension AppState {
     /// The Replace button and Return in the replacement field, from the bar in `window`.
     /// Like Next / Previous, the bar's own controls skip the menu's responder-context guard,
     /// but they still require the row, a valid value, and that `window` is the key window:
-    /// `AppState` is shared, so a press in a background window's bar (VoiceOver can press it
+    /// a press in a background window's bar (VoiceOver can press it
     /// without making it key) must never reach the key window's editor.
     @discardableResult
     func replaceFromEditorReplaceBar(in window: NSWindow?) -> EditorReplaceCommandResult? {

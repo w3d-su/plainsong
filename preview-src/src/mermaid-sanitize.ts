@@ -1,72 +1,106 @@
-// Mermaid output is inserted after the image policy and the MDX sanitizer have run, and
-// `securityLevel: "strict"` keeps author HTML labels, `<img>` and CSS from `themeVariables`.
-// This applies the preview's rules to that output before it enters the live document.
+import { sanitizeCSSURLs, sanitizeStyleText } from "./css-sanitize";
 
-const removedElements = [
-  "script", "img", "image", "feImage", "picture", "source", "video", "audio", "track",
-  "iframe", "object", "embed", "form", "input", "button", "select", "textarea", "label",
-  "link", "meta", "base", "animate", "set", "animateTransform", "animateMotion",
-].join(",");
-
-/** Classes and attributes the preview reads as its own state (`mermaid-dom.ts`, `index.ts`). */
+const removedElements =
+  "script,img,image,feImage,picture,source,video,audio,track,iframe,frame,frameset,object,embed,applet,form,input,button,select,textarea,label,link,meta,base,animate,animateColor,set,animateTransform,animateMotion,mpath,discard,font-face-uri";
 const internalClasses = [
-  "mermaid-rendered", "mermaid-pending", "mermaid-error", "mdx-error-banner", "preview-stale",
-  "task-list-item", "contains-task-list",
+  "mermaid-rendered",
+  "mermaid-pending",
+  "mermaid-error",
+  "mdx-error-banner",
+  "preview-stale",
+  "task-list-item",
+  "contains-task-list",
+  "export-image-placeholder",
 ];
-const internalAttributes = new Set([
-  "data-line", "data-line-end", "data-task-checkbox", "data-mermaid-source",
-  "data-mermaid-ordinal", "data-mermaid-generation", "data-plainsong-original-src",
-  "data-plainsong-blocked-src", "data-plainsong-language", "data-highlighted",
+const internalAttrs = new Set([
+  "data-line",
+  "data-line-end",
+  "data-task-checkbox",
+  "data-mermaid-source",
+  "data-mermaid-ordinal",
+  "data-mermaid-generation",
+  "data-plainsong-original-src",
+  "data-plainsong-blocked-src",
+  "data-plainsong-language",
+  "data-highlighted",
+  "data-plainsong-math-slot",
+  "ping",
+  "background",
+  "poster",
+  "srcset",
+  "xml:base",
+  "action",
+  "formaction",
+  "manifest",
+  "usemap",
+  "archive",
+  "codebase",
+  "dynsrc",
+  "lowsrc",
 ]);
-const linkAttributes = new Set(["href", "xlink:href"]);
-
-/** Parses Mermaid's SVG in an inert document and returns the nodes that may be inserted. */
-export function sanitizedMermaidNodes(svg: string): Node[] {
-  const inert = document.implementation.createHTMLDocument("");
-  inert.body.innerHTML = svg;
-  for (const element of inert.body.querySelectorAll(removedElements)) element.remove();
-  for (const element of inert.body.querySelectorAll("*")) sanitizeElement(element);
-  return Array.from(inert.body.childNodes);
-}
-
-function sanitizeElement(element: Element): void {
-  if (element.localName === "style") {
-    element.textContent = sanitizedMermaidCSS(element.textContent ?? "");
-  }
-  element.classList.remove(...internalClasses);
-  for (const { name, value } of Array.from(element.attributes)) {
-    const lowered = name.toLowerCase();
-    if (
-      lowered.startsWith("on") ||
-      internalAttributes.has(lowered) ||
-      (linkAttributes.has(lowered) && !isAllowedLink(element, value)) ||
-      (lowered === "style" && sanitizedMermaidCSS(value) !== value) ||
-      (lowered !== "style" && !linkAttributes.has(lowered) && hasExternalCSSURL(value))
-    ) {
-      element.removeAttribute(name);
-    }
-  }
-}
-
-/** `<use>` may only reference the diagram itself; links may go where preview links go. */
-function isAllowedLink(element: Element, value: string): boolean {
-  const target = value.trim();
-  if (target.startsWith("#")) return true;
-  return element.localName === "a" && /^https?:/i.test(target);
-}
-
-function hasExternalCSSURL(value: string): boolean {
-  return sanitizedMermaidCSS(value) !== value;
-}
+const mermaidCSSOptions = { dropFontFace: true, blockedReplacement: "none", quoteFragments: false } as const;
 
 /** Drops every CSS construct that loads a resource. `url(#marker)` stays: Mermaid's arrow
- * heads and gradients use it. Escapes go first so `\75rl(` cannot spell `url(`. */
-export function sanitizedMermaidCSS(css: string): string {
-  if (!/[\\@(]/.test(css)) return css;
-  return css
-    .replaceAll("\\", "")
-    .replace(/@import\b[^;]*;?/gi, "")
-    .replace(/@(?:font-face|namespace)\b[^{;]*(?:\{[^}]*\}|;)?/gi, "")
-    .replace(/\burl\s*\(\s*(["']?)\s*(?!#)[^)]*\)/gi, "none")
-    .replace(/(?:\b|-webkit-)(?:image-set|image|cross-fade|src)\s*\([^)]*\)/gi, "none");
+ * heads and gradients use it. Names are read with escapes decoded, so `\75rl(` counts as `url(`. */
+export const sanitizedMermaidCSS = (css: string): string =>
+  sanitizeStyleText(css, undefined, mermaidCSSOptions);
+
+/** Parses Mermaid's SVG in an inert document and returns the nodes that may be inserted. They are not
+ * serialized again: a second parse can make other nodes than the ones checked here. */
+export function sanitizedMermaidNodes(svg: string): Node[] {
+  const { body } = document.implementation.createHTMLDocument(""),
+    localIDs = new Set<string>(),
+    useGraph = new Map<string, string>();
+  body.innerHTML = svg;
+  for (const el of body.querySelectorAll(removedElements)) el.remove();
+  for (const el of body.querySelectorAll("[id]")) if (el.id) localIDs.add(el.id);
+  for (const el of body.querySelectorAll("*")) {
+    if (el.localName === "style") el.textContent = sanitizedMermaidCSS(el.textContent ?? "");
+    el.classList.remove(...internalClasses);
+    for (const { name, value } of Array.from(el.attributes)) {
+      const low = name.toLowerCase();
+      if (low.startsWith("on") || internalAttrs.has(low)) {
+        el.removeAttribute(name);
+        continue;
+      }
+      if (low === "href" || low === "xlink:href") {
+        if (!isAllowedMermaidLink(el, value, localIDs, useGraph)) el.removeAttribute(name);
+        continue;
+      }
+      let blocked = false;
+      const cleaned = sanitizeCSSURLs(value, undefined, {
+        ...mermaidCSSOptions,
+        onBlocked: () => {
+          blocked = true;
+        },
+      });
+      if (blocked) el.removeAttribute(name);
+      else if (cleaned !== value) el.setAttribute(name, cleaned);
+    }
+  }
+  return Array.from(body.childNodes);
+}
+
+function isAllowedMermaidLink(
+  el: Element,
+  value: string,
+  localIDs: ReadonlySet<string>,
+  useGraph: Map<string, string>,
+): boolean {
+  const target = value.trim();
+  if (!target.startsWith("#")) return el.localName === "a" && /^https?:/i.test(target);
+  const id = target.slice(1);
+  if (el.localName === "use") {
+    if (!localIDs.has(id)) return false;
+    const selfID = el.id || el.closest("[id]")?.id;
+    if (selfID) {
+      let cur: string | undefined = id;
+      for (let depth = 0; depth < 16 && cur; depth += 1) {
+        if (cur === selfID) return false;
+        cur = useGraph.get(cur);
+      }
+      useGraph.set(selfID, id);
+    }
+  }
+  return true;
 }

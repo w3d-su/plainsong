@@ -188,7 +188,7 @@ final class CompletionWorkspaceProviderTests: XCTestCase {
             snapshot: capture.snapshot
         )
 
-        XCTAssertFalse(workspace.frontmatterKeys.contains("b_key"))
+        XCTAssertEqual(workspace.frontmatterKeys, [], "neither the replacement nor the folder that moved away")
     }
 
     private func makeTemporaryDirectory() throws -> URL {

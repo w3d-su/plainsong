@@ -1,9 +1,6 @@
 import Foundation
 
-/// UTF-8 identity of a path spelling.
-///
-/// Swift `String` equality folds canonically equivalent Unicode. Filesystem
-/// spellings do not: NFC and NFD are different entries and must not share a key.
+/// UTF-8 identity of a path spelling. NFC and NFD stay distinct.
 public struct WorkspacePathByteKey: Hashable, Comparable, Sendable {
     public let bytes: [UInt8]
 
@@ -11,30 +8,38 @@ public struct WorkspacePathByteKey: Hashable, Comparable, Sendable {
         bytes = Array(path.utf8)
     }
 
-    public static func < (lhs: WorkspacePathByteKey, rhs: WorkspacePathByteKey) -> Bool {
+    init(_ substring: Substring) {
+        bytes = Array(substring.utf8)
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
         lhs.bytes.lexicographicallyPrecedes(rhs.bytes)
     }
 
     public var asciiHex: String {
-        var encoded = ""
-        encoded.reserveCapacity(bytes.count * 2)
-        for byte in bytes {
-            encoded.append(Self.hexDigits[Int(byte >> 4)])
-            encoded.append(Self.hexDigits[Int(byte & 0x0F)])
+        String(unsafeUninitializedCapacity: bytes.count * 2) { buffer in
+            var out = 0
+            for byte in bytes {
+                buffer[out] = Self.hexByte(byte >> 4)
+                buffer[out + 1] = Self.hexByte(byte & 0x0F)
+                out += 2
+            }
+            return out
         }
-        return encoded
     }
 
-    private static let hexDigits = Array("0123456789abcdef")
+    private static func hexByte(_ nibble: UInt8) -> UInt8 {
+        nibble < 10 ? 48 + nibble : 87 + nibble
+    }
 }
 
 public enum WorkspacePathOrder {
     private static let comparisonOptions: String.CompareOptions = [.caseInsensitive, .numeric]
 
     public static func isBefore(_ first: String, _ second: String) -> Bool {
-        let pathComparison = first.compare(second, options: comparisonOptions)
-        if pathComparison != .orderedSame {
-            return pathComparison == .orderedAscending
+        let comparison = first.compare(second, options: comparisonOptions)
+        if comparison != .orderedSame {
+            return comparison == .orderedAscending
         }
         return first.utf8.lexicographicallyPrecedes(second.utf8)
     }
@@ -42,7 +47,7 @@ public enum WorkspacePathOrder {
     struct SiblingKey {
         private static let maximumDigitRun = 9
         private let path: String
-        private let ascii: String?
+        private let ascii: [UInt8]?
 
         init(_ path: String, siblingName: String, parent: String) {
             self.path = path
@@ -57,10 +62,12 @@ public enum WorkspacePathOrder {
             guard let ascii, let otherASCII = other.ascii else {
                 return WorkspacePathOrder.isBefore(path, other.path)
             }
-            return ascii == otherASCII ? path.utf8.lexicographicallyPrecedes(other.path.utf8) : ascii < otherASCII
+            return ascii == otherASCII
+                ? path.utf8.lexicographicallyPrecedes(other.path.utf8)
+                : ascii.lexicographicallyPrecedes(otherASCII)
         }
 
-        private static func asciiKey(_ bytes: UnsafeBufferPointer<UInt8>) -> String? {
+        private static func asciiKey(_ bytes: UnsafeBufferPointer<UInt8>) -> [UInt8]? {
             let zero: UInt8 = 48
             var key: [UInt8] = []
             key.reserveCapacity(bytes.count)
@@ -85,7 +92,7 @@ public enum WorkspacePathOrder {
                     index += 1
                 }
             }
-            return String(bytes: key, encoding: .utf8)
+            return key
         }
     }
 }

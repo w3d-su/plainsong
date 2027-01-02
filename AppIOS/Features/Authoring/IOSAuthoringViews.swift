@@ -2,83 +2,6 @@ import EditorKitIOS
 import MarkdownCore
 import SwiftUI
 
-struct IOSAuthoringToolbar<Editor: IOSSourceEditorControlling>: View {
-    @ObservedObject var controller: IOSAuthoringController
-    let editor: Editor
-
-    var body: some View {
-        let snapshot = editor.captureSnapshot()
-        HStack {
-            ForEach(toolbarActions, id: \.title) { item in
-                Button(item.title) {
-                    controller.perform(item.id, using: editor)
-                }
-                .accessibilityLabel(item.accessibilityLabel)
-                .disabled(!controller.isEnabled(item.id, snapshot: snapshot))
-            }
-            Menu("Heading") {
-                ForEach(grouped("Heading"), id: \.title) { item in
-                    Button(item.title) {
-                        controller.perform(item.id, using: editor)
-                    }
-                    .accessibilityLabel(item.accessibilityLabel)
-                }
-            }
-            Menu("Code") {
-                ForEach(grouped("Code"), id: \.title) { item in
-                    Button(item.title) {
-                        controller.perform(item.id, using: editor)
-                    }
-                    .accessibilityLabel(item.accessibilityLabel)
-                    .disabled(!controller.isEnabled(item.id, snapshot: snapshot))
-                }
-            }
-            Menu("Format") {
-                ForEach(formatActions, id: \.title) { item in
-                    Button(item.title) {
-                        controller.perform(item.id, using: editor)
-                    }
-                    .accessibilityLabel(item.accessibilityLabel)
-                    .disabled(!controller.isEnabled(item.id, snapshot: snapshot))
-                }
-            }
-        }
-        .sheet(item: $controller.linkDraft) { draft in
-            IOSAuthoringLinkSheet(controller: controller, editor: editor, draft: draft)
-        }
-    }
-
-    private var toolbarActions: [IOSAuthoringAction] {
-        controller.actions.filter {
-            if case .toolbar = $0.placement {
-                true
-            } else {
-                false
-            }
-        }
-    }
-
-    private var formatActions: [IOSAuthoringAction] {
-        controller.actions.filter {
-            if case .formatMenu = $0.placement {
-                true
-            } else {
-                false
-            }
-        }
-    }
-
-    private func grouped(_ name: String) -> [IOSAuthoringAction] {
-        controller.actions.filter {
-            if case let .toolbarGroup(group) = $0.placement {
-                group == name
-            } else {
-                false
-            }
-        }
-    }
-}
-
 struct IOSAuthoringLinkSheet<Editor: IOSSourceEditorControlling>: View {
     @ObservedObject var controller: IOSAuthoringController
     let editor: Editor
@@ -87,40 +10,32 @@ struct IOSAuthoringLinkSheet<Editor: IOSSourceEditorControlling>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if draft.collectsLabel {
-                TextField("Label", text: label)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Link label")
-            }
-            TextField("URL", text: url)
+                TextField("Label", text: Binding(
+                    get: { controller.linkDraft?.label ?? "" }, set: { controller.setLinkLabel($0) }
+                ))
                 .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .textContentType(.URL)
-                .accessibilityLabel("Link URL")
-            Button("Add Link") {
-                controller.confirmLink(using: editor)
+                .accessibilityLabel("Link label")
             }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .accessibilityLabel("Add Link")
+            TextField("URL", text: Binding(
+                get: { controller.linkDraft?.url ?? "" }, set: { controller.setLinkURL($0) }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.URL)
+            .textContentType(.URL)
+            .accessibilityLabel("Link URL")
+            Button("Add Link") { controller.confirmLink(using: editor) }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .accessibilityLabel("Add Link")
             if !controller.statusMessage.isEmpty {
                 Text(controller.statusMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(controller.statusMessage)
             }
         }
         .padding()
-    }
-
-    private var label: Binding<String> {
-        Binding(get: { controller.linkDraft?.label ?? "" }, set: { controller.setLinkLabel($0) })
-    }
-
-    private var url: Binding<String> {
-        Binding(get: { controller.linkDraft?.url ?? "" }, set: { controller.setLinkURL($0) })
     }
 }
 
@@ -132,26 +47,17 @@ struct IOSAuthoringFrontmatterPanel<Editor: IOSSourceEditorControlling>: View {
         let parse = controller.frontmatter.acceptedParse
         VStack(alignment: .leading) {
             if let error = parse.error {
-                Text(parse.block?.rawYAML ?? "")
-                    .accessibilityLabel("Frontmatter source")
+                Text(parse.block?.rawYAML ?? "").accessibilityLabel("Frontmatter source")
                 Text(error.message).accessibilityLabel(error.message)
             } else if parse.block == nil {
-                Button("Add Frontmatter") {
-                    controller.insertDefaultFrontmatter(date: displayedDate, using: editor)
-                }
-                .buttonStyle(.borderedProminent)
-                .frame(minHeight: 44)
-                .accessibilityLabel("Add Frontmatter")
+                Button("Add Frontmatter") { controller.insertDefaultFrontmatter(date: displayedDate, using: editor) }
+                    .buttonStyle(.borderedProminent).frame(minHeight: 44).accessibilityLabel("Add Frontmatter")
             } else if let fields = parse.block?.fields {
-                ForEach(fields) { field in
-                    fieldRow(field)
-                }
+                ForEach(fields) { fieldRow($0) }
             }
             if !controller.frontmatter.drafts.isEmpty {
                 Button("Discard Draft") { controller.discardFrontmatterDrafts(using: editor) }
-                    .buttonStyle(.bordered)
-                    .frame(minHeight: 44)
-                    .accessibilityLabel("Discard frontmatter draft")
+                    .buttonStyle(.bordered).frame(minHeight: 44).accessibilityLabel("Discard frontmatter draft")
             }
             if !controller.statusMessage.isEmpty {
                 Text(controller.statusMessage).accessibilityLabel(controller.statusMessage)
@@ -172,42 +78,37 @@ struct IOSAuthoringFrontmatterPanel<Editor: IOSSourceEditorControlling>: View {
     @ViewBuilder
     private func fieldRow(_ field: FrontmatterField) -> some View {
         if field.value.isEditable {
-            switch displayed(field) {
+            switch controller.displayedFrontmatterValue(field) {
             case let .bool(value):
                 Toggle(field.key, isOn: Binding(
-                    get: { value },
-                    set: { _ in controller.toggleFrontmatterBool(key: field.key, using: editor) }
+                    get: { value }, set: { _ in controller.toggleFrontmatterBool(key: field.key, using: editor) }
                 ))
             case let .string(value):
-                CommitField(key: field.key, initial: value, begin: beginDraft, change: {
-                    controller.setFrontmatterDraft(key: field.key, value: .string($0), using: editor)
-                }) { controller.commitFrontmatter(key: field.key, value: .string($0), using: editor) }
+                commitField(field.key, initial: value) { .string($0) }
             case let .date(value):
-                CommitField(key: field.key, initial: value, begin: beginDraft, change: {
-                    controller.setFrontmatterDraft(key: field.key, value: .date($0), using: editor)
-                }) { controller.commitFrontmatter(key: field.key, value: .date($0), using: editor) }
+                commitField(field.key, initial: value) { .date($0) }
             case let .stringList(values):
-                CommitField(key: field.key, initial: values.joined(separator: ", "), begin: beginDraft, change: {
-                    controller.setFrontmatterDraft(key: field.key, value: .stringList(tags($0)), using: editor)
-                }) { controller.commitFrontmatter(key: field.key, value: .stringList(tags($0)), using: editor) }
+                commitField(field.key, initial: values.joined(separator: ", ")) { .stringList(Self.tags($0)) }
             case .raw:
                 EmptyView()
             }
         } else {
-            Text(field.rawValue ?? field.value.stringValue)
-                .accessibilityLabel(field.key)
+            Text(field.rawValue ?? field.value.stringValue).accessibilityLabel(field.key)
         }
     }
 
-    private func displayed(_ field: FrontmatterField) -> FrontmatterValue {
-        controller.displayedFrontmatterValue(field)
+    private func commitField(
+        _ key: String, initial: String, makeValue: @escaping (String) -> FrontmatterValue
+    ) -> some View {
+        CommitField(
+            key: key, initial: initial,
+            begin: { controller.beginFrontmatterDraft(using: editor) },
+            change: { controller.setFrontmatterDraft(key: key, value: makeValue($0), using: editor) },
+            commit: { controller.commitFrontmatter(key: key, value: makeValue($0), using: editor) }
+        )
     }
 
-    private func beginDraft() {
-        controller.beginFrontmatterDraft(using: editor)
-    }
-
-    private func tags(_ text: String) -> [String] {
+    private static func tags(_ text: String) -> [String] {
         text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 }
@@ -221,9 +122,10 @@ private struct CommitField: View {
     @State private var text: String
     @FocusState private var isFocused: Bool
 
-    init(key: String, initial: String, begin: @escaping () -> Void,
-         change: @escaping (String) -> Void, commit: @escaping (String) -> Void)
-    {
+    init(
+        key: String, initial: String,
+        begin: @escaping () -> Void, change: @escaping (String) -> Void, commit: @escaping (String) -> Void
+    ) {
         self.key = key
         self.initial = initial
         self.begin = begin
@@ -234,18 +136,9 @@ private struct CommitField: View {
 
     var body: some View {
         TextField(key, text: $text)
-            .focused($isFocused)
-            .accessibilityLabel(key)
-            .onChange(of: isFocused) {
-                _, focused in if focused {
-                    begin()
-                }
-            }
-            .onChange(of: text) {
-                _, value in if isFocused, value != initial {
-                    change(value)
-                }
-            }
+            .focused($isFocused).accessibilityLabel(key)
+            .onChange(of: isFocused) { _, focused in if focused { begin() } }
+            .onChange(of: text) { _, value in if isFocused, value != initial { change(value) } }
             .onChange(of: initial) { _, value in text = value }
             .onSubmit { commit(text) }
     }
@@ -259,71 +152,48 @@ struct IOSAuthoringFindBar<Editor: IOSSourceEditorControlling>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField("Find", text: Binding(
-                get: { controller.find.queryText },
-                set: { controller.setFindQuery($0, using: editor) }
+                get: { controller.find.queryText }, set: { controller.setFindQuery($0, using: editor) }
             ))
-            .textFieldStyle(.roundedBorder)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            .focused($findFieldFocused)
-            .accessibilityLabel("Find")
+            .textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .submitLabel(.search).focused($findFieldFocused).accessibilityLabel("Find")
             .onChange(of: findFieldFocused) { _, focused in
-                if focused {
-                    controller.noteFindFieldFocused(using: editor)
-                }
+                if focused { controller.noteFindFieldFocused(using: editor) }
             }
             Picker("Case", selection: Binding(
-                get: { controller.find.caseSensitivity },
-                set: { controller.setFindCase($0, using: editor) }
+                get: { controller.find.caseSensitivity }, set: { controller.setFindCase($0, using: editor) }
             )) {
                 Text("Smart").tag(TextSearchCaseSensitivity.smart)
                 Text("Sensitive").tag(TextSearchCaseSensitivity.sensitive)
                 Text("Insensitive").tag(TextSearchCaseSensitivity.insensitive)
             }
-            .pickerStyle(.segmented)
-            .accessibilityLabel("Find case")
+            .pickerStyle(.segmented).accessibilityLabel("Find case")
             Toggle("Whole Word", isOn: Binding(
-                get: { controller.find.wholeWord },
-                set: { controller.setFindWholeWord($0, using: editor) }
+                get: { controller.find.wholeWord }, set: { controller.setFindWholeWord($0, using: editor) }
             ))
             .accessibilityLabel("Whole Word")
-            Text(controller.find.counterText)
-                .font(.callout)
-                .accessibilityLabel("Find count")
+            Text(controller.find.counterText).font(.callout).accessibilityLabel("Find count")
             if !controller.find.message.isEmpty {
-                Text(controller.find.message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(controller.find.message)
+                Text(controller.find.message).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityLabel(controller.find.message)
             }
             HStack(spacing: 12) {
                 Button("Find Next") { controller.perform(.nextMatch, using: editor) }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .buttonStyle(.bordered).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityHint("Show the next match")
                 Button("Find Previous") { controller.perform(.previousMatch, using: editor) }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .buttonStyle(.bordered).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityHint("Show the previous match")
             }
             TextField("Replace", text: Binding(
-                get: { controller.find.replacement },
-                set: { controller.setReplacement($0) }
+                get: { controller.find.replacement }, set: { controller.setReplacement($0) }
             ))
-            .textFieldStyle(.roundedBorder)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled()
             .accessibilityLabel("Replace")
             HStack(spacing: 12) {
                 Button("Replace") { controller.perform(.singleReplace, using: editor) }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityLabel("Replace")
+                    .buttonStyle(.bordered).frame(maxWidth: .infinity, minHeight: 44).accessibilityLabel("Replace")
                 Button("Replace All") { controller.perform(.replaceAll, using: editor) }
-                    .buttonStyle(.borderedProminent)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityLabel("Replace all matches")
                     .accessibilityHint("Replace every match in this document. One undo restores the previous text.")
             }

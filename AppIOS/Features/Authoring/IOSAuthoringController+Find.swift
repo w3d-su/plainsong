@@ -31,8 +31,10 @@ extension IOSAuthoringController {
     }
 
     func beginFindQuery(using editor: any IOSSourceEditorControlling) {
+        cancelReplaceAllTask()
         find.queryGeneration &+= 1
         find.pendingSteps = 0
+        find.hasRevealedCurrentMatch = false
         find.session = nil
         find.context = nil
         findScheduler.cancel()
@@ -54,9 +56,9 @@ extension IOSAuthoringController {
             find.counterText = ""
             find.message = IOSFindQuery.invalidMessage
         case .searchable:
-            let generation = find.queryGeneration
-            let revision = snapshot.revision
-            let bindingID = snapshot.bindingID
+            let gen = find.queryGeneration
+            let rev = snapshot.revision
+            let binding = snapshot.bindingID
             let text = snapshot.document.text
             let query = makeQuery()
             let caret = max(0, snapshot.selection.location)
@@ -66,26 +68,17 @@ extension IOSAuthoringController {
             findScheduler.schedule(operation: {
                 EditorFindSession.search(in: text, query: query, caretAnchorUTF16: caret)
             }, deliver: { [weak self] session in
-                self?.receiveFind(
-                    session,
-                    generation: generation,
-                    revision: revision,
-                    bindingID: bindingID,
-                    using: editor
-                )
+                self?.receiveFind(session, generation: gen, revision: rev, bindingID: binding, using: editor)
             })
         }
     }
 
     func stepFind(by steps: Int, using editor: any IOSSourceEditorControlling) {
         guard steps != 0, let snapshot = editor.captureSnapshot(), snapshot.isFocused,
-              !snapshot.hasMarkedText
-        else { return }
+              !snapshot.hasMarkedText else { return }
         guard find.context?.matches(snapshot) == true else {
             beginFindQuery(using: editor)
-            if find.status == .searching {
-                find.pendingSteps = steps
-            }
+            if find.status == .searching { find.pendingSteps = steps }
             return
         }
         if find.status == .searching {
@@ -93,11 +86,15 @@ extension IOSAuthoringController {
             return
         }
         guard var session = find.session, !session.matches.isEmpty else { return }
-        session = steps > 0 ? session.next() : session.previous()
-        if abs(steps) > 1 {
-            let extra = steps > 0 ? steps - 1 : steps + 1
-            session = session.stepped(by: extra)
+        if steps == 1, !find.hasRevealedCurrentMatch, let current = session.currentMatch,
+           snapshot.selection != current.range
+        {
+            publishFind(session)
+            revealFindMatch(in: session, snapshot: snapshot, using: editor)
+            return
         }
+        session = steps > 0 ? session.next() : session.previous()
+        if abs(steps) > 1 { session = session.stepped(by: steps > 0 ? steps - 1 : steps + 1) }
         find.session = session
         publishFind(session)
         revealFindMatch(in: session, snapshot: snapshot, using: editor)
@@ -108,205 +105,195 @@ extension IOSAuthoringController {
         find.editorSelection = snapshot.selection
         find.hasEditorSelection = true
         let storage = snapshot.document.text as NSString
-        let selection = snapshot.selection
-        guard let end = checkedEnd(selection), end <= storage.length, selection.length > 0 else { return }
-        let selected = storage.substring(with: selection)
+        let sel = snapshot.selection
+        guard sel.location >= 0, sel.length > 0 else { return }
+        let (end, overflow) = sel.location.addingReportingOverflow(sel.length)
+        guard !overflow, end <= storage.length else { return }
+        let selected = storage.substring(with: sel)
         guard IOSFindQuery.classify(selected) == .searchable else { return }
         find.queryText = selected
         beginFindQuery(using: editor)
     }
 
     func replaceCurrentMatch(using editor: any IOSSourceEditorControlling) {
-        guard let snapshot = editor.captureSnapshot() else { return }
-        if snapshot.hasMarkedText {
-            statusMessage = IOSAuthoringCatalog.compositionRefusal
-            return
-        }
-        guard snapshot.canWrite else {
-            statusMessage = IOSAuthoringCatalog.readOnlyRefusal
-            return
-        }
-        guard snapshot.isFocused else {
-            statusMessage = IOSAuthoringCatalog.focusRefusal
-            return
-        }
-        guard find.context?.matches(snapshot) == true else {
-            beginFindQuery(using: editor)
-            statusMessage = "The document changed. Find results are being refreshed."
-            return
-        }
-        guard find.status != .searching,
-              let session = find.session,
-              session.query == makeQuery(),
-              let match = session.currentMatch
-        else {
-            return
-        }
+        guard let snapshot = verifiedReplaceSnapshot(using: editor),
+              let session = find.session, session.query == makeQuery(), let match = session.currentMatch
+        else { return }
         if snapshot.selection != match.range {
             _ = editor.reveal(match.range, expected: snapshot.revision)
             return
         }
         switch EditorReplacePlanner.planOneMatch(
-            session: session,
-            source: snapshot.document.text,
-            replacement: find.replacement
+            session: session, source: snapshot.document.text, replacement: find.replacement
         ) {
-        case let .failure(refusal):
-            statusMessage = replacementMessage(refusal)
+        case let .failure(refusal): statusMessage = replacementMessage(refusal)
         case let .success(plan) where plan.isLiteralIdentical:
-            let continuation = EditorReplaceContinuationPlanning.afterLiteralIdentical(
-                plan: plan,
-                session: session
+            install(
+                EditorReplaceContinuationPlanning.afterLiteralIdentical(plan: plan, session: session),
+                snapshot: snapshot, using: editor
             )
-            install(continuation, snapshot: snapshot, using: editor)
         case let .success(plan):
             let result = MarkdownEditResult(
-                replacementRange: plan.match.range,
-                replacementString: plan.replacement,
+                replacementRange: plan.match.range, replacementString: plan.replacement,
                 newSelection: NSRange(location: plan.resumeUTF16, length: 0)
             )
-            let outcome = submit(result, snapshot: snapshot, name: "Replace", using: editor)
-            guard case let .applied(revision) = outcome,
-                  let latest = editor.captureSnapshot(),
-                  latest.revision == revision,
+            guard case let .applied(revision) = submit(result, snapshot: snapshot, name: "Replace", using: editor),
+                  let latest = editor.captureSnapshot(), latest.revision == revision,
                   let planned = EditorReplaceSourceConstruction.replacedSource(
-                      snapshot.document.text,
-                      ranges: [plan.match.range],
-                      replacement: plan.replacement
+                      snapshot.document.text, ranges: [plan.match.range], replacement: plan.replacement
                   ),
                   ExactSourceText.matches(latest.document.text, planned)
-            else {
-                return
-            }
-            let continuation = EditorReplaceContinuationPlanning.afterOneReplace(
-                plan: plan,
-                postWriteSource: latest.document.text
+            else { return }
+            install(
+                EditorReplaceContinuationPlanning.afterOneReplace(plan: plan, postWriteSource: latest.document.text),
+                snapshot: latest, using: editor
             )
-            install(continuation, snapshot: latest, using: editor)
         }
     }
 
     func replaceAllMatches(using editor: any IOSSourceEditorControlling) {
-        guard let snapshot = editor.captureSnapshot() else { return }
+        guard let snapshot = verifiedReplaceSnapshot(using: editor),
+              let session = find.session, session.query == makeQuery()
+        else { return }
+        cancelReplaceAllTask()
+        let source = snapshot.document.text
+        let replacement = find.replacement
+        let selection = snapshot.selection
+        if source.utf16.count <= 65536, session.total <= 256 {
+            finishPreparedReplaceAll(
+                Self.prepareBatchWithContinuation(
+                    session: session, source: source, replacement: replacement, selection: selection
+                ),
+                snapshot: snapshot, using: editor
+            )
+            return
+        }
+        let gen = find.queryGeneration
+        let expectedBinding = snapshot.bindingID
+        let expectedRevision = snapshot.revision
+        replaceAllTask = Task { @MainActor [weak self] in
+            let prepared = await Task.detached(priority: .userInitiated) {
+                Self.prepareBatchWithContinuation(
+                    session: session, source: source, replacement: replacement, selection: selection
+                )
+            }.value
+            guard let self, !Task.isCancelled, find.queryGeneration == gen else { return }
+            replaceAllTask = nil
+            guard let live = editor.captureSnapshot(),
+                  live.bindingID == expectedBinding, live.revision == expectedRevision,
+                  !live.hasMarkedText, live.canWrite, live.isFocused
+            else {
+                statusMessage = IOSAuthoringCatalog.editRefusal
+                return
+            }
+            finishPreparedReplaceAll(prepared, snapshot: live, using: editor)
+        }
+    }
+
+    private func verifiedReplaceSnapshot(using editor: any IOSSourceEditorControlling) -> IOSSourceEditorSnapshot? {
+        guard let snapshot = editor.captureSnapshot() else { return nil }
         if snapshot.hasMarkedText {
             statusMessage = IOSAuthoringCatalog.compositionRefusal
-            return
+            return nil
         }
         guard snapshot.canWrite else {
             statusMessage = IOSAuthoringCatalog.readOnlyRefusal
-            return
+            return nil
         }
         guard snapshot.isFocused else {
             statusMessage = IOSAuthoringCatalog.focusRefusal
-            return
+            return nil
         }
         guard find.context?.matches(snapshot) == true else {
             beginFindQuery(using: editor)
             statusMessage = "The document changed. Find results are being refreshed."
-            return
+            return nil
         }
-        guard find.status != .searching,
-              let session = find.session,
-              session.query == makeQuery()
-        else { return }
-        switch EditorReplacePlanner.planBatch(
-            session: session,
-            source: snapshot.document.text,
-            replacement: find.replacement
+        return find.status == .searching ? nil : snapshot
+    }
+
+    private func cancelReplaceAllTask() {
+        replaceAllTask?.cancel()
+        replaceAllTask = nil
+    }
+
+    private struct PreparedReplaceAll: Sendable {
+        let batch: EditorReplacePreparedBatch
+        let continuation: EditorReplaceContinuation
+    }
+
+    private nonisolated static func prepareBatchWithContinuation(
+        session: EditorFindSession, source: String, replacement: String, selection: NSRange
+    ) -> Result<PreparedReplaceAll, EditorReplaceBatchPreparationFailure> {
+        switch EditorReplaceBatchPreparation.prepare(
+            session: session, source: source, replacement: replacement, selection: selection,
+            isCancelled: { Task.isCancelled }
         ) {
-        case let .failure(refusal):
-            statusMessage = batchReplacementMessage(refusal)
-        case let .success(plan):
-            apply(plan, session: session, snapshot: snapshot, using: editor)
+        case let .failure(failure): return .failure(failure)
+        case let .success(batch):
+            if Task.isCancelled { return .failure(.cancelled) }
+            let continuation = EditorReplaceContinuationPlanning.afterBatch(
+                plan: batch.plan, preWriteCurrentMatch: session.currentMatch,
+                preWriteCaretUTF16: selection.location, postWriteSource: batch.expectedSource
+            )
+            return .success(PreparedReplaceAll(batch: batch, continuation: continuation))
         }
     }
 
-    private func apply(
-        _ plan: EditorReplaceBatchPlan,
-        session: EditorFindSession,
-        snapshot: IOSSourceEditorSnapshot,
-        using editor: any IOSSourceEditorControlling
+    private func finishPreparedReplaceAll(
+        _ prepared: Result<PreparedReplaceAll, EditorReplaceBatchPreparationFailure>,
+        snapshot: IOSSourceEditorSnapshot, using editor: any IOSSourceEditorControlling
     ) {
-        let caret = snapshot.selection.location
+        switch prepared {
+        case let .failure(failure):
+            guard case let .invalidPlan(refusal) = failure else { return }
+            switch refusal {
+            case .truncatedSession:
+                statusMessage = "Replace All needs every match. Narrow the search and try again."
+            case .projectedLengthOverflow:
+                statusMessage = "That replacement would make the document too large."
+            default: statusMessage = replacementMessage(refusal)
+            }
+        case let .success(ready):
+            applyPrepared(ready.batch, continuation: ready.continuation, snapshot: snapshot, using: editor)
+        }
+    }
+
+    private func applyPrepared(
+        _ batch: EditorReplacePreparedBatch, continuation: EditorReplaceContinuation,
+        snapshot: IOSSourceEditorSnapshot, using editor: any IOSSourceEditorControlling
+    ) {
+        let plan = batch.plan
         if plan.isNoOp {
-            let continuation = EditorReplaceContinuationPlanning.afterBatch(
-                plan: plan,
-                preWriteCurrentMatch: session.currentMatch,
-                preWriteCaretUTF16: caret,
-                postWriteSource: snapshot.document.text
-            )
             install(continuation, snapshot: snapshot, using: editor)
             _ = editor.reveal(continuation.collapsedSelection, expected: snapshot.revision)
-            reportBatch("Every match already has that text.")
+            statusMessage = "Every match already has that text."
+            find.message = statusMessage
             return
         }
-        guard let enclosing = plan.enclosingRange,
-              let slice = EditorReplaceSourceConstruction.replacedSlice(
-                  snapshot.document.text,
-                  enclosing: enclosing,
-                  ranges: plan.differingRanges,
-                  replacement: plan.replacement
-              ),
-              let post = EditorReplaceSourceConstruction.replacedSource(
-                  snapshot.document.text,
-                  ranges: plan.differingRanges,
-                  replacement: plan.replacement
-              )
-        else {
+        guard let enclosing = plan.enclosingRange, let slice = batch.replacementSlice else {
             statusMessage = IOSAuthoringCatalog.editRefusal
             return
         }
-        let continuation = EditorReplaceContinuationPlanning.afterBatch(
-            plan: plan,
-            preWriteCurrentMatch: session.currentMatch,
-            preWriteCaretUTF16: caret,
-            postWriteSource: post
-        )
         let result = MarkdownEditResult(
-            replacementRange: enclosing,
-            replacementString: slice,
-            newSelection: continuation.collapsedSelection
+            replacementRange: enclosing, replacementString: slice, newSelection: continuation.collapsedSelection
         )
-        let outcome = submit(result, snapshot: snapshot, name: "Replace All", using: editor)
-        guard case let .applied(revision) = outcome,
-              let latest = editor.captureSnapshot(),
-              latest.revision == revision,
-              ExactSourceText.matches(latest.document.text, post)
+        guard case let .applied(revision) = submit(result, snapshot: snapshot, name: "Replace All", using: editor),
+              let latest = editor.captureSnapshot(), latest.revision == revision,
+              ExactSourceText.matches(latest.document.text, batch.expectedSource)
         else { return }
         install(continuation, snapshot: latest, using: editor)
-        reportBatch(plan.changedCount == 1
-            ? "Replaced 1 match."
-            : "Replaced \(plan.changedCount) matches.")
-    }
-
-    private func reportBatch(_ message: String) {
-        statusMessage = message
-        find.message = message
-    }
-
-    private func batchReplacementMessage(_ refusal: EditorReplacePlanRefusal) -> String {
-        switch refusal {
-        case .truncatedSession:
-            "Replace All needs every match. Narrow the search and try again."
-        case .projectedLengthOverflow:
-            "That replacement would make the document too large."
-        default:
-            replacementMessage(refusal)
-        }
+        statusMessage = plan.changedCount == 1 ? "Replaced 1 match." : "Replaced \(plan.changedCount) matches."
+        find.message = statusMessage
     }
 
     func receiveFind(
-        _ session: EditorFindSession,
-        generation: UInt64,
-        revision: IOSDocumentRevision,
-        bindingID: UUID,
-        using editor: any IOSSourceEditorControlling
+        _ session: EditorFindSession, generation: UInt64, revision: IOSDocumentRevision,
+        bindingID: UUID, using editor: any IOSSourceEditorControlling
     ) {
         guard generation == find.queryGeneration else { return }
-        guard let live = editor.captureSnapshot(),
-              live.bindingID == bindingID,
-              live.revision == revision,
-              find.context?.matches(live) == true
+        guard let live = editor.captureSnapshot(), live.bindingID == bindingID,
+              live.revision == revision, find.context?.matches(live) == true
         else {
             find.pendingSteps = 0
             find.session = nil
@@ -327,14 +314,11 @@ extension IOSAuthoringController {
         find.context = IOSAuthoringFindContext(snapshot: live)
         find.session = resolved
         publishFind(resolved)
-        if steps != 0 {
-            revealFindMatch(in: resolved, snapshot: live, using: editor)
-        }
+        if steps != 0 { revealFindMatch(in: resolved, snapshot: live, using: editor) }
     }
 
     private func install(
-        _ continuation: EditorReplaceContinuation,
-        snapshot: IOSSourceEditorSnapshot,
+        _ continuation: EditorReplaceContinuation, snapshot: IOSSourceEditorSnapshot,
         using editor: any IOSSourceEditorControlling
     ) {
         find.context = IOSAuthoringFindContext(snapshot: snapshot)
@@ -358,42 +342,25 @@ extension IOSAuthoringController {
     }
 
     private func revealFindMatch(
-        in session: EditorFindSession,
-        snapshot: IOSSourceEditorSnapshot,
+        in session: EditorFindSession, snapshot: IOSSourceEditorSnapshot,
         using editor: any IOSSourceEditorControlling
     ) {
         guard !snapshot.hasMarkedText, let match = session.currentMatch else { return }
-        _ = editor.reveal(match.range, expected: snapshot.revision)
+        if editor.reveal(match.range, expected: snapshot.revision) { find.hasRevealedCurrentMatch = true }
     }
 
     private func makeQuery() -> TextSearchQuery {
-        TextSearchQuery(
-            pattern: find.queryText,
-            caseSensitivity: find.caseSensitivity,
-            wholeWord: find.wholeWord
-        )
+        TextSearchQuery(pattern: find.queryText, caseSensitivity: find.caseSensitivity, wholeWord: find.wholeWord)
     }
 
     private func replacementMessage(_ refusal: EditorReplacePlanRefusal) -> String {
         switch refusal {
-        case .invalidReplacement(.containsNewline):
-            "Replacement can't contain a line break."
-        case .invalidReplacement(.exceedsMaximumUTF16Length):
-            "Replacement can't be longer than 256 characters."
-        case .invalidReplacement(.valid):
-            "Replacement isn't valid."
-        case .emptySession, .noCurrentMatch:
-            "There is no current match to replace."
-        case .truncatedSession:
-            "There are too many matches to replace safely. Narrow the search and try again."
-        case .projectedLengthOverflow:
-            "That replacement would make the document too large."
+        case .invalidReplacement(.containsNewline): "Replacement can't contain a line break."
+        case .invalidReplacement(.exceedsMaximumUTF16Length): "Replacement can't be longer than 256 characters."
+        case .invalidReplacement(.valid): "Replacement isn't valid."
+        case .emptySession, .noCurrentMatch: "There is no current match to replace."
+        case .truncatedSession: "There are too many matches to replace safely. Narrow the search and try again."
+        case .projectedLengthOverflow: "That replacement would make the document too large."
         }
-    }
-
-    private func checkedEnd(_ range: NSRange) -> Int? {
-        guard range.location >= 0, range.length >= 0 else { return nil }
-        let (end, overflow) = range.location.addingReportingOverflow(range.length)
-        return overflow ? nil : end
     }
 }

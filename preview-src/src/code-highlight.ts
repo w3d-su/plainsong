@@ -12,62 +12,87 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 
-// Language auto-detection runs every registered grammar over the fence, and its
-// cost grows superlinearly with line length: a 40,000-char single-line bare fence
-// took ~6.7 s in JavaScriptCore (~12.6 s on hosted CI), stalling preview, export
-// and Print. At this cap the worst measured case (one 4,000-char line) is ~55 ms
-// while ordinary ~100-line snippets still auto-detect (docs/perf-log.md).
-// Fences with an explicit language are not affected.
+// Bare fences past this threshold skip O(N^2) auto-detection and render as plain text.
 export const AUTO_DETECT_MAX_LENGTH = 4_000;
+const LAZY_HIGHLIGHT_THRESHOLD = 24;
+const languages = { bash, css, go, javascript, json, markdown, python, rust, swift, typescript, xml, yaml };
 
-export function highlightCodeBlocks(root: ParentNode): void {
-  for (const code of root.querySelectorAll<HTMLElement>("pre code")) {
-    if (code.classList.contains("language-mermaid")) continue;
-    if (code.dataset.highlighted) continue;
-    // highlight.js adds the detected `language-*` class to a bare fence. The class the
-    // source had is kept apart so the next render still compares equal (mermaid-renderer.ts).
-    code.dataset.plainsongLanguage = languageClass(code);
+let observer: IntersectionObserver | undefined;
+const pendingElements = new Set<HTMLElement>();
 
-    if (
-      languageClass(code) === "" &&
-      (code.textContent?.length ?? 0) > AUTO_DETECT_MAX_LENGTH
-    ) {
-      // Plain text with the highlighted block styling. The language class stays
-      // empty so morphdom keeps this DOM while the source is unchanged.
-      code.classList.add("hljs");
-      code.dataset.highlighted = "yes";
-      continue;
+function ensureObserver(): IntersectionObserver | undefined {
+  if (typeof IntersectionObserver === "undefined") return undefined;
+  return (observer ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const code = entry.target as HTMLElement;
+        observer?.unobserve(code);
+        pendingElements.delete(code);
+        if (code.isConnected) highlightOne(code);
+      }
+    },
+    { rootMargin: "800px 0px" },
+  ));
+}
+
+export function highlightOne(code: HTMLElement): void {
+  if (code.classList.contains("language-mermaid") || code.dataset.highlighted) return;
+  const lang = languageClass(code);
+  code.dataset.plainsongLanguage = lang;
+  if (lang === "" && (code.textContent?.length ?? 0) > AUTO_DETECT_MAX_LENGTH) {
+    // Plain text with the highlighted block styling. The language class stays
+    // empty so morphdom keeps this DOM while the source is unchanged.
+    code.classList.add("hljs");
+    code.dataset.highlighted = "yes";
+    return;
+  }
+  hljs.highlightElement(code);
+}
+
+/** Highlights code blocks inside `root`, deferring offscreen blocks past 24 until scrolled nearby or flushed. */
+export function highlightCodeBlocks(root: ParentNode, eager = false): void {
+  const blocks = root.querySelectorAll<HTMLElement>("pre code");
+  const lazy = !eager && blocks.length > LAZY_HIGHLIGHT_THRESHOLD ? ensureObserver() : undefined;
+  let remaining = lazy ? LAZY_HIGHLIGHT_THRESHOLD : blocks.length;
+  for (const code of blocks) {
+    if (code.classList.contains("language-mermaid") || code.dataset.highlighted) continue;
+    if (remaining > 0 || !lazy) {
+      remaining -= 1;
+      highlightOne(code);
+    } else {
+      pendingElements.add(code);
+      lazy.observe(code);
     }
-
-    hljs.highlightElement(code);
   }
 }
 
+/** Lets go of waiting blocks that a render removed from the page. */
+export function forgetRemovedCodeBlocks(): void {
+  for (const code of pendingElements) {
+    if (code.isConnected) continue;
+    observer?.unobserve(code);
+    pendingElements.delete(code);
+  }
+}
+
+export function flushCodeHighlights(root: ParentNode): void {
+  for (const code of pendingElements) {
+    observer?.unobserve(code);
+    if (code.isConnected) highlightOne(code);
+  }
+  pendingElements.clear();
+  highlightCodeBlocks(root, true);
+}
+
 export function registerHighlightLanguages(): void {
-  // Each grammar is registered once, under its own name. `js`, `ts`, `py`, `rs`, `sh`,
-  // `md`, `yml` and `html` are aliases the grammars declare; registering them again as
-  // languages made auto-detection run those grammars twice for every bare fence.
-  hljs.registerLanguage("bash", bash);
-  hljs.registerLanguage("css", css);
-  hljs.registerLanguage("go", go);
-  hljs.registerLanguage("javascript", javascript);
-  hljs.registerLanguage("json", json);
-  hljs.registerLanguage("markdown", markdown);
-  hljs.registerLanguage("python", python);
-  hljs.registerLanguage("rust", rust);
-  hljs.registerLanguage("swift", swift);
-  hljs.registerLanguage("typescript", typescript);
-  hljs.registerLanguage("xml", xml);
-  hljs.registerLanguage("yaml", yaml);
+  for (const [name, fn] of Object.entries(languages)) hljs.registerLanguage(name, fn);
   hljs.registerAliases("mermaid", { languageName: "markdown" });
 }
 
 /** The `language-*` or `lang-*` class of a code element, or "" for a bare fence. */
 export function languageClass(code: Element): string {
-  return (
-    Array.from(code.classList).find(
-      (className) =>
-        className.startsWith("language-") || className.startsWith("lang-"),
-    ) ?? ""
-  );
+  for (const name of code.classList)
+    if (name.startsWith("language-") || name.startsWith("lang-")) return name;
+  return "";
 }

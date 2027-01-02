@@ -204,8 +204,8 @@ final class IOSShellChromeTests: XCTestCase {
 
         // A snapshot event whose deduplicated projection is identical must not
         // republish chrome (keystroke-frequency events stay off the UI pass).
-        let editor = try XCTUnwrap(facade.capabilities
-            .editor as? FakeEditorBinding) // swiftlint:disable:this force_cast
+        let editor =
+            try XCTUnwrap(facade.capabilities.editor as? FakeEditorBinding) // swiftlint:disable:this force_cast
         editor.selectionGeneration += 1 // invisible to chrome
         editor.emitSnapshot()
 

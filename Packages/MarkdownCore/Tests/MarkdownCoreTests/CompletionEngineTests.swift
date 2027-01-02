@@ -44,6 +44,38 @@ final class CompletionEngineTests: XCTestCase {
         XCTAssertEqual(results.first?.replacementRange, NSRange(location: 27, length: 2))
     }
 
+    /// Neither reading of the indentation is right for every document, so only a fence that both
+    /// see as open is code.
+    func testCompletionReturnsAfterFencesOnlyOneIndentationRuleSeesAsOpen() {
+        let workspace = CompletionWorkspace(currentFilePath: "page.mdx", markdownFilePaths: ["post.md"])
+        for example in [
+            "import Card from './card'\n\nTo open a code block, type:\n\n    ```js\n\nThen write code.\n\n",
+            "import Card from './card'\n\n```md\n- item\n\n    ```js\n    x\n    ```\n```\n\n",
+            "import Card from './card'\n\n1. item\n\n   ```js\n   x\n    ```\n\n",
+        ] {
+            XCTAssertTrue(
+                completions(from: example + "See [the docs](<caret>", workspace: workspace).containsLabel("post.md"),
+                example
+            )
+            XCTAssertEqual(completions(from: example + "Mood :smi<caret>").first?.label, ":smile:", example)
+            XCTAssertTrue(
+                completions(from: example + "<Ca<caret>", workspace: workspace).containsLabel("Card"),
+                example
+            )
+            XCTAssertTrue(
+                completions(from: example + "#<caret>", workspace: workspace).containsLabel("Heading 1"),
+                example
+            )
+        }
+        XCTAssertTrue(completions(from: "```md\nSee [the docs](<caret>", workspace: workspace).isEmpty)
+        let indentedExampleInOpenFence = "import Card from './card'\n\n```mdx\n- item\n\n    ```js\n    x\n    ```\n"
+        for typed in ["<Ca", "See [the docs](", "Mood :smi", "#"] {
+            XCTAssertTrue(
+                completions(from: indentedExampleInOpenFence + typed + "<caret>", workspace: workspace).isEmpty, typed
+            )
+        }
+    }
+
     func testLinkDestinationContextSuggestsFilesImagesAndAnchors() {
         let workspace = CompletionWorkspace(
             currentFilePath: "posts/current.md",
@@ -277,6 +309,37 @@ final class CompletionEngineTests: XCTestCase {
 
         let fastest = try XCTUnwrap(samples.min())
         XCTAssertLessThan(fastest, .milliseconds(16), "samples: \(samples)")
+    }
+
+    func testBug05AndBug16CompletionAndMDXImportEdgeCases() {
+        let workspace = CompletionWorkspace(
+            currentFilePath: "posts/page.mdx",
+            markdownFilePaths: ["posts/hello.md"],
+            imageFilePaths: ["assets/hero.png"],
+            recentlyUsedCompletionIDs: ["snippet:- [ ] "]
+        )
+        // Emoji needs two characters after ':' and stays quiet in URLs, code and frontmatter.
+        XCTAssertTrue(completions(from: "Mood :s<caret>").isEmpty)
+        XCTAssertTrue(completions(from: "https://example.com:sm<caret>").isEmpty)
+        XCTAssertTrue(completions(from: "foo:sm<caret>").isEmpty)
+        XCTAssertTrue(completions(from: "---\ntitle: :sm<caret>\n---\n").isEmpty)
+        XCTAssertTrue(completions(from: "```md\n:sm<caret>\n```").isEmpty)
+        XCTAssertTrue(completions(from: "```md\n#<caret>\n```").isEmpty)
+        XCTAssertTrue(completions(from: "```md\n[link](po<caret>)\n```", workspace: workspace).isEmpty)
+
+        // 4-backtick fences compute replacementRange after all 4 backticks.
+        let quad = completions(from: "````sw<caret>")
+        XCTAssertEqual(quad.map(\.label), ["sw", "swift"])
+        XCTAssertEqual(quad.first?.replacementRange, NSRange(location: 4, length: 2))
+
+        // Nested brackets in image alt still detect image destination.
+        let nestedImg = completions(from: "![alt [v2]](assets/h<caret>)", workspace: workspace)
+        XCTAssertEqual(nestedImg.map(\.label), ["assets/hero.png"])
+        XCTAssertEqual(nestedImg.first?.kind, .imagePath)
+
+        // MDXImportParser: CR-only, Default + * as NS, multiline, ignores fenced code blocks, rejects invalid identifiers.
+        let mdx = "import Default, * as NS from './a'\rimport {\r  Card,\r  Hero as LandingHero\r} from './b'\r```tsx\rimport Fake from './c'\r```\rimport Bad; from './d'\r"
+        XCTAssertEqual(MDXImportParser.componentNames(in: mdx), ["Default", "NS", "Card", "LandingHero"])
     }
 
     private func completions(

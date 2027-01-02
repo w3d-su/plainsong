@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// One workspace scene. A scene gets the app-owned façade whenever no open scene shows it,
@@ -51,12 +52,19 @@ struct WindowFacadeRoot: View {
             .environment(\.workspaceOwnerClaimToken, holder.ownerClaimToken)
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onOpenURL { url in
-                holder.facade.openExternalFile(url)
+                if WindowOpenAdmission.admits(holder.facade.windowState)
+                    || KeyWindowRouter.shared.home(for: holder.facade.registry) != nil
+                {
+                    holder.facade.openExternalFile(url)
+                } else {
+                    WorkspaceSceneReopener.shared.performFileCommand(
+                        openScene: { openWindow(id: WorkspaceSceneReopener.sceneID) },
+                        action: { $0.openExternalFile(url) }
+                    )
+                }
             }
             .onAppear {
-                WorkspaceSceneReopener.shared.installOpenScene {
-                    openWindow(id: WorkspaceSceneReopener.sceneID)
-                }
+                WorkspaceSceneReopener.shared.installOpenScene { openWindow(id: WorkspaceSceneReopener.sceneID) }
             }
     }
 }
@@ -111,13 +119,10 @@ final class WorkspaceSceneReopener {
             if let target = KeyWindowRouter.shared.menuTarget(defaultFacade: nil),
                WindowOpenAdmission.admits(target.windowState),
                KeyWindowRouter.shared.hasAttachedWindow(target)
-            {
-                action(target)
-            }
+            { action(target) }
             return
         }
-        let admitting = admittingFacades(of: owner)
-        let attached = admitting.filter { KeyWindowRouter.shared.hasAttachedWindow($0) }
+        let attached = admittingFacades(of: owner).filter { KeyWindowRouter.shared.hasAttachedWindow($0) }
         if let target = KeyWindowRouter.shared.menuTarget(defaultFacade: nil),
            attached.contains(where: { $0 === target })
         {
@@ -127,9 +132,8 @@ final class WorkspaceSceneReopener {
         // Settings or About may be key. New, Open, and Open Recent still use the only
         // workspace window, and come forward so the result is not left behind it.
         if attached.count == 1 {
-            let facade = attached[0]
-            KeyWindowRouter.shared.focus(facade.windowState)
-            action(facade)
+            KeyWindowRouter.shared.focus(attached[0].windowState)
+            action(attached[0])
             return
         }
         if attached.count > 1 { return }
@@ -143,12 +147,12 @@ final class WorkspaceSceneReopener {
         if let home = KeyWindowRouter.shared.home(for: owner.registry),
            KeyWindowRouter.shared.hasAttachedWindow(home)
         {
-            home.presentedError = error
+            home.windowState.presentedError = error
             KeyWindowRouter.shared.focus(home.windowState)
             return true
         }
         enqueue(presentation: { facade in
-            facade.presentedError = error
+            facade.windowState.presentedError = error
             KeyWindowRouter.shared.focus(facade.windowState)
         }, owner: owner)
         return true
@@ -156,11 +160,7 @@ final class WorkspaceSceneReopener {
 
     /// Runs `action` now if a workspace window has attached, otherwise at the first attach.
     func afterFirstWorkspaceWindow(_ action: @escaping () -> Void) {
-        if hasAttachedWorkspaceWindow {
-            action()
-        } else {
-            firstWorkspaceWindowActions.append(action)
-        }
+        if hasAttachedWorkspaceWindow { action() } else { firstWorkspaceWindowActions.append(action) }
     }
 
     func noteAttached(_ facade: AppState) {
@@ -169,9 +169,7 @@ final class WorkspaceSceneReopener {
             hasAttachedWorkspaceWindow = true
             let actions = firstWorkspaceWindowActions
             firstWorkspaceWindowActions.removeAll()
-            for action in actions {
-                action()
-            }
+            actions.forEach { $0() }
         }
         guard facade === retainedOwner, WindowOpenAdmission.admits(facade.windowState) else { return }
         lastOpenExpired = false
@@ -182,9 +180,7 @@ final class WorkspaceSceneReopener {
         let presentations = pendingPresentations
         pendingFileCommand = nil
         pendingPresentations.removeAll()
-        for presentation in presentations {
-            presentation(facade)
-        }
+        presentations.forEach { $0(facade) }
         command?(facade)
     }
 
@@ -221,29 +217,19 @@ final class WorkspaceSceneReopener {
         presentation: ((AppState) -> Void)? = nil,
         owner: AppState
     ) {
-        if let fileCommand {
-            pendingFileCommand = fileCommand
-        }
-        if let presentation {
-            pendingPresentations.append(presentation)
-        }
+        if let fileCommand { pendingFileCommand = fileCommand }
+        if let presentation { pendingPresentations.append(presentation) }
         let shouldOpen = !opening && !awaitingFirstScene && canRequestScene(for: owner)
         if !opening {
             opening = true
-            armOpenTimeout()
+            openGeneration &+= 1
+            let generation = openGeneration
+            Task { @MainActor in
+                try? await Task.sleep(for: Self.openTimeout)
+                self.expireOpening(generation: generation)
+            }
         }
-        if shouldOpen {
-            openScene?()
-        }
-    }
-
-    private func armOpenTimeout() {
-        openGeneration &+= 1
-        let generation = openGeneration
-        Task { @MainActor in
-            try? await Task.sleep(for: Self.openTimeout)
-            self.expireOpening(generation: generation)
-        }
+        if shouldOpen { openScene?() }
     }
 
     private func expireOpening(generation: UInt) {
@@ -253,26 +239,92 @@ final class WorkspaceSceneReopener {
         pendingPresentations.removeAll()
         lastOpenExpired = true
         awaitingFirstScene = false
-        // The scene that claimed the owner but never attached still holds the claim.
-        // Release it so the retry can claim the owner, and leave that scene's token
-        // stale so its late window cannot share the owner with the retry.
-        if let owner = retainedOwner {
-            KeyWindowRouter.shared.releaseUnattachedClaim(owner)
-        }
+        if let owner = retainedOwner { KeyWindowRouter.shared.releaseUnattachedClaim(owner) }
     }
 
     private func admittingFacades(of owner: AppState) -> [AppState] {
-        KeyWindowRouter.shared.facades(in: owner.registry).filter {
-            WindowOpenAdmission.admits($0.windowState)
-        }
-    }
-
-    private func hasAttachedAdmittingWindow(_ owner: AppState) -> Bool {
-        admittingFacades(of: owner).contains { KeyWindowRouter.shared.hasAttachedWindow($0) }
+        KeyWindowRouter.shared.facades(in: owner.registry).filter { WindowOpenAdmission.admits($0.windowState) }
     }
 
     private func canRequestScene(for owner: AppState) -> Bool {
-        !hasAttachedAdmittingWindow(owner)
+        !admittingFacades(of: owner).contains { KeyWindowRouter.shared.hasAttachedWindow($0) }
             && (!KeyWindowRouter.shared.isOwnerClaimed(owner) || lastOpenExpired)
     }
 }
+
+/// Wraps the delegate SwiftUI (or AppKit) already installed so `windowShouldClose` can
+/// veto or defer a close without replacing the rest of scene teardown.
+///
+/// Hosted `NSHostingView` windows often have no SwiftUI delegate; WindowGroup does.
+/// `install` keeps whichever delegate is current and forwards every other message to it.
+///
+/// `NSWindow` caches which delegate methods exist when the delegate is set, so the wrapped
+/// delegate is held strongly while the window is open: a released one would turn a cached
+/// selector into an unrecognized-selector crash. After `windowWillClose` is forwarded, the
+/// window gets the wrapped delegate back and the interceptor lets it go, which breaks the
+/// window → interceptor → delegate chain.
+@MainActor
+final class WindowCloseInterceptor: NSObject, NSWindowDelegate {
+    // NSObject's forwarding hooks can read the delegate reference without entering the main actor.
+    private let delegateStorage = OSAllocatedUnfairLock<NSWindowDelegate?>(uncheckedState: nil)
+    private(set) nonisolated var forwarded: NSWindowDelegate? {
+        get { delegateStorage.withLockUnchecked { $0 } }
+        set {
+            var previous = newValue
+            delegateStorage.withLockUnchecked { swap(&$0, &previous) }
+        }
+    }
+
+    /// The next `windowShouldClose` returns false and stays closed until this is cleared.
+    var vetoesClose = false
+    /// The next `windowShouldClose` returns false once. The caller closes later.
+    var defersClose = false
+
+    deinit { forwarded = nil }
+
+    static func install(on window: NSWindow) -> WindowCloseInterceptor {
+        if let existing = window.delegate as? WindowCloseInterceptor { return existing }
+        let interceptor = WindowCloseInterceptor()
+        interceptor.forwarded = window.delegate
+        window.delegate = interceptor
+        objc_setAssociatedObject(window, &closeInterceptorKey, interceptor, .OBJC_ASSOCIATION_RETAIN)
+        return interceptor
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if vetoesClose { return false }
+        if defersClose {
+            defersClose = false
+            return false
+        }
+        guard let forwarded, forwarded.responds(to: #selector(NSWindowDelegate.windowShouldClose(_:))) else {
+            return true
+        }
+        return forwarded.windowShouldClose?(sender) ?? true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if forwarded?.responds(to: #selector(NSWindowDelegate.windowWillClose(_:))) == true {
+            forwarded?.windowWillClose?(notification)
+        }
+        guard let window = notification.object as? NSWindow else { return }
+        Task { @MainActor [weak window] in
+            if let window, window.delegate === self {
+                window.delegate = self.forwarded
+                objc_setAssociatedObject(window, &closeInterceptorKey, nil, .OBJC_ASSOCIATION_RETAIN)
+            }
+            self.forwarded = nil
+        }
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(NSWindowDelegate.windowShouldClose(_:)) { return true }
+        return super.responds(to: selector) || (forwarded?.responds(to: selector) ?? false)
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        selector == #selector(NSWindowDelegate.windowShouldClose(_:)) ? nil : forwarded
+    }
+}
+
+private nonisolated(unsafe) var closeInterceptorKey: UInt8 = 0

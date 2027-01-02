@@ -139,10 +139,13 @@ final class IOSProductionSurfaceTests: XCTestCase {
     func testHostedViewsRetainTheInjectedNativeProviders() throws {
         let harness = try makeHarness { _, _ in }
         XCTAssertTrue(harness.runtime.scene.editorHostView === harness.runtime.editor.textView)
-        XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
+        XCTAssertNil(harness.runtime.scene.previewHostView)
         harness.runtime.scene.showPane(.preview)
+        XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
         harness.runtime.scene.showPane(.source)
         XCTAssertTrue(harness.runtime.scene.editorHostView === harness.runtime.editor.textView)
+        XCTAssertNil(harness.runtime.scene.previewHostView)
+        harness.runtime.scene.showPane(.preview)
         XCTAssertTrue(harness.runtime.scene.previewHostView === harness.runtime.preview.webView)
     }
 
@@ -262,6 +265,24 @@ final class IOSProductionSurfaceTests: XCTestCase {
         XCTAssertNil(harness.runtime.preview.webView.navigationDelegate)
     }
 
+    /// SwiftUI can release the runtime before UIKit reports the disconnection.
+    /// The scene keeps it for the final save, and the closed writer lets it go.
+    func testObservedSceneKeepsItsRuntimeUntilTheWriterCloses() async throws {
+        weak var observed: IOSProductionRuntime?
+        try autoreleasepool {
+            let runtime = try makeRuntime(shutdown: { true }, open: { _, _ in }).runtime
+            try runtime.observeSceneDisconnection(XCTUnwrap(makeHostedTestWindow().windowScene))
+            observed = runtime
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertNotNil(observed)
+        await observed?.shutdownDisconnectedScene()
+        for _ in 0 ..< 200 where observed != nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNil(observed)
+    }
+
     func testShutdownPreservesARetainedWriterThenInvalidatesOnlyAfterClose() async throws {
         @MainActor final class CloseState {
             var canClose = false
@@ -303,6 +324,18 @@ final class IOSProductionSurfaceTests: XCTestCase {
         shutdown: @escaping @MainActor () async -> Bool = { true },
         open: @escaping @MainActor (URL, IOSWorkspaceScope) async throws -> Void
     ) throws -> (runtime: IOSProductionRuntime, facade: FakeSceneFacade) {
+        let harness = try makeRuntime(shutdown: shutdown, open: open)
+        addTeardownBlock { @MainActor in
+            harness.runtime.stopObserving()
+            harness.runtime.preview.invalidate()
+        }
+        return harness
+    }
+
+    private func makeRuntime(
+        shutdown: @escaping @MainActor () async -> Bool,
+        open: @escaping @MainActor (URL, IOSWorkspaceScope) async throws -> Void
+    ) throws -> (runtime: IOSProductionRuntime, facade: FakeSceneFacade) {
         let editor = IOSSourceEditorController()
         let preview = PreviewController()
         let assets = IOSWorkspaceAccessFactory.makeProduction(recentKey: "SurfaceTests.\(UUID().uuidString)")
@@ -313,10 +346,6 @@ final class IOSProductionSurfaceTests: XCTestCase {
             controller: facade, editor: editor, preview: preview,
             currentGrant: { nil }, refreshWorkspace: {}, openPickedURL: open, shutdown: shutdown
         )
-        addTeardownBlock { @MainActor in
-            runtime.stopObserving()
-            runtime.preview.invalidate()
-        }
         return (runtime, facade)
     }
 }

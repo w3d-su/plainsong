@@ -49,8 +49,9 @@ final class EditorLineNumberGutterTypingTests: XCTestCase {
                 start
             )
             let firstLine = try XCTUnwrap(fragment.textLineFragments.first)
-            let baseline = fragment.layoutFragmentFrame.minY + firstLine.typographicBounds.minY + firstLine.glyphOrigin
-                .y
+            let baseline = fragment.layoutFragmentFrame.minY
+                + firstLine.typographicBounds.minY
+                + firstLine.glyphOrigin.y
             XCTAssertEqual(label.baseline, baseline, accuracy: 0.5, "line \(label.number)")
         }
     }

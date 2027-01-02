@@ -134,8 +134,9 @@ extension EditorReplaceWYSIWYGTests {
     private func region(_ kind: WYSIWYGFoldRegion.Kind,
                         in ready: EditorReplaceSingleSupport.Ready) throws -> WYSIWYGFoldRegion
     {
-        try XCTUnwrap(ready.fixture.textView.replacePresentationSnapshot?.styledText.foldPlan?.regions
-            .first { $0.kind == kind })
+        try XCTUnwrap(ready.fixture.textView.replacePresentationSnapshot?.styledText.foldPlan?.regions.first { $0.kind
+                == kind
+        })
     }
 
     private struct PresentationState: Equatable {

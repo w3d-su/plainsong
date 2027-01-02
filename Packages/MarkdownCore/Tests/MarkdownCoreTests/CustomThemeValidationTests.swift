@@ -293,6 +293,35 @@ final class CustomThemeValidationTests: XCTestCase {
         }
     }
 
+    /// Themes stored before the strict parser may have one. Refusing it now would drop the theme.
+    func testATrailingCommaOrByteOrderMarkIsStillAccepted() throws {
+        let members = "\"schemaVersion\":1,\"id\":\"ink\",\"name\":\"Ink\""
+        let plain = "{\(members),\"light\":{\"editor\":{\"heading\":\"#010203\"}}}"
+        let commas = "{\(members),\"light\":{\"editor\":{\"heading\":\"#010203\" , },},\n}"
+        let expected = try CustomThemeValidation.validate(Data(plain.utf8)).get()
+        for text in [commas, "\u{FEFF}" + plain] {
+            XCTAssertEqual(try CustomThemeValidation.validate(Data(text.utf8)).get(), expected)
+        }
+        for text in ["{\(members),\"light\":{},,}", "{\(members),\"light\":{,}}"] {
+            XCTAssertEqual(CustomThemeValidation.validate(Data(text.utf8)), .failure(.invalidJSON), text)
+        }
+    }
+
+    /// They were read as the integer 1 too, so a stored theme may have one.
+    func testAWholeSchemaVersionMayBeWrittenWithAFractionOrAnExponent() throws {
+        let validate = { (version: String) -> Result<CustomThemeDocument, CustomThemeValidationFailure> in
+            let members = "\"schemaVersion\":\(version),\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}"
+            return CustomThemeValidation.validate(Data("{\(members)}".utf8))
+        }
+        for version in ["1.0", "1e0", "10E-1", "1.00000000000000001"] {
+            XCTAssertEqual(try validate(version).get().id, "ink", version)
+        }
+        for version in ["1.5", "1e-1", "1e400"] {
+            XCTAssertEqual(validate(version), .failure(.invalidJSON), version)
+        }
+        XCTAssertEqual(validate("2.0"), .failure(.unsupportedSchemaVersion(2)))
+    }
+
     private struct RawRejection {
         var label: String
         var payload: Data
@@ -327,14 +356,22 @@ final class CustomThemeValidationTests: XCTestCase {
             RawRejection(label: "editor array", payload: editorArray, expected: .invalidJSON),
             RawRejection(label: "light string", payload: lightString, expected: .invalidJSON),
             RawRejection(label: "deep nesting", payload: nested, expected: .invalidJSON),
+            RawRejection(
+                label: "int64 overflow schema",
+                payload: Data("{\"schemaVersion\":9223372036854775808,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}"
+                    .utf8),
+                expected: .invalidJSON
+            ),
         ]
     }
 
     private func validate(_ payload: Any) throws -> CustomThemeDocument {
         try CustomThemeValidation.validate(json(payload)).get()
     }
+}
 
-    private func base(
+private extension CustomThemeValidationTests {
+    func base(
         schema: Int = 1,
         id: String = "ink",
         name: String = "Ink",
@@ -364,7 +401,7 @@ final class CustomThemeValidationTests: XCTestCase {
         return root
     }
 
-    private func json(_ payload: Any) throws -> Data {
+    func json(_ payload: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: payload)
     }
 }

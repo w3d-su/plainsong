@@ -90,6 +90,44 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
         assertEdit(.format(.italic), from: #"\\*[[word]]*"#, to: #"\\[[word]]"#)
     }
 
+    func testItalicRoundTripsLiteralMultiplicationWithoutJoiningSeparateSpans() {
+        assertEdit(.format(.italic), from: "[[2 * 3]]", to: "*[[2 * 3]]*")
+        assertEdit(.format(.italic), from: "*[[2 * 3]]*", to: "[[2 * 3]]")
+        assertEdit(.format(.italic), from: "[[*2 * 3*]]", to: "[[2 * 3]]")
+        assertEdit(.format(.italic), from: "*[[甲　*　乙]]*", to: "[[甲　*　乙]]")
+        assertEdit(.format(.italic), from: "[[*a* and *b*]]", to: "*[[*a* and *b*]]*")
+    }
+
+    /// A selection can hold spans of the same marker. The second press must still take off what the
+    /// first one added, and a pair around a nested span is a pair.
+    func testAMarkerSwitchesOffAroundSpansOfTheSameMarker() {
+        let roundTrips: [(MarkdownFormattingCommand, [String])] = [
+            (.bold, ["[[This is **very** important]]", "**[[This is **very** important]]**"]),
+            (.bold, ["[[**a** and **b**]]", "**[[**a** and **b**]]**"]),
+            (.bold, ["**[[a** and **b]]**", "[[a** and **b]]"]),
+            (.italic, ["[[one *two* three]]", "*[[one *two* three]]*"]),
+            (.italic, ["[[*a* and *b*]]", "*[[*a* and *b*]]*"]),
+            (.italic, ["[[**a** and *b*]]", "*[[**a** and *b*]]*"]),
+            (.italic, ["[[*a* and **b**]]", "*[[*a* and **b**]]*"]),
+            (.italic, ["[[**a** and **b**]]", "*[[**a** and **b**]]*"]),
+            // The `**` around is bold, so Italic adds to it.
+            (.italic, ["**[[*a* and *b*]]**", "***[[*a* and *b*]]***"]),
+            (.italic, ["**[[**a** and *b*]]**", "***[[**a** and *b*]]***"]),
+            (.strikethrough, ["[[one ~~two~~ three]]", "~~[[one ~~two~~ three]]~~"]),
+            (.strikethrough, ["[[~~a~~ and ~~b~~]]", "~~[[~~a~~ and ~~b~~]]~~"]),
+            (.inlineCode, ["[[run `ls` now]]", "`[[run `ls` now]]`"]),
+            (.inlineCode, ["[[`a` and `b`]]", "`[[`a` and `b`]]`"]),
+        ]
+        for (command, states) in roundTrips {
+            assertEdit(.format(command), from: states[0], to: states[1])
+            assertEdit(.format(command), from: states[1], to: states[0])
+        }
+        assertEdit(.format(.bold), from: "[[**This is **very** important**]]", to: "[[This is **very** important]]")
+        assertEdit(.format(.bold), from: "[[**use `**` here**]]", to: "[[use `**` here]]")
+        assertEdit(.format(.italic), from: "[[*one *two* three*]]", to: "[[one *two* three]]")
+        assertEdit(.format(.italic), from: #"**[[*a* or \*b\*]]**"#, to: #"***[[*a* or \*b\*]]***"#)
+    }
+
     func testItalicOnASelectionOfTwoDifferentPairsKeepsTheBoldPair() {
         assertEdit(.format(.italic), from: "[[*a* and **word**]]", to: "*[[*a* and **word**]]*")
     }

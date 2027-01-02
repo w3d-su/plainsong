@@ -161,7 +161,7 @@ extension MarkdownTextViewCoordinator {
             operation,
             in: source,
             scope: scope,
-            fileKind: commandProxy?.currentFileKind() ?? .markdown
+            fileKind: commandProxy?.fileKind ?? .markdown
         )
         return .success(EditorLineBreakConversionPlan(
             conversion: conversion,

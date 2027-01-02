@@ -57,6 +57,19 @@ final class WorkspaceSearchContractTests: XCTestCase {
         XCTAssertNotEqual(precomposed.utf8ByteCount, decomposed.utf8ByteCount)
     }
 
+    /// Opening a result compares its fingerprint with the loaded text, which has no byte order mark.
+    func testFingerprintOfAFileWithAByteOrderMarkIsThatOfItsText() async throws {
+        let root = try makeTemporaryDirectory()
+        try Data("\u{FEFF}# needle\n".utf8).write(to: root.appendingPathComponent("post.md"))
+        let events = try await Self.collectEvents(
+            WorkspaceSearchService(), request: makeRequest(root: root, entries: [entry("post.md")])
+        )
+        let opened = try MarkdownFileStore().load(url: root.appendingPathComponent("post.md"))
+        XCTAssertEqual(
+            fileResults(in: events).map(\.contentFingerprint), [WorkspaceSearchContentFingerprint(text: opened.text)]
+        )
+    }
+
     func testEqualDiskAndOverlayTextProduceEqualFingerprints() async throws {
         let root = try makeTemporaryDirectory()
         let searchedText = "needle café 你好🙂"

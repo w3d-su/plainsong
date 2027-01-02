@@ -166,4 +166,46 @@ describe("preview scroll geometry index", () => {
     expect(index.lineAtTop(1310)).toBe(82);
     expect(reads - before).toBe(2);
   });
+
+  it("measures each edited anchor once, however many edits came before the lookup", () => {
+    anchor(1, 0);
+    const edited = anchor(2, 100);
+    anchor(3, 200);
+    expect(index.lineAtTop(250)).toBe(3);
+    for (let edit = 0; edit < 50; edit += 1) {
+      index.applyIncrementalPatch(2, 3, [edited], true, 0);
+    }
+    reads = 0;
+    expect(index.lineAtTop(150)).toBe(2);
+    expect(reads).toBeLessThan(6);
+    expect(index.positionAtTop(150)).toBe(2.5);
+  });
+
+  it("finds the anchors after an edit that grew, at the end of the page", () => {
+    anchor(1, 0);
+    const edited = anchor(2, 100);
+    const following = anchor(3, 200);
+    expect(index.lineAtTop(250)).toBe(3);
+    // Line 2 becomes three blocks, which move the last paragraph down to 400.
+    const inserted = [2, 4, 6].map((line, offset) => anchor(line, 100 + offset * 100));
+    edited.remove();
+    following.dataset.line = "8";
+    tops.set(following, 400);
+    index.applyIncrementalPatch(2, 3, inserted, true, 5);
+    expect(index.lineAtTop(450)).toBe(8);
+    expect(index.positionAtTop(350)).toBe(7);
+  });
+
+  it("finds the anchors between two edits that no lookup came between", () => {
+    const edits = [anchor(1, 0), anchor(3, 200)];
+    const between = anchor(2, 100);
+    expect(index.lineAtTop(250)).toBe(3);
+    // The first edit grows by 300 and the second keeps its height.
+    tops.set(between, 400);
+    tops.set(edits[1]!, 500);
+    const inserted = anchor(1, 300);
+    index.applyIncrementalPatch(1, 2, [edits[0]!, inserted], true, 0);
+    index.applyIncrementalPatch(3, 4, [edits[1]!], true, 0);
+    expect(index.lineAtTop(450)).toBe(2);
+  });
 });

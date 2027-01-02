@@ -39,6 +39,9 @@ extension MarkdownSTTextView {
             guard isEditable, !hasMarkedText() else { return false }
         case #selector(copy(_:)):
             guard isSelectable else { return false }
+        case Selector(("undo:")), Selector(("redo:")):
+            // STTextView keeps the marked range where it was, so the next key would edit other text.
+            return hasMarkedText() ? false : nil
         default:
             return nil
         }

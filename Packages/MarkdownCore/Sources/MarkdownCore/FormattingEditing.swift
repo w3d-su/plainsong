@@ -1,296 +1,216 @@
 import Foundation
 
+private typealias Edit = MarkdownTextEditingSupport
+
 enum FormattingEditing {
+    private static let inlineDelimiters: [MarkdownFormattingCommand: String] = [
+        .bold: "**", .italic: "*", .strikethrough: "~~", .inlineCode: "`",
+    ]
+
     static func apply(
-        _ command: MarkdownFormattingCommand,
-        to text: String,
-        selection: NSRange,
-        fileKind: FileKind
+        _ command: MarkdownFormattingCommand, to text: String, selection: NSRange, fileKind: FileKind
     ) -> MarkdownEditResult? {
+        if let delim = inlineDelimiters[command] { return toggleDelimiter(delim, in: text, selection: selection) }
         switch command {
-        case .bold:
-            toggleDelimiter("**", in: text, selection: selection)
-        case .italic:
-            toggleDelimiter("*", in: text, selection: selection)
-        case .strikethrough:
-            toggleDelimiter("~~", in: text, selection: selection)
-        case .inlineCode:
-            toggleDelimiter("`", in: text, selection: selection)
-        case .link:
-            toggleLink(in: text, selection: selection)
-        case let .heading(level):
-            toggleHeading(level: level, in: text, selection: selection)
-        case .paragraph:
-            stripHeading(in: text, selection: selection)
-        case .quote:
-            toggleQuote(in: text, selection: selection)
-        case .codeFence:
-            toggleCodeFence(in: text, selection: selection)
-        case .insertInlineMath:
-            MathEditing.insertInlineMath(in: text, selection: selection, fileKind: fileKind)
-        case .insertDisplayMath:
-            MathEditing.insertDisplayMath(in: text, selection: selection, fileKind: fileKind)
+        case .link: return toggleLink(in: text, selection: selection)
+        case let .heading(level): return (1 ... 6).contains(level) ? editHeadings(
+                level: level,
+                in: text,
+                selection: selection,
+                fileKind: fileKind
+            ) : nil
+        case .paragraph: return editHeadings(level: nil, in: text, selection: selection, fileKind: fileKind)
+        case .quote: return toggleQuote(in: text, selection: selection)
+        case .codeFence: return toggleCodeFence(in: text, selection: selection)
+        case .insertInlineMath: return MathEditing.insertInlineMath(in: text, selection: selection, fileKind: fileKind)
+        case .insertDisplayMath: return MathEditing.insertDisplayMath(
+                in: text,
+                selection: selection,
+                fileKind: fileKind
+            )
+        default: return nil
         }
     }
 
-    private static func toggleDelimiter(
-        _ delimiter: String,
-        in text: String,
-        selection: NSRange
-    ) -> MarkdownEditResult? {
-        let delimiterLength = MarkdownTextEditingSupport.utf16Length(delimiter)
-
-        if selection.length == 0 {
-            let replacement = delimiter + delimiter
-            return MarkdownTextEditingSupport.replacement(
-                range: selection,
-                string: replacement,
-                selection: NSRange(location: selection.location + delimiterLength, length: 0)
-            )
+    private static func toggleDelimiter(_ delim: String, in text: String, selection: NSRange) -> MarkdownEditResult? {
+        let dLen = (delim as NSString).length
+        guard selection.length > 0 else {
+            return MarkdownEditResult(selection, delim + delim, sel: NSRange(selection.location + dLen, 0))
         }
-
-        if selection.length >= delimiterLength * 2 {
-            let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-            if selected.hasPrefix(delimiter), selected.hasSuffix(delimiter),
-               EmphasisDelimiterRuns.isOwnPair(delimiter, inside: selection, in: text)
-            {
-                let innerLength = selection.length - delimiterLength * 2
-                let innerRange = NSRange(location: selection.location + delimiterLength, length: innerLength)
-                let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
-                return MarkdownTextEditingSupport.replacement(
-                    range: selection,
-                    string: inner,
-                    selection: NSRange(location: selection.location, length: innerLength)
+        let storage = text as NSString, selected = storage.substring(with: selection)
+        var holdsSeparateSpans = false
+        if selection.length >= dLen * 2, selected.hasPrefix(delim), selected.hasSuffix(delim) {
+            let inner = storage.slice(selection.location + dLen, selection.length - dLen * 2)
+            holdsSeparateSpans = EmphasisDelimiterRuns.holdsSeparateSpans(delim, in: selected)
+            if !holdsSeparateSpans, EmphasisDelimiterRuns.isOwnPair(delim, inside: selection, in: text) {
+                return MarkdownEditResult(
+                    selection,
+                    inner,
+                    sel: NSRange(selection.location, selection.length - dLen * 2)
                 )
             }
         }
-
-        let beforeLocation = selection.location - delimiterLength
-        let afterLocation = selection.location + selection.length
-        let hasOuterDelimiters = beforeLocation >= 0 &&
-            MarkdownTextEditingSupport.hasString(delimiter, at: beforeLocation, in: text) &&
-            MarkdownTextEditingSupport.hasString(delimiter, at: afterLocation, in: text) &&
-            EmphasisDelimiterRuns.isOwnPair(delimiter, around: selection, in: text)
-        if hasOuterDelimiters {
-            let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-            return MarkdownTextEditingSupport.replacement(
-                range: NSRange(location: beforeLocation, length: selection.length + delimiterLength * 2),
-                string: selected,
-                selection: NSRange(location: beforeLocation, length: selection.length)
-            )
+        let before = selection.location - dLen
+        if before >= 0, Edit.hasString(delim, at: before, in: storage),
+           Edit.hasString(delim, at: NSMaxRange(selection), in: storage),
+           EmphasisDelimiterRuns.isOwnPair(
+               delim, around: selection, in: text, holdsSeparateSpans: holdsSeparateSpans
+           )
+        {
+            return MarkdownEditResult(before, selection.length + dLen * 2, selected, sel: before, selection.length)
         }
-
-        let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-        let replacement = delimiter + selected + delimiter
-        return MarkdownTextEditingSupport.replacement(
-            range: selection,
-            string: replacement,
-            selection: NSRange(location: selection.location + delimiterLength, length: selection.length)
+        return MarkdownEditResult(
+            selection,
+            delim + selected + delim,
+            sel: NSRange(selection.location + dLen, selection.length)
         )
     }
 
     private static func toggleLink(in text: String, selection: NSRange) -> MarkdownEditResult? {
         guard selection.length > 0 else {
-            return MarkdownTextEditingSupport.replacement(
-                range: selection,
-                string: "[]()",
-                selection: NSRange(location: selection.location + 1, length: 0)
-            )
+            return MarkdownEditResult(selection, "[]()", sel: NSRange(selection.location + 1, 0))
         }
-
-        let selected = MarkdownTextEditingSupport.substring(selection, in: text)
+        let selected = (text as NSString).substring(with: selection)
         if let label = MarkdownLinkSelection.label(in: selected) {
-            return MarkdownTextEditingSupport.replacement(
-                range: selection,
-                string: label,
-                selection: NSRange(location: selection.location, length: MarkdownTextEditingSupport.utf16Length(label))
-            )
+            return MarkdownEditResult(selection, label, sel: NSRange(selection.location, (label as NSString).length))
         }
-
-        let replacement = "[\(selected)]()"
-        return MarkdownTextEditingSupport.replacement(
-            range: selection,
-            string: replacement,
-            selection: NSRange(
-                location: selection.location + MarkdownTextEditingSupport.utf16Length("[\(selected)]("),
-                length: 0
-            )
+        return MarkdownEditResult(
+            selection,
+            "[\(selected)]()",
+            sel: NSRange(selection.location + selection.length + 3, 0)
         )
     }
 
-    private static func toggleHeading(level: Int, in text: String, selection: NSRange) -> MarkdownEditResult? {
-        guard (1 ... 6).contains(level) else { return nil }
-        let line = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
-        let existing = headingPrefix(in: line.text)
-        let desiredPrefix = String(repeating: "#", count: level) + " "
-        let replacementPrefix = existing?.level == level ? "" : desiredPrefix
-        let replaceRange = NSRange(
-            location: line.range
-                .location +
-                (existing?.range.location ?? MarkdownTextEditingSupport.leadingWhitespaceLength(in: line.text)),
-            length: existing?.range.length ?? 0
+    private static func editHeadings(
+        level: Int?, in text: String, selection: NSRange, fileKind: FileKind
+    ) -> MarkdownEditResult? {
+        let lines = Edit.lines(overlapping: selection, in: text as NSString)
+        let desired = level.map { String(repeating: "#", count: $0) + " " } ?? ""
+        if lines.count == 1 {
+            let line = lines[0], existing = headingPrefix(in: line.text)
+            if level == nil, existing == nil { return nil }
+            let prefix = existing?.level == level ? "" : desired
+            let offset = existing?.range.location ?? Edit.leadingWhitespaceLength(in: line.text)
+            let range = NSRange(line.range.location + offset, existing?.range.length ?? 0)
+            let newLen = (prefix as NSString).length
+            return MarkdownEditResult(range, prefix, sel: mapped(selection, replacing: range, withLength: newLen))
+        }
+        guard let range = Edit.replacementRange(covering: lines) else { return nil }
+        // `# install` in a code block or in the frontmatter is a comment, not a heading.
+        let units = Array(text.utf16), textStart = MarkdownFenceScanner.frontmatterRange(in: text)?.length ?? 0
+        let codeLineEnds = MarkdownParagraphScanner.codeLineEnds(
+            in: units, from: max(textStart, units.first == 0xFEFF ? 1 : 0), fileKind: fileKind,
+            stopAfterUTF16: NSMaxRange(range)
         )
-        return MarkdownTextEditingSupport.replacement(
-            range: replaceRange,
-            string: replacementPrefix,
-            selection: mapped(
-                selection,
-                replacing: replaceRange,
-                withLength: MarkdownTextEditingSupport.utf16Length(replacementPrefix)
-            )
-        )
-    }
-
-    private static func stripHeading(in text: String, selection: NSRange) -> MarkdownEditResult? {
-        let line = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
-        guard let existing = headingPrefix(in: line.text) else { return nil }
-
-        let range = NSRange(location: line.range.location + existing.range.location, length: existing.range.length)
-        return MarkdownTextEditingSupport.replacement(
-            range: range,
-            string: "",
-            selection: mapped(selection, replacing: range, withLength: 0)
-        )
+        // Four columns in, `#` is code, or text of a list item or a footnote where `headingPrefix`
+        // would not find the marker again to take it off.
+        let isText = { (line: MarkdownLine) -> Bool in
+            line.range.location >= textStart && !codeLineEnds.contains(line.endLocation)
+                && !isIndentedFourColumns(line.text)
+        }
+        let stripAll = level == nil || lines.allSatisfy {
+            headingPrefix(in: $0.text)?.level == level || Edit.isBlank($0.text) || !isText($0)
+        }
+        var changed = false
+        let transformed = Edit.joinedLineText(lines, in: text) { line in
+            guard isText(line) else { return line.text }
+            let storage = line.text as NSString
+            if let existing = headingPrefix(in: line.text) {
+                changed = true
+                return storage.substring(to: existing.range.location) + (stripAll ? "" : desired)
+                    + storage.substring(from: NSMaxRange(existing.range))
+            }
+            guard !stripAll, !Edit.isBlank(line.text) else { return line.text }
+            changed = true
+            let indent = Edit.leadingWhitespaceLength(in: line.text)
+            return storage.substring(to: indent) + desired + storage.substring(from: indent)
+        }
+        guard changed else { return nil }
+        return MarkdownEditResult(range, transformed, sel: NSRange(range.location, (transformed as NSString).length))
     }
 
     private static func toggleQuote(in text: String, selection: NSRange) -> MarkdownEditResult? {
-        let lines = MarkdownTextEditingSupport.lines(overlapping: selection, in: text)
-        guard let replacementRange = MarkdownTextEditingSupport.replacementRange(covering: lines) else {
-            return nil
-        }
-
-        let marker = "> "
-        let allQuoted = lines
-            .allSatisfy { quotePrefixRange(in: $0.text) != nil || MarkdownTextEditingSupport.isBlank($0.text) }
-        let transformed = MarkdownTextEditingSupport.joinedLineText(lines, in: text) { line in
+        let lines = Edit.lines(overlapping: selection, in: text as NSString)
+        guard let range = Edit.replacementRange(covering: lines) else { return nil }
+        let allQuoted = lines.allSatisfy { quotePrefixRange(in: $0.text) != nil || Edit.isBlank($0.text) }
+        let transformed = Edit.joinedLineText(lines, in: text) { line in
             if allQuoted {
-                if let quoteRange = quotePrefixRange(in: line.text) {
-                    let storage = line.text as NSString
-                    return storage.substring(to: quoteRange.location) +
-                        storage.substring(from: quoteRange.location + quoteRange.length)
-                }
-                return line.text
+                guard let qr = quotePrefixRange(in: line.text) else { return line.text }
+                let storage = line.text as NSString
+                return storage.substring(to: qr.location) + storage.substring(from: NSMaxRange(qr))
             }
-
-            if MarkdownTextEditingSupport.isBlank(line.text) {
-                return line.text
-            }
-            return marker + line.text
+            return Edit.isBlank(line.text) ? line.text : "> \(line.text)"
         }
-
-        let original = MarkdownTextEditingSupport.substring(replacementRange, in: text)
+        let original = (text as NSString).substring(with: range)
         guard original != transformed else { return nil }
-
-        let newSelection: NSRange
+        var newSel = NSRange(selection.location + 2, 0)
         if selection.length > 0 {
-            newSelection = NSRange(location: replacementRange.location, length: transformed.utf16.count)
-        } else if let prefix = quotePrefixRange(in: original) {
-            let range = NSRange(location: replacementRange.location + prefix.location, length: prefix.length)
-            newSelection = mapped(selection, replacing: range, withLength: 0)
-        } else {
-            newSelection = NSRange(location: selection.location + marker.utf16.count, length: 0)
+            newSel = NSRange(range.location, (transformed as NSString).length)
+        } else if let quote = quotePrefixRange(in: original) {
+            newSel = mapped(selection, replacing: NSRange(range.location + quote.location, quote.length), withLength: 0)
         }
-        return MarkdownTextEditingSupport.replacement(
-            range: replacementRange,
-            string: transformed,
-            selection: newSelection
-        )
+        return MarkdownEditResult(range, transformed, sel: newSel)
     }
 
     private static func toggleCodeFence(in text: String, selection: NSRange) -> MarkdownEditResult? {
-        let firstLine = MarkdownTextEditingSupport.line(containing: selection.location, in: text)
+        let storage = text as NSString, firstLine = Edit.line(containing: selection.location, in: storage)
         // The line's own terminator, so CRLF and CR documents never gain mixed endings.
-        let newline = MarkdownTextEditingSupport.insertedLineTerminator(on: firstLine, in: text)
-        let opening = "```" + newline
-        let closing = newline + "```"
-        let selected = MarkdownTextEditingSupport.substring(selection, in: text)
-        let openingLength = MarkdownTextEditingSupport.utf16Length(opening)
-        let closingLength = MarkdownTextEditingSupport.utf16Length(closing)
-
-        if selection.length >= openingLength + closingLength, selected.hasPrefix(opening), selected.hasSuffix(closing) {
-            let innerRange = NSRange(
-                location: selection.location + openingLength,
-                length: selection.length - openingLength - closingLength
-            )
-            let inner = MarkdownTextEditingSupport.substring(innerRange, in: text)
-            return MarkdownTextEditingSupport.replacement(
-                range: selection,
-                string: inner,
-                selection: NSRange(location: selection.location, length: MarkdownTextEditingSupport.utf16Length(inner))
-            )
+        let nl = Edit.insertedLineTerminator(on: firstLine, in: text), nlLen = (nl as NSString).length
+        let selected = storage.substring(with: selection)
+        for term in [nl, "\r\n", "\n", "\r"] {
+            let openLen = 3 + (term as NSString).length
+            if selection.length >= openLen * 2, selected.hasPrefix("```\(term)"), selected.hasSuffix("\(term)```") {
+                let innerLen = selection.length - openLen * 2
+                return MarkdownEditResult(
+                    selection,
+                    storage.slice(selection.location + openLen, innerLen),
+                    sel: NSRange(selection.location, innerLen)
+                )
+            }
         }
-
-        // A fence is only a fence on a line of its own. Text before the selection on its
-        // line stays on a line above the opening fence and text after it moves below the
-        // closing fence. Otherwise backticks after text open nothing, and backticks
-        // followed by text open a fence with that text as its info string that never
-        // closes, turning the rest of the document into code. A selection that ends with
-        // a line break, as a triple-click selection does, already ends its last line, so
-        // the closing fence starts the next one. That fence still gets a line break of its
-        // own, or a blank line after the selection would become its line break and the
-        // document's final line break would vanish.
+        // A fence is only a fence on a line of its own: text before the selection stays above the opening
+        // fence and text after it moves below the closing one, or the fence would never open or close.
+        // A selection ending with a line break (triple-click) already ends its last line, so the closing
+        // fence starts the next one but keeps a line break of its own, preserving the blank or final line.
         let end = NSMaxRange(selection)
-        let endLine = MarkdownTextEditingSupport.line(containing: end, in: text)
         // UTF-16, because `hasSuffix("\n")` compares characters and `\r\n` is one.
-        let endsWithLineBreak = selected.utf16.last == 10 || selected.utf16.last == 13
-        let before = selection.location > firstLine.range.location ? newline : ""
-        let after = endsWithLineBreak || end < endLine.endLocation ? newline : ""
-        let replacement = before + opening + selected + (endsWithLineBreak ? "```" : closing) + after
-        return MarkdownTextEditingSupport.replacement(
-            range: selection,
-            string: replacement,
-            selection: NSRange(
-                location: selection.location + MarkdownTextEditingSupport.utf16Length(before) + openingLength,
-                length: selection.length
-            )
+        let endsWithBreak = selected.utf16.last == 10 || selected.utf16.last == 13
+        let before = selection.location > firstLine.range.location ? nl : ""
+        let after = endsWithBreak || end < Edit.line(containing: end, in: storage).endLocation ? nl : ""
+        return MarkdownEditResult(
+            selection,
+            "\(before)```\(nl)\(selected)\(endsWithBreak ? "" : nl)```\(after)",
+            sel: NSRange(selection.location + (before as NSString).length + 3 + nlLen, selection.length)
         )
     }
 
+    /// Carries both ends of `selection` across a replacement, so a selection that covers the
+    /// replaced prefix shrinks with it instead of running past the text.
+    private static func mapped(_ selection: NSRange, replacing range: NSRange, withLength newLen: Int) -> NSRange {
+        func map(_ off: Int) -> Int {
+            if off < range.location { return off }
+            return off >= NSMaxRange(range) ? off + newLen - range.length : range.location + newLen
+        }
+        let start = map(selection.location)
+        return NSRange(start, max(0, map(NSMaxRange(selection)) - start))
+    }
+
     private static func headingPrefix(in line: String) -> (level: Int, range: NSRange)? {
-        let storage = line as NSString
-        var index = 0
-        var leadingSpaces = 0
-        while index < storage.length, storage.character(at: index) == 32, leadingSpaces < 3 {
-            index += 1
-            leadingSpaces += 1
-        }
+        let units = Array(line.utf16), hashStart = min(3, units.prefix { $0 == 32 }.count)
+        let end: Int = units[hashStart...].firstIndex(where: { $0 != 35 }) ?? units.count
+        let level = end - hashStart
+        guard (1 ... 6).contains(level), end < units.count, units[end].isSpaceOrTab else { return nil }
+        return (level, NSRange(hashStart, level + 1))
+    }
 
-        let hashStart = index
-        while index < storage.length, storage.character(at: index) == 35 {
-            index += 1
-        }
-        let level = index - hashStart
-        guard (1 ... 6).contains(level),
-              index < storage.length,
-              storage.character(at: index) == 32
-        else {
-            return nil
-        }
-
-        return (level, NSRange(location: hashStart, length: level + 1))
+    private static func isIndentedFourColumns(_ line: String) -> Bool {
+        let indent = line.utf16.prefix(while: \.isSpaceOrTab)
+        return indent.count >= 4 || indent.contains(9)
     }
 
     private static func quotePrefixRange(in line: String) -> NSRange? {
-        let storage = line as NSString
-        var index = 0
-        while index < storage.length, storage.character(at: index) == 32 || storage.character(at: index) == 9 {
-            index += 1
-        }
-        guard index < storage.length, storage.character(at: index) == 62 else { return nil }
-        let hasFollowingSpace = index + 1 < storage.length && storage.character(at: index + 1) == 32
-        let length = hasFollowingSpace ? 2 : 1
-        return NSRange(location: index, length: length)
-    }
-
-    /// Carries both ends of `selection` across a replacement, so a selection that
-    /// covers the replaced prefix shrinks with it instead of running past the text.
-    private static func mapped(_ selection: NSRange, replacing range: NSRange, withLength newLength: Int) -> NSRange {
-        func map(_ offset: Int) -> Int {
-            if offset < range.location { return offset }
-            if offset >= NSMaxRange(range) { return offset + newLength - range.length }
-            return range.location + newLength
-        }
-        let start = map(selection.location)
-        return NSRange(location: start, length: max(0, map(NSMaxRange(selection)) - start))
+        let units = Array(line.utf16), idx = units.prefix(while: \.isSpaceOrTab).count
+        guard idx < units.count, units[idx] == 62 else { return nil }
+        return NSRange(idx, idx + 1 < units.count && units[idx + 1] == 32 ? 2 : 1)
     }
 }

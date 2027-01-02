@@ -80,7 +80,29 @@ final class RecentItemStoreTests: XCTestCase {
         XCTAssertEqual(stored.count, 2)
     }
 
-    private func makeFakeStore(defaults: UserDefaults, unresolvable: Set<URL>) -> RecentItemStore {
+    func testAFileRenamedOutsideTheAppIsListedOnce() throws {
+        let oldURL = URL(fileURLWithPath: "/tmp/old.md")
+        let newURL = URL(fileURLWithPath: "/tmp/new.md")
+        let otherURL = URL(fileURLWithPath: "/tmp/other.md")
+        for pairWasStored in [false, true] {
+            let (defaults, suiteName) = try makeDefaults()
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let before = makeFakeStore(defaults: defaults, unresolvable: [])
+            try before.save(otherURL)
+            try before.save(oldURL)
+            let store = makeFakeStore(defaults: defaults, unresolvable: [], renamed: [oldURL: newURL])
+
+            try (pairWasStored ? before : store).save(newURL)
+
+            XCTAssertEqual(try storedPaths(in: defaults).count, pairWasStored ? 3 : 2)
+            XCTAssertEqual(try store.restore().map(\.path), [newURL.path, otherURL.path])
+            XCTAssertEqual(try storedPaths(in: defaults), [newURL.path, otherURL.path])
+        }
+    }
+
+    private func makeFakeStore(
+        defaults: UserDefaults, unresolvable: Set<URL>, renamed: [URL: URL] = [:]
+    ) -> RecentItemStore {
         RecentItemStore(
             userDefaults: defaults,
             key: "recents",
@@ -88,7 +110,7 @@ final class RecentItemStoreTests: XCTestCase {
             resolveBookmark: { data in
                 let url = Self.fakeURL(from: data)
                 if unresolvable.contains(url) { throw CocoaError(.fileNoSuchFile) }
-                return .init(url: url, isStale: false)
+                return .init(url: renamed[url] ?? url, isStale: false)
             },
             makeBookmark: { Self.fakeBookmark(for: $0, generation: 1) }
         )

@@ -7,7 +7,12 @@ import XCTest
 final class SharedRootCountingScanner: WorkspaceDirectoryScanning, @unchecked Sendable {
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
+    private var failsNextScan = false
     let gate = SharedRootScanGate()
+
+    func failNextScan() {
+        lock.withLock { failsNextScan = true }
+    }
 
     func count(_ root: URL) -> Int {
         lock.withLock { counts[root.resolvingSymlinksInPath().path, default: 0] }
@@ -18,8 +23,13 @@ final class SharedRootCountingScanner: WorkspaceDirectoryScanning, @unchecked Se
     }
 
     func snapshotCapture(root: URL, pruning: WorkspaceScanPruning) async throws -> WorkspaceDirectorySnapshotCapture {
-        lock.withLock { counts[root.resolvingSymlinksInPath().path, default: 0] += 1 }
+        let fails = lock.withLock {
+            counts[root.resolvingSymlinksInPath().path, default: 0] += 1
+            defer { failsNextScan = false }
+            return failsNextScan
+        }
         await gate.waitIfHeld()
+        if fails { throw CocoaError(.fileReadUnknown) }
         return try await WorkspaceDirectoryScanner().snapshotCapture(root: root, pruning: pruning)
     }
 }

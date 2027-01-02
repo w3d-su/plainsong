@@ -43,6 +43,14 @@ final class ExactSourceTextTests: XCTestCase {
         }
     }
 
+    func testNativeCopyKeepsAByteOrderMarkInsideTheDocument() throws {
+        let body = String(repeating: "plain ascii line\n", count: 400)
+        for text in ["\u{FEFF}" + body, body + "a\u{FEFF}b" + body, body + "\u{FEFF}\u{FEFF}" + body + "中"] {
+            let units = Array(text.utf16)
+            try Self.assertNativeCopy(of: Self.storageString(units), matches: units)
+        }
+    }
+
     func testLineIndexScansAFullChunkOfNewlines() {
         let storage = NSTextStorage(string: String(repeating: "\n", count: 16384) + "🧪\n")
         XCTAssertEqual(SourceLineIndex(utf16: storage.mutableString).lineStarts, Array(0 ... 16384) + [16387])

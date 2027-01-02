@@ -45,23 +45,25 @@ SWIFTLINT_VERSION := 0.65.1
 SWIFTFORMAT_MACOS_ZIP_SHA256 := e82e224325cbd3403fc7b68caf6c917926dc106de3af875fca4b87e3c4634038
 SWIFTFORMAT_LINUX_ZIP_SHA256 := 819aea026e1c630f46b234ed84481e56d9eb3cfe7024cd51b1af55169c8e13bb
 
-ifeq ($(shell uname),Darwin)
-SWIFTFORMAT_ASSET := swiftformat.zip
-SWIFTFORMAT_BINARY_IN_ZIP := swiftformat
-SWIFTFORMAT_ZIP_SHA256 := $(SWIFTFORMAT_MACOS_ZIP_SHA256)
-else
-SWIFTFORMAT_ASSET := swiftformat_linux.zip
-SWIFTFORMAT_BINARY_IN_ZIP := swiftformat_linux
-SWIFTFORMAT_ZIP_SHA256 := $(SWIFTFORMAT_LINUX_ZIP_SHA256)
-endif
+# Keep tool discovery lazy. Non-format targets, including recursive makes, must not
+# execute SwiftFormat or inspect the host platform just because make read this file.
+# The cache variables are assigned through eval on the first format-related
+# recipe expansion and remain compatible with GNU make 3.81.
+define resolve-swiftformat
+$(if $(SWIFTFORMAT_RESOLVED),,$(eval SWIFTFORMAT_RESOLVED := 1)$(eval SWIFTFORMAT_VALUE := $(shell if [ "$$(swiftformat --version 2>/dev/null)" = "$(SWIFTFORMAT_VERSION)" ]; then printf swiftformat; else printf '.tools/swiftformat-$(SWIFTFORMAT_VERSION)'; fi)))
+$(SWIFTFORMAT_VALUE)
+endef
+SWIFTFORMAT = $(strip $(call resolve-swiftformat))
 
-ifeq ($(shell swiftformat --version 2>/dev/null),$(SWIFTFORMAT_VERSION))
-SWIFTFORMAT := swiftformat
-else
-SWIFTFORMAT := .tools/swiftformat-$(SWIFTFORMAT_VERSION)
-endif
+define resolve-swiftformat-platform
+$(if $(SWIFTFORMAT_PLATFORM_RESOLVED),,$(eval SWIFTFORMAT_PLATFORM_RESOLVED := 1)$(eval SWIFTFORMAT_OS := $(shell uname))$(if $(filter Darwin,$(SWIFTFORMAT_OS)),$(eval SWIFTFORMAT_ASSET_VALUE := swiftformat.zip)$(eval SWIFTFORMAT_BINARY_IN_ZIP_VALUE := swiftformat)$(eval SWIFTFORMAT_ZIP_SHA256_VALUE := $(SWIFTFORMAT_MACOS_ZIP_SHA256)),$(eval SWIFTFORMAT_ASSET_VALUE := swiftformat_linux.zip)$(eval SWIFTFORMAT_BINARY_IN_ZIP_VALUE := swiftformat_linux)$(eval SWIFTFORMAT_ZIP_SHA256_VALUE := $(SWIFTFORMAT_LINUX_ZIP_SHA256))))
+$(if $(filter asset,$1),$(SWIFTFORMAT_ASSET_VALUE),$(if $(filter binary,$1),$(SWIFTFORMAT_BINARY_IN_ZIP_VALUE),$(SWIFTFORMAT_ZIP_SHA256_VALUE)))
+endef
+SWIFTFORMAT_ASSET = $(strip $(call resolve-swiftformat-platform,asset))
+SWIFTFORMAT_BINARY_IN_ZIP = $(strip $(call resolve-swiftformat-platform,binary))
+SWIFTFORMAT_ZIP_SHA256 = $(strip $(call resolve-swiftformat-platform,sha256))
 
-.PHONY: bootstrap generate build test test-packages test-packages-tooling test-packages-sandbox test-hosted test-hosted-local-env test-hosted-build test-hosted-shard test-preview test-f2-tooling format lint lint-style check-preview-layering preview-bundle diff-check release clean swiftformat-pin swiftlint-version-check
+.PHONY: bootstrap generate build test verify test-packages test-packages-tooling test-packages-sandbox test-hosted test-hosted-local-env test-hosted-build test-hosted-shard test-preview test-preview-typecheck test-f2-tooling test-plan test-changed test-watch test-fast test-method diff-check format lint lint-style check-preview-layering preview-bundle release clean swiftformat-pin swiftlint-version-check
 
 # Downloads the pinned release binary unless PATH already has an exact match.
 # Verifies the zip against the pinned SHA-256 and the extracted binary's
@@ -134,12 +136,29 @@ test-parallel: test
 test-packages-parallel: test-packages
 
 # CI runs these groups as parallel jobs (.github/workflows/ci.yml); locally
-# `make test` still runs all of them in sequence.
+# `make test` keeps the same three stages in one serialized entry point.
 test: test-packages test-hosted test-preview
 
-# Local edit loop. TEST_BASE adds committed changes since the merge base.
-# TEST_FILE selects one file instead. Keep CI and the complete suite independent.
-.PHONY: test-plan test-changed test-watch
+# Review gate for local Mac changes. This is the one command to run before handing
+# work to Claude or opening a PR. It keeps formatting non-mutating by using lint,
+# checks the preview TypeScript and committed bundle, then verifies whitespace.
+verify:
+	+$(MAKE) diff-check
+	+$(MAKE) test-ci-tooling
+	+$(MAKE) test-ios-tooling
+	+$(MAKE) test-preview-typecheck
+	+$(MAKE) lint
+	+$(MAKE) check-preview-bundle
+	+$(MAKE) test
+
+# TypeScript is intentionally separate from Vitest because a type error can leave
+# runtime tests green while the shipped preview still fails to compile.
+test-preview-typecheck:
+	cd preview-src && npm run typecheck
+
+# Local edit loop. The selector maps changed files to their owning package,
+# hosted bundle or preview tests. Use TEST_FILE for one area and TEST_BASE to
+# include committed changes since a local ref.
 test-plan:
 	@python3 -B Scripts/local_tests.py --plan
 
@@ -148,6 +167,24 @@ test-changed:
 
 test-watch:
 	@python3 -B Scripts/local_tests.py --watch
+
+# Fastest local entry point. Keep TEST_FILE/TEST_BASE for the focused selector,
+# or pass TEST_METHOD with a full XCTest identifier to skip the rest of its class.
+test-fast:
+	@if [ -n "$(TEST_METHOD)" ]; then \
+		$(MAKE) test-method TEST_METHOD="$(TEST_METHOD)"; \
+	else \
+		$(MAKE) test-changed; \
+	fi
+
+# Example: make test-method TEST_METHOD=PlainsongTests/EditorFindHostedGateTests/testHostedFindBarRolesAreObservable
+test-method:
+	@test -n "$(TEST_METHOD)" || { echo "usage: make test-method TEST_METHOD=Bundle/Class/testMethod" >&2; exit 2; }
+	@case "$(TEST_METHOD)" in \
+		PlainsongTests/*|PerformanceTests/*|PlainsongUITests/*) ;; \
+		*) echo "error: TEST_METHOD must name a macOS hosted XCTest bundle" >&2; exit 2 ;; \
+	esac
+	+$(MAKE) test-hosted XCODE_TEST_TARGETS="$(TEST_METHOD)"
 
 diff-check:
 	DIFF_BASE="$(DIFF_BASE)" python3 -B Scripts/check-diff-whitespace.py
@@ -197,7 +234,7 @@ define newline
 
 endef
 test-packages-lane-%:
-	@test -n "$(TEST_LANE_$*)" || { echo "error: unknown test package lane '$*'" >&2; exit 2; }
+	@test -n "$(strip $(TEST_LANE_$*))" || { echo "error: unknown test package lane '$*'" >&2; exit 2; }
 	$(foreach step,$(TEST_LANE_$*),$(MAKE) $(step)$(newline))
 
 # A package that no lane tests would be built and never run.
@@ -231,8 +268,12 @@ test-packages-sandbox:
 	Scripts/check-export-sandbox-root.sh $(SANDBOX_PROBE_ARGS)
 	Scripts/check-single-file-save-sandbox.sh $(SANDBOX_PROBE_ARGS)
 
-# XCODE_TEST_TARGETS="PlainsongTests" (space-separated bundle names) runs a subset.
+# XCODE_TEST_TARGETS="PlainsongTests" (space-separated bundle, class or method
+# identifiers) runs a subset. Incremental generation avoids a full XcodeGen rewrite
+# on repeated local hosted-test runs when the project inputs are unchanged.
+test-hosted: export PLAINSONG_INCREMENTAL_PROJECT = 1
 test-hosted: test-hosted-local-env generate
+
 # TEST_RUNNER_ vars are forwarded by xcodebuild into the xctest process env,
 # which does not inherit the shell env; without this, PerformanceTests'
 # isContinuousIntegration check never sees CI and hosted-runner WebKit timing
@@ -251,6 +292,7 @@ test-hosted-local-env:
 
 # CI's two halves of test-hosted: one job builds every bundle, and each shard runs
 # XCODE_TEST_TARGETS minus XCODE_SKIP_TESTS from those products, without the project.
+test-hosted-build: export PLAINSONG_INCREMENTAL_PROJECT = 1
 test-hosted-build: generate
 	@test -z "$(XCODE_TEST_TARGETS)" || { echo "error: unset XCODE_TEST_TARGETS for hosted build" >&2; exit 2; }
 	XCODE_TEST_PHASE=build XCODE_DERIVED_DATA="$(XCODE_DERIVED_DATA)" XCODE_ARTIFACT_DIR="$(XCODE_ARTIFACT_DIR)" \

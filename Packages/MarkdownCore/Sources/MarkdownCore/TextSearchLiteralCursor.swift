@@ -1,221 +1,179 @@
 internal import SourceTextBuffers
 import Foundation
 
-enum TextSearchASCIIFastPath {
-    static func supportsMixedText(_ text: String, caseSensitive: Bool) -> Bool {
-        text.unicodeScalars.allSatisfy { scalar in
-            scalar.value < 0x80 || isTransparentSymbol(scalar, caseSensitive: caseSensitive)
-        }
-    }
-
-    private static func isTransparentSymbol(
-        _ scalar: Unicode.Scalar,
-        caseSensitive: Bool
-    ) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .otherSymbol:
-            break
-        default:
-            return false
-        }
-        guard !scalar.properties.isDefaultIgnorableCodePoint else { return false }
-
-        let source = String(scalar)
-        let comparable = caseSensitive
-            ? source.decomposedStringWithCanonicalMapping
-            : source.folding(options: [.caseInsensitive], locale: nil)
-            .decomposedStringWithCompatibilityMapping
-        return !comparable.isEmpty
-            && comparable.unicodeScalars.allSatisfy { $0.value >= 0x80 }
-    }
-}
-
 struct TextSearchLiteralCursor {
-    private enum Backend {
-        case foundation
-        case ascii(TextSearchASCIILiteralCursor)
-    }
+    private enum Backend { case kmp(KMPCursor), foundation }
 
-    private let storage: NSString
-    private let pattern: String
-    private let options: NSString.CompareOptions
+    let isPureASCII: Bool, utf16Units: [UInt16]?
+    private let storage: NSString, pattern: String, options: NSString.CompareOptions
     private var backend: Backend
 
     init(
-        text: String,
-        storage: NSString,
-        pattern: String,
-        caseSensitive: Bool,
-        wholeWord: Bool,
-        instrumentation: TextSearchInstrumentation?
+        text: String, storage: NSString, pattern: String,
+        caseSensitive: Bool, wholeWord: Bool, instrumentation: TextSearchInstrumentation?
     ) {
         self.storage = storage
         self.pattern = pattern
         options = caseSensitive ? [] : [.caseInsensitive]
         let asciiPattern = pattern.utf8.allSatisfy { $0 < 0x80 }
-        let isASCII = asciiPattern && text.utf8.withContiguousStorageIfAvailable {
+        isPureASCII = text.utf8.withContiguousStorageIfAvailable {
             plainsong_is_ascii($0.baseAddress, $0.count)
         } == true
-        if asciiPattern, isASCII || TextSearchASCIIFastPath.supportsMixedText(text, caseSensitive: caseSensitive) {
-            backend = .ascii(
-                TextSearchASCIILiteralCursor(
-                    asciiSource: isASCII ? text : nil,
-                    storage: storage,
-                    pattern: pattern,
-                    caseSensitive: caseSensitive,
-                    wholeWord: wholeWord,
-                    instrumentation: instrumentation
-                )
-            )
-        } else {
-            backend = .foundation
+        if asciiPattern, isPureASCII {
+            utf16Units = nil
+            backend = .kmp(KMPCursor(
+                storage: .ascii(text), pattern: Array(pattern.utf16), asciiFold: !caseSensitive,
+                rejectTrailingCombining: false, prefilterASCIIWholeWord: wholeWord, instrumentation: instrumentation
+            ))
+            return
         }
+        let len = storage.length
+        var units = [UInt16](repeating: 0, count: len)
+        storage.getCharacters(&units, range: NSRange(0, len))
+        utf16Units = units
+        let patUnits = Array(pattern.utf16)
+        let srcFlags = units.withUnsafeBufferPointer { plainsong_classify_utf16($0.baseAddress, $0.count) }
+        let combined = srcFlags | patUnits
+            .withUnsafeBufferPointer { plainsong_classify_utf16($0.baseAddress, $0.count) }
+        var useKMP = false, rejectCombining = false, prefilterWord = false
+        if asciiPattern, Self.supportsMixedASCII(text, caseSensitive: caseSensitive) {
+            useKMP = true
+            prefilterWord = wholeWord
+        } else if caseSensitive {
+            let formA = (combined & UInt32(PLAINSONG_UTF16_SAFE_NFC_SENSITIVE)) == 0
+            let formB = (combined & UInt32(PLAINSONG_UTF16_DECOMPOSABLE_OR_SPECIAL)) == 0
+                && (combined & UInt32(PLAINSONG_UTF16_ADJACENT_COMBINING)) == 0
+            if formA || formB {
+                rejectCombining = formB && (srcFlags & UInt32(PLAINSONG_UTF16_COMBINING_0300)) != 0
+                // Foundation finds a letter only without a following accent, but a digit with one too.
+                useKMP = !(rejectCombining && pattern.utf8.contains { $0 >= 0x30 && $0 <= 0x39 })
+            }
+        } else if (combined & UInt32(PLAINSONG_UTF16_SAFE_CJK_INSENSITIVE)) == 0 { useKMP = true }
+        backend = useKMP ? .kmp(KMPCursor(
+            storage: .utf16(units), pattern: patUnits, asciiFold: !caseSensitive,
+            rejectTrailingCombining: rejectCombining, prefilterASCIIWholeWord: prefilterWord,
+            instrumentation: instrumentation
+        )) : .foundation
     }
 
     mutating func next(minimumLocation: Int) -> NSRange? {
         switch backend {
+        case var .kmp(cursor):
+            backend = .foundation
+            defer { backend = .kmp(cursor) }
+            return cursor.next(minimumLocation: minimumLocation)
         case .foundation:
-            return nextFoundationMatch(from: minimumLocation)
-        case var .ascii(cursor):
-            let match = cursor.next(minimumLocation: minimumLocation)
-            backend = .ascii(cursor)
-            return match
+            let found = storage.range(
+                of: pattern,
+                options: options,
+                range: NSRange(minimumLocation, storage.length - minimumLocation)
+            )
+            return found.location == NSNotFound ? nil : found
         }
     }
 
-    private func nextFoundationMatch(from location: Int) -> NSRange? {
-        let searchRange = NSRange(location: location, length: storage.length - location)
-        let found = storage.range(of: pattern, options: options, range: searchRange)
-        return found.location == NSNotFound ? nil : found
+    private static func supportsMixedASCII(_ text: String, caseSensitive: Bool) -> Bool {
+        text.unicodeScalars.allSatisfy { scalar in
+            guard scalar.value >= 0x80 else { return true }
+            guard scalar.properties.generalCategory == .otherSymbol,
+                  !scalar.properties.isDefaultIgnorableCodePoint else { return false }
+            let src = String(scalar)
+            let folded = caseSensitive
+                ? src.decomposedStringWithCanonicalMapping
+                : src.folding(options: [.caseInsensitive], locale: nil).decomposedStringWithCompatibilityMapping
+            return !folded.isEmpty && folded.unicodeScalars.allSatisfy { $0.value >= 0x80 }
+        }
     }
 }
 
-private struct TextSearchASCIILiteralCursor {
-    let asciiSource: String?
-    let storage: NSString
-    let pattern: [UInt16]
-    let prefixTable: [Int]
-    let caseSensitive: Bool
-    let wholeWord: Bool
-    let instrumentation: TextSearchInstrumentation?
+private struct KMPCursor {
+    enum Source { case ascii(String), utf16([UInt16]) }
 
-    private var sourceLocation = 0
-    private var matchedLength = 0
+    let storage: Source, pattern: [UInt16], prefixTable: [Int]
+    let asciiFold: Bool, rejectTrailingCombining: Bool, prefilterASCIIWholeWord: Bool
+    let instrumentation: TextSearchInstrumentation?
+    private var sourceLocation = 0, matchedLength = 0
 
     init(
-        asciiSource: String?,
-        storage: NSString,
-        pattern: String,
-        caseSensitive: Bool,
-        wholeWord: Bool,
-        instrumentation: TextSearchInstrumentation?
+        storage: Source, pattern: [UInt16], asciiFold: Bool,
+        rejectTrailingCombining: Bool, prefilterASCIIWholeWord: Bool, instrumentation: TextSearchInstrumentation?
     ) {
-        self.asciiSource = asciiSource
         self.storage = storage
-        self.caseSensitive = caseSensitive
-        self.wholeWord = wholeWord
+        self.asciiFold = asciiFold
+        self.rejectTrailingCombining = rejectTrailingCombining
+        self.prefilterASCIIWholeWord = prefilterASCIIWholeWord
         self.instrumentation = instrumentation
-        let units = pattern.utf16.map { Self.fold($0, caseSensitive: caseSensitive) }
-        self.pattern = units
-        prefixTable = Self.makePrefixTable(for: units)
+        let folded = asciiFold ? pattern.map(\.asciiLowercased) : pattern
+        self.pattern = folded
+        var table = Array(repeating: 0, count: folded.count), pref = 0
+        for idx in 1 ..< folded.count {
+            while pref > 0, folded[idx] != folded[pref] {
+                pref = table[pref - 1]
+            }
+            if folded[idx] == folded[pref] {
+                pref += 1
+                table[idx] = pref
+            }
+        }
+        prefixTable = table
     }
 
     mutating func next(minimumLocation: Int) -> NSRange? {
-        guard !pattern.isEmpty else { return nil }
-
-        if let asciiSource, let result = asciiSource.utf8.withContiguousStorageIfAvailable({
-            nextASCII(in: $0, minimumLocation: minimumLocation)
-        }) {
-            return result
+        if minimumLocation >= sourceLocation {
+            sourceLocation = minimumLocation
+            matchedLength = 0
         }
-        var unitsVisited = 0
-        while sourceLocation < storage.length {
-            let sourceUnit = Self.fold(
-                storage.character(at: sourceLocation),
-                caseSensitive: caseSensitive
-            )
-            while matchedLength > 0, sourceUnit != pattern[matchedLength] {
-                matchedLength = prefixTable[matchedLength - 1]
-            }
-            if sourceUnit == pattern[matchedLength] {
-                matchedLength += 1
-            }
-            sourceLocation += 1
-            unitsVisited += 1
-
-            guard matchedLength == pattern.count else { continue }
-            let match = NSRange(location: sourceLocation - pattern.count, length: pattern.count)
-            matchedLength = prefixTable[matchedLength - 1]
-            if match.location >= minimumLocation, isEligible(match) {
-                instrumentation?.recordLiteralVisit(
-                    sourceLength: unitsVisited,
-                    keyLength: unitsVisited
-                )
-                return match
-            }
-        }
-
-        instrumentation?.recordLiteralVisit(sourceLength: unitsVisited, keyLength: unitsVisited)
-        return nil
-    }
-
-    private mutating func nextASCII(in bytes: UnsafeBufferPointer<UInt8>, minimumLocation: Int) -> NSRange? {
-        let initialLocation = sourceLocation
+        let initial = sourceLocation
         defer {
-            let visited = sourceLocation - initialLocation
+            let visited = sourceLocation - initial
             instrumentation?.recordLiteralVisit(sourceLength: visited, keyLength: visited)
         }
-        while sourceLocation < bytes.count {
-            let location = plainsong_next_ascii_match(
-                bytes.baseAddress, bytes.count, pattern, pattern.count, prefixTable, caseSensitive,
-                &sourceLocation, &matchedLength
-            )
-            guard location >= 0 else { break }
-            let match = NSRange(location: location, length: pattern.count)
-            guard location >= minimumLocation else { continue }
-            if wholeWord {
-                if location > 0, Self.isASCIIWord(UInt16(bytes[location - 1])) { continue }
-                let end = NSMaxRange(match)
-                if end < bytes.count, Self.isASCIIWord(UInt16(bytes[end])) { continue }
+        return pattern.withUnsafeBufferPointer { pat in
+            prefixTable.withUnsafeBufferPointer { pref in
+                switch storage {
+                case let .ascii(text):
+                    text.utf8.withContiguousStorageIfAvailable { bytes in
+                        scan(
+                            count: bytes.count, patLen: pat.count, minLoc: minimumLocation,
+                            unitAt: { UInt16(bytes[$0]) },
+                            nextMatch: {
+                                plainsong_next_ascii_match(
+                                    bytes.baseAddress, bytes.count, pat.baseAddress, pat.count,
+                                    pref.baseAddress, !asciiFold, &sourceLocation, &matchedLength
+                                )
+                            }
+                        )
+                    } ?? nil
+                case let .utf16(units):
+                    units.withUnsafeBufferPointer { buf in
+                        scan(
+                            count: buf.count, patLen: pat.count, minLoc: minimumLocation,
+                            unitAt: { buf[$0] },
+                            nextMatch: {
+                                plainsong_next_utf16_kmp(
+                                    buf.baseAddress, buf.count, pat.baseAddress, pat.count,
+                                    pref.baseAddress, asciiFold, rejectTrailingCombining,
+                                    &sourceLocation, &matchedLength
+                                )
+                            }
+                        )
+                    }
+                }
             }
-            return match
+        }
+    }
+
+    private func scan(count: Int, patLen: Int, minLoc: Int, unitAt: (Int) -> UInt16, nextMatch: () -> Int) -> NSRange? {
+        while sourceLocation < count {
+            let loc = nextMatch()
+            guard loc >= 0 else { return nil }
+            guard loc >= minLoc else { continue }
+            if prefilterASCIIWholeWord {
+                if loc > 0, TextSearchWordBoundary.isASCIIWord(unitAt(loc - 1)) { continue }
+                if loc + patLen < count, TextSearchWordBoundary.isASCIIWord(unitAt(loc + patLen)) { continue }
+            }
+            return NSRange(loc, patLen)
         }
         return nil
-    }
-
-    private func isEligible(_ range: NSRange) -> Bool {
-        guard wholeWord else { return true }
-        let before = range.location - 1
-        let after = NSMaxRange(range)
-        return (before < 0 || !Self.isASCIIWord(storage.character(at: before)))
-            && (after >= storage.length || !Self.isASCIIWord(storage.character(at: after)))
-    }
-
-    private static func makePrefixTable(for pattern: [UInt16]) -> [Int] {
-        guard !pattern.isEmpty else { return [] }
-        var table = Array(repeating: 0, count: pattern.count)
-        var prefixLength = 0
-        for index in 1 ..< pattern.count {
-            while prefixLength > 0, pattern[index] != pattern[prefixLength] {
-                prefixLength = table[prefixLength - 1]
-            }
-            if pattern[index] == pattern[prefixLength] {
-                prefixLength += 1
-                table[index] = prefixLength
-            }
-        }
-        return table
-    }
-
-    private static func fold(_ unit: UInt16, caseSensitive: Bool) -> UInt16 {
-        guard !caseSensitive, unit >= 65, unit <= 90 else { return unit }
-        return unit + 32
-    }
-
-    private static func isASCIIWord(_ unit: UInt16) -> Bool {
-        (unit >= 48 && unit <= 57)
-            || (unit >= 65 && unit <= 90)
-            || (unit >= 97 && unit <= 122)
-            || unit == 95
     }
 }

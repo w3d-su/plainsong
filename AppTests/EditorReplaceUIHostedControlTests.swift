@@ -257,11 +257,4 @@ extension EditorFindHostedGateTests {
             }
         #endif
     }
-
-    /// An owned AppKit status label in `window`.
-    func label(_ identifier: String, in window: NSWindow) -> NSTextField? {
-        firstDescendant(of: NSTextField.self, in: window.contentView) {
-            $0.accessibilityIdentifier() == identifier && !$0.isEditable
-        }
-    }
 }

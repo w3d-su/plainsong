@@ -25,6 +25,8 @@ final class ScriptedFilePort: IOSDocumentFilePort {
     var canWrite = true
     var openFailure: IOSDocumentFailure?
     var blockOpen = false
+    var noticeAfterOpen: IOSDocumentFileEvent?
+    var afterOpen: (@MainActor () -> Void)?
     /// Parks `create` after it writes, before it returns, like a provider notice racing it.
     var blockCreate = false
     var createExisting = false
@@ -69,7 +71,11 @@ final class ScriptedFilePort: IOSDocumentFilePort {
         if let openFailure {
             throw openFailure
         }
-        return IOSDocumentFileOpenResult(data: openedData, canWrite: canWrite)
+        let result = IOSDocumentFileOpenResult(data: openedData, canWrite: canWrite)
+        // Both run as soon as the store gives up the main actor after this returns.
+        if let noticeAfterOpen { Task { @MainActor in emit(noticeAfterOpen) } }
+        if let afterOpen { Task { @MainActor in afterOpen() } }
+        return result
     }
 
     func create(snapshot: Data) async throws {
@@ -301,13 +307,37 @@ final class ScriptedCoordinator: IOSCoordinatedFileAccess, @unchecked Sendable {
 final class ScriptedRecovery: IOSRecoveryPersisting, @unchecked Sendable {
     private let stateLock = NSLock()
     private var failNext = false
+    private var parksWrites = false
+    private var parked: [CheckedContinuation<Void, Never>] = []
     private var records: [UUID: IOSRecoveryRecord] = [:]
+
+    var parkedWrites: Int {
+        stateLock.withLock { parked.count }
+    }
 
     func setFailNext(_ fail: Bool) async {
         stateLock.withLock { failNext = fail }
     }
 
+    /// Parks each write until `releaseWrite`, so a test decides the order in which they end.
+    func setParksWrites(_ parks: Bool) {
+        stateLock.withLock { parksWrites = parks }
+    }
+
+    func releaseWrite(_ index: Int, fails: Bool) {
+        let gate = stateLock.withLock {
+            failNext = fails
+            return parked.remove(at: index)
+        }
+        gate.resume()
+    }
+
     func persist(_ record: IOSRecoveryRecord) async throws -> IOSRecoveryReceipt {
+        if stateLock.withLock({ parksWrites }) {
+            await withCheckedContinuation { gate in
+                stateLock.withLock { parked.append(gate) }
+            }
+        }
         let shouldFail = stateLock.withLock {
             let shouldFail = failNext
             if shouldFail {

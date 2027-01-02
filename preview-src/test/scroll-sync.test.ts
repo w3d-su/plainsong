@@ -49,9 +49,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function render(text: string) {
+async function render(text: string, renderID = 1) {
   const payload: RenderPayload = {
-    renderID: 1, version: 0, text, fileKind: "md", assetRootID: "root", baseDir: null,
+    renderID, version: 0, text, fileKind: "md", assetRootID: "root", baseDir: null,
     theme: "light", allowRemoteImages: false, lineBreaks: "standard",
   };
   window.PlainsongBridge.receive({ name: "render", payload });
@@ -156,6 +156,28 @@ describe("preview scroll sync across reflow", () => {
     await new Promise((resolve) => setTimeout(resolve, 120));
     resize(400);
     expect(scrollY).toBe(100 * 30 + 30 - 12);
+  });
+
+  it.each([
+    ["below", (text: string) => `${text}\n\nAdded one\n\nAdded two\n\nAdded three`],
+    ["above", (text: string) => `Added one\n\nAdded two\n\nAdded three\n\n${text}`],
+    ["below, with a footnote", (text: string) => `${text}\n\nCall[^1]\n\n[^1]: Note`],
+  ])("keeps the line at the top across a reflow after lines were added %s", async (_, edit) => {
+    await render(paragraphs);
+    scrollY = 100 * 20 - 12;
+    window.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(messages.some((message) => message.name === "previewScrolled")).toBe(true));
+    messages.length = 0;
+    await render(edit(paragraphs), 2);
+    expect(scrollY).toBe(100 * 20 - 12);
+    vi.mocked(window.scrollTo).mockClear();
+
+    // The width changes without moving any block, then with every block twice as tall.
+    resize(585);
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    lineHeight = 40;
+    resize(300);
+    expect(scrollY).toBe(100 * 40 - 12);
   });
 
   it("reports the first source line when the user scrolls back to the start", async () => {

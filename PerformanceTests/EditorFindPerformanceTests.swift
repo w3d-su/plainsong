@@ -112,6 +112,8 @@ extension EditorFindPerformanceTests {
         label: String
     ) async throws -> EditorFindPerformanceSupport.TimedSession {
         let controller = appState.editorFindHost.controller
+        // A pattern that Find already has skips the debounce, and the frozen budgets include it.
+        controller.setQuery(nil)
         let baselineCompletedCount = controller.completedMatchCount
         let observation = installCompletionObservation(
             on: appState,
@@ -127,6 +129,7 @@ extension EditorFindPerformanceTests {
         await fulfillment(of: [observation.expectation], timeout: 10)
 
         let result = try XCTUnwrap(observation.result(), "\(label) did not record a session")
+        XCTAssertGreaterThanOrEqual(result.elapsedMilliseconds, 150, "\(label) skipped the debounce")
         assertSession(result, matches: scenario, label: label)
         return result
     }

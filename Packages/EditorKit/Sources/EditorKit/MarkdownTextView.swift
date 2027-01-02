@@ -3,12 +3,7 @@ import MarkdownCore
 import STTextView
 import SwiftUI
 
-/// STTextView wrapper with a String-only typing hot path.
-///
-/// Per-keystroke work must never convert the whole document between
-/// String/NSAttributedString/AttributedString — that bridging caused visible lag on
-/// 1 MB documents. Plain `String` flows through `text`; styling arrives separately
-/// (and rarely) via `styledText` and is applied in place.
+/// STTextView wrapper with a String-only typing hot path and direct coordinator highlighting.
 struct MarkdownTextView: NSViewRepresentable {
     typealias Coordinator = MarkdownTextViewCoordinator
 
@@ -16,55 +11,40 @@ struct MarkdownTextView: NSViewRepresentable {
     @Binding private var text: String
     @Binding private var selection: NSRange?
 
-    private let styledText: HighlightedText?
-    private let showsLineNumbers: Bool
-    private let editorTheme: MarkdownEditorTheme
-    private let syntaxTheme: MarkdownSyntaxTheme
-    private let focusRequestID: Int
+    private let styledText: HighlightedText?, showsLineNumbers: Bool
+    private let editorTheme: MarkdownEditorTheme, syntaxTheme: MarkdownSyntaxTheme, focusRequestID: Int
     let documentIdentity: EditorDocumentIdentity?
     private let documentBindingID: EditorDocumentBindingID?
     private let onDocumentBindingLifecycle: ((EditorDocumentBindingLifecycleEvent) -> Void)?
     private let documentSourceContract: EditorDocumentSourceContract?
     private let navigationCommand: EditorNavigationCommand?
     let findMatchHighlight: EditorFindMatchHighlightRequest?
-    private let font: NSFont
-    private let lineHeightMultiple: CGFloat
-    private let scrollProxy: EditorScrollProxy?
-    private let commandProxy: EditorCommandProxy?
+    private let font: NSFont, lineHeightMultiple: CGFloat, scrollProxy: EditorScrollProxy?
+    private var commandProxy: EditorCommandProxy?
     private let completionWorkspace: CompletionWorkspace
-    private let imageAssetInserter: EditorImageAssetInserter?
-    private let imageAssetContextID: String?
+    private let imageAssetInserter: EditorImageAssetInserter?, imageAssetContextID: String?
     private let isWYSIWYGZeroWidthFoldingEnabled: Bool
     private let imageThumbnailPresentationConfiguration: EditorImageThumbnailConfiguration?
     private let onWYSIWYGMechanismFailure: ((String) -> Void)?
-    private let onVisibleRangeChange: (NSRange) -> Void
-    private let onReconciledSourcePresentationInvalidated: (() -> Int)?
+    private let onVisibleRangeChange: (NSRange) -> Void, onReconciledInvalidated: (() -> Int)?
+    private let highlightConfiguration: EditorHighlightConfiguration?, publishesSelectionBinding: Bool
 
     init(
-        text: Binding<String>,
-        styledText: HighlightedText?,
-        selection: Binding<NSRange?>,
-        showsLineNumbers: Bool,
-        editorTheme: MarkdownEditorTheme = .standard,
-        syntaxTheme: MarkdownSyntaxTheme? = nil,
-        focusRequestID: Int = 0,
-        documentIdentity: EditorDocumentIdentity? = nil,
-        documentBindingID: EditorDocumentBindingID? = nil,
+        text: Binding<String>, styledText: HighlightedText?, selection: Binding<NSRange?>, showsLineNumbers: Bool,
+        editorTheme: MarkdownEditorTheme = .standard, syntaxTheme: MarkdownSyntaxTheme? = nil, focusRequestID: Int = 0,
+        documentIdentity: EditorDocumentIdentity? = nil, documentBindingID: EditorDocumentBindingID? = nil,
         onDocumentBindingLifecycle: ((EditorDocumentBindingLifecycleEvent) -> Void)? = nil,
         documentSourceContract: EditorDocumentSourceContract? = nil,
-        navigationCommand: EditorNavigationCommand? = nil,
-        findMatchHighlight: EditorFindMatchHighlightRequest? = nil,
-        scrollProxy: EditorScrollProxy? = nil,
-        commandProxy: EditorCommandProxy? = nil,
+        navigationCommand: EditorNavigationCommand? = nil, findMatchHighlight: EditorFindMatchHighlightRequest? = nil,
+        scrollProxy: EditorScrollProxy? = nil, commandProxy: EditorCommandProxy? = nil,
         completionWorkspace: CompletionWorkspace = .empty,
-        imageAssetInserter: EditorImageAssetInserter? = nil,
-        imageAssetContextID: String? = nil,
+        imageAssetInserter: EditorImageAssetInserter? = nil, imageAssetContextID: String? = nil,
         isWYSIWYGZeroWidthFoldingEnabled: Bool = false,
         imageThumbnailPresentationConfiguration: EditorImageThumbnailConfiguration? = nil,
         onWYSIWYGMechanismFailure: ((String) -> Void)? = nil,
-        onReconciledSourcePresentationInvalidated: (() -> Int)? = nil,
-        font: NSFont = MarkdownSyntaxHighlighter.defaultFont,
-        lineHeightMultiple: CGFloat = 1.25,
+        onReconciledSourcePresentationInvalidated reconciledInvalidated: (() -> Int)? = nil,
+        highlightConfiguration: EditorHighlightConfiguration? = nil, publishesSelectionBinding: Bool = true,
+        font: NSFont = MarkdownSyntaxHighlighter.defaultFont, lineHeightMultiple: CGFloat = 1.25,
         onVisibleRangeChange: @escaping (NSRange) -> Void = { _ in }
     ) {
         _text = text
@@ -72,7 +52,7 @@ struct MarkdownTextView: NSViewRepresentable {
         self.styledText = styledText
         self.showsLineNumbers = showsLineNumbers
         self.editorTheme = editorTheme
-        self.syntaxTheme = syntaxTheme ?? MarkdownSyntaxTheme.builtIn(editorTheme)
+        self.syntaxTheme = syntaxTheme ?? .builtIn(editorTheme)
         self.focusRequestID = focusRequestID
         self.documentIdentity = documentIdentity
         self.documentBindingID = documentBindingID
@@ -88,34 +68,42 @@ struct MarkdownTextView: NSViewRepresentable {
         self.isWYSIWYGZeroWidthFoldingEnabled = isWYSIWYGZeroWidthFoldingEnabled
         self.imageThumbnailPresentationConfiguration = imageThumbnailPresentationConfiguration
         self.onWYSIWYGMechanismFailure = onWYSIWYGMechanismFailure
-        self.onReconciledSourcePresentationInvalidated = onReconciledSourcePresentationInvalidated
+        onReconciledInvalidated = reconciledInvalidated
+        self.highlightConfiguration = highlightConfiguration
+        self.publishesSelectionBinding = publishesSelectionBinding
         self.font = font
         self.lineHeightMultiple = lineHeightMultiple
         self.onVisibleRangeChange = onVisibleRangeChange
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = MarkdownSTTextView.scrollableTextView()
-        guard let textView = scrollView.documentView as? MarkdownSTTextView else {
-            assertionFailure("Expected MarkdownSTTextView.scrollableTextView() to contain a MarkdownSTTextView")
-            return scrollView
-        }
+    func withCommandProxy(_ proxy: EditorCommandProxy) -> Self {
+        var copy = self
+        copy.commandProxy = proxy
+        return copy
+    }
 
-        context.coordinator.beginRepresentableUpdate()
-        defer { context.coordinator.endRepresentableUpdate() }
-        context.coordinator.isUpdating = true
-        textView.textDelegate = context.coordinator
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = MarkdownSTTextView.scrollableTextView()
+        guard let textView = scroll.documentView as? MarkdownSTTextView else {
+            assertionFailure("Expected MarkdownSTTextView")
+            return scroll
+        }
+        let coord = context.coordinator
+        coord.beginRepresentableUpdate()
+        defer { coord.endRepresentableUpdate() }
+        coord.liveTextView = textView
+        coord.publishesSelectionBinding = publishesSelectionBinding
+        coord.isUpdating = true
+        textView.textDelegate = coord
         textView.highlightSelectedLine = true
         textView.isHorizontallyResizable = false
         textView.textSelection = NSRange()
         textView.font = font
         applyEditorChrome(to: textView)
-
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.setParagraphStyle(.default)
-        paragraphStyle.lineHeightMultiple = lineHeightMultiple
-        textView.defaultParagraphStyle = paragraphStyle
-
+        let para = NSMutableParagraphStyle()
+        para.setParagraphStyle(.default)
+        para.lineHeightMultiple = lineHeightMultiple
+        textView.defaultParagraphStyle = para
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -123,272 +111,65 @@ struct MarkdownTextView: NSViewRepresentable {
         textView.isEditable = isEnabled
         textView.isSelectable = isEnabled
         textView.setAccessibilityIdentifier(EditorAccessibility.textViewIdentifier)
-
-        // First install only: no presentation exists yet, so there is nothing to
-        // discard. Every later whole-source assignment goes through `assignWholeSource`.
         textView.text = text
-        context.coordinator.isUpdating = false
-        let candidate = prepareCoordinatorInputs(context.coordinator, for: textView)
-        let installation = context.coordinator.finishDocumentTransition(candidate, in: textView)
-        context.coordinator.attachFocusHandler(to: textView)
-        if installation != nil {
-            // Keep initial construction behavior distinct from representable updates:
-            // deferred retries use the update completion path below, while first render
-            // must not introduce a new styling or selection pass.
-            updateNonDocumentCoordinatorInputs(context.coordinator, for: textView)
-            applyWYSIWYGMechanismState(to: textView)
-            updateImageThumbnailConfiguration(context.coordinator, for: textView)
-            context.coordinator.attachPasteAndDragHandlers(to: textView)
-            context.coordinator.attachVisibleRangeReporter(onVisibleRangeChange, to: textView)
-            context.coordinator.focusIfNeeded(focusRequestID, textView: textView)
-            context.coordinator.applyPendingNavigationIfPossible(in: textView)
+        coord.isUpdating = false
+        let candidate = prepareCoordinatorInputs(coord, for: textView)
+        coord.attachFocusHandler(to: textView)
+        if coord.finishDocumentTransition(candidate, in: textView) {
+            attachCommonInputs(coord, for: textView)
+            coord.configureDirectHighlighting(
+                highlightConfiguration, documentIdentity: documentIdentity, didAssignWholeSource: true, in: textView
+            )
+            coord.focusIfNeeded(focusRequestID, textView: textView)
+            coord.applyPendingNavigationIfPossible(in: textView)
         }
-
-        return scrollView
+        return scroll
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         updateRepresentedTextView(scrollView, coordinator: context.coordinator)
     }
 
+    /// The editor takes exactly the size its pane proposes and reads nothing from its text,
+    /// so its size never follows content (R17). The workspace window has no minimum size:
+    /// without this, SwiftUI's default sizing on macOS 15 kept the scroll view at an
+    /// earlier, taller height when the window shrank, pushing Preview and the status bar
+    /// out of the window. An unspecified dimension (an ideal-size query) keeps the default.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: NSScrollView, context _: Context) -> CGSize? {
+        proposal.width.flatMap { width in proposal.height.map { CGSize(width: width, height: $0) } }
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        if let tv = scrollView.documentView as? MarkdownSTTextView { coordinator.teardown(textView: tv) }
+    }
+
     /// Shared implementation kept internal so coordinator-reuse regressions exercise
     /// the same ordering as `NSViewRepresentable.updateNSView`.
-    func updateRepresentedTextView(
-        _ scrollView: NSScrollView,
-        coordinator: Coordinator
-    ) {
-        guard let textView = scrollView.documentView as? MarkdownSTTextView else {
-            assertionFailure("Expected MarkdownTextView to update a MarkdownSTTextView-backed scroll view")
+    func updateRepresentedTextView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        guard let tv = scrollView.documentView as? MarkdownSTTextView else {
+            assertionFailure("Expected MarkdownSTTextView")
             return
         }
-
         coordinator.beginRepresentableUpdate()
         defer { coordinator.endRepresentableUpdate() }
-        // A composition or a pending image can defer installation of the next
-        // document. Revoking input must take effect on the current one immediately.
-        if !isEnabled, textView.isEditable {
-            textView.isEditable = false
+        // A composition or a pending image can defer installation of the next document.
+        // Revoking input must take effect on the current one immediately.
+        if !isEnabled, tv.isEditable { tv.isEditable = false }
+        coordinator.liveTextView = tv
+        coordinator.publishesSelectionBinding = publishesSelectionBinding
+        let candidate = prepareCoordinatorInputs(coordinator, for: tv)
+        coordinator.attachFocusHandler(to: tv)
+        let canAssign = !coordinator.canProveCurrentInstalledSource(for: candidate)
+            && !coordinator.hasPendingWriterLease && !coordinator.isUserEditing && !tv.hasMarkedText()
+        let didAssign = canAssign && !coordinator.nativeTextMatches(tv, candidate.sourceText, recordingFor: candidate)
+        if didAssign {
+            coordinator.assignWholeSource(candidate.sourceText, to: tv)
+            coordinator.preparedNativeSourceGeneration = candidate.generation
         }
-        let candidate = prepareCoordinatorInputs(coordinator, for: textView)
-        coordinator.attachFocusHandler(to: textView)
-
-        applyIncomingTextIfNeeded(candidate, to: textView, coordinator: coordinator)
-
-        let installation = coordinator.finishDocumentTransition(candidate, in: textView)
-
-        if installation != nil {
-            completeDocumentInstallation(
-                candidate,
-                in: textView,
-                coordinator: coordinator
-            )
-        } else {
-            // A theme change must recolor even when marked text defers document installation.
-            applyEditorChrome(to: textView)
-        }
+        if coordinator.finishDocumentTransition(candidate, in: tv) {
+            completeDocumentInstallation(candidate, didAssignWholeSource: didAssign, in: tv, coordinator: coordinator)
+        } else { applyEditorChrome(to: tv) }
         coordinator.isUserEditing = false
-        // No unconditional needsLayout/needsDisplay here: forcing a relayout pass on
-        // every SwiftUI update (i.e. every keystroke) is wasted work — text and
-        // attribute edits already invalidate exactly what changed.
-    }
-
-    private func applyIncomingTextIfNeeded(
-        _ candidate: EditorDocumentTransitionCandidate,
-        to textView: MarkdownSTTextView,
-        coordinator: Coordinator
-    ) {
-        guard !coordinator.canProveCurrentInstalledSource(for: candidate),
-              !coordinator.hasPendingWriterLease,
-              !coordinator.isUserEditing,
-              !textView.hasMarkedText()
-        else {
-            return
-        }
-
-        guard !coordinator.nativeTextMatches(
-            textView,
-            candidate.sourceText,
-            recordingFor: candidate
-        ) else {
-            return
-        }
-
-        coordinator.assignWholeSource(candidate.sourceText, to: textView)
-        coordinator.notePreparedNativeSource(candidate)
-    }
-
-    private func prepareCoordinatorInputs(
-        _ coordinator: Coordinator,
-        for textView: MarkdownSTTextView
-    ) -> EditorDocumentTransitionCandidate {
-        coordinator.setDeferredDocumentTransitionInstallationHandler { [self] coordinator, candidate, textView in
-            completeDocumentInstallation(
-                candidate,
-                in: textView,
-                coordinator: coordinator
-            )
-        }
-        return coordinator.prepareDocumentTransition(
-            text: $text,
-            selection: $selection,
-            documentIdentity: documentIdentity,
-            documentBindingID: documentBindingID,
-            onDocumentBindingLifecycle: onDocumentBindingLifecycle,
-            documentSourceContract: documentSourceContract,
-            navigationCommand: navigationCommand,
-            in: textView
-        )
-    }
-
-    private func completeDocumentInstallation(
-        _ candidate: EditorDocumentTransitionCandidate,
-        in textView: MarkdownSTTextView,
-        coordinator: Coordinator
-    ) {
-        updateNonDocumentCoordinatorInputs(coordinator, for: textView)
-        coordinator.attachPasteAndDragHandlers(to: textView)
-        coordinator.attachVisibleRangeReporter(onVisibleRangeChange, to: textView)
-        applyWYSIWYGMechanismState(to: textView)
-        updateImageThumbnailConfiguration(coordinator, for: textView)
-        coordinator.focusIfNeeded(focusRequestID, textView: textView)
-        let didApplyStyledText = applyStyledTextIfNeeded(to: textView, coordinator: coordinator)
-        if didApplyStyledText, let styledText {
-            // Markers are preserved across highlight setAttributes; only force a rewrite
-            // when the plan/outcomes change (handled inside the presentation controller).
-            coordinator.applyImageThumbnailPresentation(
-                foldPlan: styledText.foldPlan,
-                in: textView,
-                forceReapply: false
-            )
-        }
-        // After styled text: the highlight pass preserves existing find decoration, but a
-        // changed request must still replace it. Applying here keeps decoration and syntax
-        // attributes in one ordering instead of racing them.
-        applyFindMatchHighlightIfNeeded(coordinator, to: textView)
-
-        let shouldApplySelection = candidate.requestedSelection.map { proposedSelection in
-            !textView.hasMarkedText()
-                && textView.textSelection != proposedSelection
-        } ?? false
-
-        if shouldApplySelection, let selection = candidate.requestedSelection {
-            let textLength = Self.textStorage(of: textView)?.length ?? 0
-            textView.textSelection = selection.clamped(toLength: textLength)
-        }
-
-        if textView.isEditable != isEnabled {
-            textView.isEditable = isEnabled
-        }
-        if textView.isSelectable != isEnabled {
-            textView.isSelectable = isEnabled
-        }
-        if textView.font.fontName != font.fontName || textView.font.pointSize != font.pointSize {
-            textView.font = font
-        }
-        applyEditorChrome(to: textView)
-        coordinator.applyPendingNavigationIfPossible(in: textView)
-        coordinator.isUserEditing = false
-    }
-
-    private func updateNonDocumentCoordinatorInputs(_ coordinator: Coordinator, for textView: MarkdownSTTextView) {
-        coordinator.invalidateReconciledPresentation = onReconciledSourcePresentationInvalidated
-        coordinator.attachScrollProxy(scrollProxy, to: textView)
-        coordinator.attachCommandProxy(commandProxy, to: textView)
-        coordinator.updateCompletionWorkspace(completionWorkspace)
-        coordinator.updateImageAssetInserter(imageAssetInserter)
-        coordinator.updateImageAssetContextID(imageAssetContextID)
-    }
-
-    private func applyWYSIWYGMechanismState(to textView: MarkdownSTTextView) {
-        let didApply = textView.setWYSIWYGZeroWidthFoldingEnabled(isWYSIWYGZeroWidthFoldingEnabled)
-        guard isWYSIWYGZeroWidthFoldingEnabled, !didApply else {
-            return
-        }
-
-        onWYSIWYGMechanismFailure?("TextKit 2 content storage was unavailable for WYSIWYG folding")
-    }
-
-    /// Applies the debounced highlight as an in-place attribute pass: the caret, IME
-    /// state, and scroll position survive because the characters never change. Stale
-    /// styling (the text moved on) is dropped — a newer revision is already scheduled.
-    @discardableResult
-    private func applyStyledTextIfNeeded(to textView: STTextView, coordinator: Coordinator) -> Bool {
-        guard let styledText,
-              styledText.revision != coordinator.lastAppliedHighlightRevision,
-              coordinator.canApplyHighlightRevision(styledText.revision),
-              !coordinator.isUserEditing,
-              !textView.hasMarkedText()
-        else {
-            return false
-        }
-
-        coordinator.isUpdating = true
-        let didApply = Self.applyHighlightedText(styledText, to: textView)
-        if didApply {
-            coordinator.lastAppliedHighlightRevision = styledText.revision
-            coordinator.lastAppliedHighlightFoldPlan = styledText.foldPlan
-        }
-        coordinator.isUpdating = false
-        return didApply
-    }
-
-    @MainActor
-    @discardableResult
-    static func applyHighlightedText(_ styledText: HighlightedText, to textView: STTextView) -> Bool {
-        applyHighlightedTextPreservingPresentationMarkers(styledText, to: textView)
-    }
-
-    @MainActor
-    static func textStorage(of textView: STTextView) -> NSTextStorage? {
-        (textView.textContentManager as? NSTextContentStorage)?.textStorage
-    }
-
-    @MainActor
-    static func visibleTextRange(of textView: STTextView) -> NSRange? {
-        guard let textStorage = textStorage(of: textView) else {
-            return nil
-        }
-
-        let textLength = textStorage.length
-        guard textLength > 0 else {
-            return NSRange(location: 0, length: 0)
-        }
-
-        let layoutManager = textView.textLayoutManager
-        let contentManager = textView.textContentManager
-        guard let viewportRange = layoutManager.textViewportLayoutController.viewportRange else {
-            return textView.selectedRange().clamped(toLength: textLength)
-        }
-
-        let documentStart = contentManager.documentRange.location
-        let start = contentManager.offset(from: documentStart, to: viewportRange.location)
-        let end = contentManager.offset(from: documentStart, to: viewportRange.endLocation)
-        guard start != NSNotFound, end != NSNotFound else {
-            return textView.selectedRange().clamped(toLength: textLength)
-        }
-
-        return NSRange(
-            location: min(start, end),
-            length: max(0, end - start)
-        ).clamped(toLength: textLength)
-    }
-
-    /// Cheap length check first; the full comparison only runs when lengths match.
-    @MainActor
-    static func plainTextMatches(_ textView: STTextView, _ candidate: String) -> Bool {
-        guard let textStorage = textStorage(of: textView) else {
-            return false
-        }
-        return ExactSourceText.matches(storage: textStorage.mutableString, source: candidate)
-    }
-
-    func applyEditorChrome(to textView: MarkdownSTTextView) {
-        EditorSyntaxThemeChrome.apply(
-            syntaxTheme,
-            showsLineNumbers: showsLineNumbers,
-            font: font,
-            to: textView
-        )
     }
 
     func makeCoordinator() -> Coordinator {
@@ -396,16 +177,135 @@ struct MarkdownTextView: NSViewRepresentable {
     }
 }
 
-private extension MarkdownTextView {
-    func updateImageThumbnailConfiguration(
-        _ coordinator: Coordinator,
-        for textView: MarkdownSTTextView
-    ) {
-        coordinator.updateImageThumbnailPresentationConfiguration(
-            imageThumbnailPresentationConfiguration,
-            documentIdentity: documentIdentity,
-            isPresentationEnabled: isWYSIWYGZeroWidthFoldingEnabled,
-            in: textView
+@MainActor
+extension MarkdownTextView {
+    static func textStorage(of textView: STTextView) -> NSTextStorage? {
+        (textView.textContentManager as? NSTextContentStorage)?.textStorage
+    }
+
+    static func visibleTextRange(of textView: STTextView) -> NSRange? {
+        guard let storage = textStorage(of: textView) else { return nil }
+        let len = storage.length
+        guard len > 0 else { return NSRange(0, 0) }
+        let cm = textView.textContentManager
+        guard let vp = textView.textLayoutManager.textViewportLayoutController.viewportRange else {
+            return textView.selectedRange().clamped(toLength: len)
+        }
+        let doc = cm.documentRange.location
+        let lo = cm.offset(from: doc, to: vp.location), hi = cm.offset(from: doc, to: vp.endLocation)
+        guard lo != NSNotFound, hi != NSNotFound else { return textView.selectedRange().clamped(toLength: len) }
+        return NSRange(min(lo, hi), max(0, hi - lo)).clamped(toLength: len)
+    }
+
+    /// Cheap length check first; the full comparison only runs when lengths match.
+    static func plainTextMatches(_ textView: STTextView, _ candidate: String) -> Bool {
+        textStorage(of: textView).map { ExactSourceText.matches(storage: $0.mutableString, source: candidate) } ?? false
+    }
+
+    func applyEditorChrome(to textView: MarkdownSTTextView) {
+        let th = syntaxTheme
+        if textView.backgroundColor != th.backgroundColor { textView.backgroundColor = th.backgroundColor }
+        if textView.insertionPointColor != th.caretColor { textView.insertionPointColor = th.caretColor }
+        if textView.editorSelectionColor != th.selectionColor { textView.editorSelectionColor = th.selectionColor }
+        textView.setLineNumberGutterStyle(.init(showing: showsLineNumbers, syntaxTheme: th, font: font))
+    }
+
+    private func prepareCoordinatorInputs(
+        _ coordinator: Coordinator, for textView: MarkdownSTTextView
+    ) -> EditorDocumentTransitionCandidate {
+        coordinator.deferredInstallationHandler = { [self] coord, cand, didAssign, tv in
+            completeDocumentInstallation(cand, didAssignWholeSource: didAssign, in: tv, coordinator: coord)
+        }
+        return coordinator.prepareDocumentTransition(
+            text: $text, selection: $selection, documentIdentity: documentIdentity,
+            documentBindingID: documentBindingID, onDocumentBindingLifecycle: onDocumentBindingLifecycle,
+            documentSourceContract: documentSourceContract, navigationCommand: navigationCommand, in: textView
         )
+    }
+
+    private func attachCommonInputs(_ coord: Coordinator, for tv: MarkdownSTTextView) {
+        coord.invalidateReconciledPresentation = onReconciledInvalidated
+        coord.attachScrollProxy(scrollProxy, to: tv)
+        coord.attachCommandProxy(commandProxy, to: tv)
+        coord.updateCompletionWorkspace(completionWorkspace)
+        coord.updateImageAssetInserter(imageAssetInserter)
+        coord.updateImageAssetContextID(imageAssetContextID)
+        if !tv.setWYSIWYGZeroWidthFoldingEnabled(isWYSIWYGZeroWidthFoldingEnabled), isWYSIWYGZeroWidthFoldingEnabled {
+            onWYSIWYGMechanismFailure?("TextKit 2 content storage was unavailable for WYSIWYG folding")
+        }
+        coord.updateImageThumbnailPresentationConfiguration(
+            imageThumbnailPresentationConfiguration, documentIdentity: documentIdentity,
+            isPresentationEnabled: isWYSIWYGZeroWidthFoldingEnabled, in: tv
+        )
+        coord.attachPasteAndDragHandlers(to: tv)
+        coord.attachVisibleRangeReporter(onVisibleRangeChange, to: tv)
+    }
+
+    private func completeDocumentInstallation(
+        _ candidate: EditorDocumentTransitionCandidate, didAssignWholeSource: Bool,
+        in tv: MarkdownSTTextView, coordinator coord: Coordinator
+    ) {
+        attachCommonInputs(coord, for: tv)
+        coord.focusIfNeeded(focusRequestID, textView: tv)
+        if tv.isEditable != isEnabled { tv.isEditable = isEnabled }
+        if tv.isSelectable != isEnabled { tv.isSelectable = isEnabled }
+        if tv.font.fontName != font.fontName || tv.font.pointSize != font.pointSize {
+            coord.isUpdating = true
+            tv.font = font
+            coord.isUpdating = false
+        }
+        applyEditorChrome(to: tv)
+        if let styled = styledText, styled.revision != coord.lastAppliedHighlightRevision,
+           coord.canApplyHighlightRevision(styled.revision), !coord.isUserEditing, !tv.hasMarkedText()
+        {
+            coord.isUpdating = true
+            let ok = Self.applyHighlightedText(styled, to: tv, previousFoldPlan: coord.lastAppliedHighlightFoldPlan)
+            if ok {
+                coord.lastAppliedHighlightRevision = styled.revision
+                coord.lastAppliedHighlightFoldPlan = styled.foldPlan
+            }
+            coord.isUpdating = false
+            if ok { coord.applyImageThumbnailPresentation(foldPlan: styled.foldPlan, in: tv, forceReapply: false) }
+        }
+        coord.configureDirectHighlighting(
+            highlightConfiguration, documentIdentity: documentIdentity, didAssignWholeSource: didAssignWholeSource,
+            in: tv
+        )
+        applyFindMatchHighlightIfNeeded(coord, to: tv)
+        if let proposed = candidate.requestedSelection, !tv.hasMarkedText(), tv.textSelection != proposed {
+            tv.textSelection = proposed.clamped(toLength: Self.textStorage(of: tv)?.length ?? 0)
+        }
+        coord.applyPendingNavigationIfPossible(in: tv)
+        coord.isUserEditing = false
+    }
+
+    /// Applies find-match decoration when the request, or the document it belongs to, changed (F8).
+    ///
+    /// A `nil` request must still reach `apply` when something is currently decorated — that is
+    /// how closing the find bar clears its highlight. Bookkeeping therefore may only be
+    /// forgotten on a real document identity change, never on an ordinary update.
+    func applyFindMatchHighlightIfNeeded(_ coord: Coordinator, to textView: MarkdownSTTextView) {
+        guard let storage = Self.textStorage(of: textView) else { return }
+        coord.trackFindHighlightEdits(in: storage)
+        let hl = EditorFindMatchHighlight.self, docChanged = coord.appliedFindHighlightDocument != documentIdentity
+        let vis = coord.lastVisibleTextRange, mat = coord.appliedFindMatchHighlightMaterialisation
+        let leftWindow = findMatchHighlight != nil
+            && (vis.flatMap { cur in mat.map { !hl.range($0, contains: cur) } } ?? (mat == nil))
+        guard docChanged || coord.appliedFindMatchHighlight != findMatchHighlight || leftWindow else { return }
+        let prev = EditorFindMatchHighlight.PreviousHighlightState(
+            request: docChanged ? nil : coord.appliedFindMatchHighlight,
+            decoratedSpan: coord.appliedFindMatchHighlightSpan, materialisation: docChanged ? nil : mat
+        )
+        coord.appliedFindMatchHighlightSpan = hl.apply(
+            findMatchHighlight,
+            previous: prev,
+            visibleRange: vis,
+            to: storage
+        )
+        coord.appliedFindMatchHighlightMaterialisation = findMatchHighlight == nil
+            ? nil : hl.materialisationRange(for: vis, storageLength: storage.length)
+        coord.appliedFindMatchHighlight = findMatchHighlight
+        coord.appliedFindHighlightDocument = documentIdentity
+        textView.needsDisplay = true
     }
 }

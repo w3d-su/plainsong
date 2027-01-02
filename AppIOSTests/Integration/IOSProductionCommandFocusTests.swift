@@ -154,6 +154,25 @@ final class IOSProductionCommandFocusTests: XCTestCase {
         XCTAssertFalse(textView.isFirstResponder)
     }
 
+    /// No conflict is open, so the request is refused and no sheet reports a dismissal.
+    func testRefusedConflictCopyLeavesTheSourceEditable() throws {
+        let fixture = IOSConflictCopyFixture()
+        defer { fixture.stop() }
+        let runtime = try IOSProductionRuntime(
+            controller: fixture.controller, editor: IOSSourceEditorController(), preview: PreviewController(),
+            currentGrant: { nil }, refreshWorkspace: {}, openPickedURL: { _, _ in }, shutdown: { true },
+            conflictCopy: fixture.copy
+        )
+        defer {
+            runtime.stopObserving()
+            runtime.preview.invalidate()
+        }
+        runtime.requestConflictCopy()
+        XCTAssertNotNil(fixture.copy.notice)
+        XCTAssertNil(fixture.copy.draft)
+        XCTAssertTrue(runtime.editor.textView.isUserInteractionEnabled)
+    }
+
     private static func binding(_ bindingID: UUID) -> IOSSourceEditorDocumentBinding {
         IOSSourceEditorDocumentBinding(
             bindingID: bindingID, identity: IOSDocumentIdentity(rawValue: UUID()),

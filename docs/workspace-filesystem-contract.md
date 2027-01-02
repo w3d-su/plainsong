@@ -62,6 +62,12 @@ from that descriptor before and after reading. Before returning bytes, the reade
 3. that same retained chain again; and
 4. byte count and metadata stability for that descriptor.
 
+Production workspace search and the front matter reads for completion open the whole path below
+the root in one call with `O_NOFOLLOW_ANY`, without that chain. After the last byte the path must
+still name the same file, or the read fails with `namespaceChanged`; changed metadata is
+`unstable`. Search proves the root itself once for each batch of files, and completion proves it
+once after its last read. Document opening, image reads, and every write keep the chain.
+
 `namespaceChanged` is fail-closed and the reader does not retry it. Content instability may be
 retried within the bounded coherent reader. Cancellation is returned as `cancelled`. No
 successful outcome may contain bytes from a descriptor detached from the captured namespace.
@@ -139,24 +145,28 @@ refused as `unsupportedVolume`. The advertised bits decide because the renames c
 to fail: FAT32 returns success for a `RENAME_SWAP` that it performs as a plain rename. exFAT and
 FAT32 advertise neither rename, and Mac OS Extended advertises no swap
 (`docs/decisions/2026-11-06-refuse-saves-on-volumes-without-atomic-rename.md`). A failure of the
-temporary file's create, truncate, write, `fsync` or `fchmod`, or of a commit rename, reports
+temporary file's create, truncate, write, `fsync` or final `fchmod`, or of a commit rename, reports
 `unsupportedVolume` for `ENOTSUP`, `insufficientSpace` for `ENOSPC` or `EDQUOT`, `readOnlyVolume`
 for `EROFS`, and `writeNotPermitted` for `EPERM` or `EACCES`. Other codes keep `unreadable`, or
 `durabilityFailed` for `fsync`.
 
-All writes first create a same-directory, exclusive `.plainsong-write-*.tmp` file through an
-`O_RDWR` descriptor: `0600` when it will replace an existing destination, and `0666` with the
-process umask applied when the destination is missing (Save As, Save Copy to a new name), so
-a new document gets the same mode any other app would give it. Preparation explicitly truncates
-to zero, writes the requested byte count, `fsync`s, verifies descriptor size plus SHA-256 against
-the requested `Data`, applies the existing destination's `rwx` permission bits (`st_mode & 0777`;
-setuid, setgid, and sticky bits are never carried over) when replacing, copies the replaced
-file's own metadata (below), `fsync`s again, and repeats exact verification.
+All writes create an exclusive `.plainsong-write-*.tmp` file through an `O_RDWR` descriptor,
+normally beside the destination.
+For a missing destination (Save As or Save Copy to a new name), the file keeps the directory's
+ACL inheritance and `0666` under the process umask. A replacement requests `0600`. Before writing
+bytes, the writer clears the new inode's inherited ACL and sets `0600` on the descriptor.
+An inherited rule can grant other users access or deny attribute writes, and even a `0600`
+request can yield `0400` under umask `0222`.
 
-Publication replaces the destination's inode, so a replacing write carries the original's
-extended attributes (Finder tags and colors, `kMDItemWhereFroms`, quarantine), its extended ACL
-and its creation date onto the prepared file before the swap. The copy is best effort and never
-fails the write: the sandbox or the volume may refuse an attribute, and the system-owned
+Preparation explicitly truncates to zero and writes the requested byte count. A replacement then
+copies the original's extended attributes (Finder tags and colors, `kMDItemWhereFroms`,
+quarantine), hidden flag and creation date before applying its extended ACL and required `rwx`
+bits (`st_mode & 0777`). Either the original's ACL or its mode can prevent attribute writes.
+Setuid, setgid and sticky bits are never carried over. After that, preparation `fsync`s once and
+verifies the descriptor's identity, its size, and its bytes against the requested `Data`.
+
+The initial permission adjustments and metadata copy are best effort. The sandbox or volume
+may refuse them without failing the write. Applying the final mode remains mandatory. The system-owned
 `com.apple.macl`, `com.apple.provenance`, `com.apple.decmpfs` and `com.apple.system.*` attributes
 are never copied. Hard links cannot survive any rename-based publication: other names keep the
 displaced inode and its old bytes.
@@ -382,6 +392,25 @@ requested destination entry reserves its byte-component-bounded namespace subtre
 whether that entry would be a file or directory: if recovery owns `archive/post.md`, neither create
 nor relocation may publish an ordinary file named `archive`. Prefix-only siblings such as
 `archive-copy/post.md` remain independent.
+
+App also checks what would make the final rename fail, because a refused rename leaves the staged
+item and an uncertain operation behind. The parent must allow adding an item of that kind (an ACL
+can allow files and deny folders), its volume must be writable and advertise `RENAME_EXCL` (exFAT
+and FAT32 do not), and a lookup of the name must report it missing. Any other lookup result refuses
+the creation. These checks come before the ownership check, so a taken name is reported as taken
+even when its file is open. A new or changed name has at most 255 UTF-16 units. For creation, the
+entire root-relative destination passed to `renameatx_np` must also fit in `PATH_MAX` bytes
+including separators and the terminating NUL.
+
+Even for a nested destination, the workspace root must allow staging that kind of item and
+removing its name for publication. An inherited `delete` grant on the child can supply the latter
+when the root denies `delete_child`. A cloned folder must also permit listing for the first
+read-only open and the emptiness check. These checks use the root's ordered ACL entries for
+the current user and groups, including inherit-only entries for the requested kind. An entry whose
+account no longer exists applies to nobody, as in the kernel. Moving the item into a subfolder
+does not apply that subfolder's inheritance rules. App refuses before the recovery intent, and
+WorkspaceKit rechecks staging access and path length before creation. Changes after these checks
+still use the existing recovery protocol.
 
 Before the first creating syscall, App durably records the logical destination, a
 security-scoped bookmark for its exact parent plus the literal destination leaf, and one unique

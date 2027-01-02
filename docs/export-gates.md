@@ -1482,7 +1482,7 @@ carries new content.
     `testStagingInsideTheAppPrivateRootIsAcceptedWhenTheChosenFolderIsItsAncestor` (at every
     boundary the fake home folder holds only its prior entries and the leaf).
   - Ownership (hosted `ExportDestinationOwnershipAppTests`; the App adapter
-    `App/AppState+ExportDestinationOwnership.swift` re-derives the writer's
+    `App/AppState+ExportPDF.swift` re-derives the writer's
     `ExportArtifactLeafInspection` and requires equality, then walks the Save Copy owner
     inventory (hard links by `st_dev`/`st_ino`, locations by full-path alias keys under the
     volume case flag) and the mutation owner URLs; every refusal test first proves an
@@ -1544,7 +1544,7 @@ carries new content.
   `testCommittedNewLeafRequiresStagingNameProvenAbsent`,
   `testWriterReleasesEveryDescriptorAfterEachOutcomeKind`. Ownership (hosted
   `ExportDestinationOwnershipAppTests`, App adapter
-  `App/AppState+ExportDestinationOwnership.swift` over the Save Copy and mutation
+  `App/AppState+ExportPDF.swift` over the Save Copy and mutation
   inventories; every refusal test first proves an unowned control is permitted):
   current/cached anchored and hard link `testHardLinkToCachedAnchoredSessionIsRefusedAndNothingIsWritten`;
   cached/retired/editor-bound unanchored hard links `testHardLinkToEveryUnanchoredManagedOwnerIsRefused`;
@@ -1583,8 +1583,9 @@ carries new content.
 
 - [x] HTML: the actual File menu contains one Export as HTML… item after Save,
   with no top-level Export menu and an empty key equivalent. Availability requires a
-  file-backed `.md`/`.mdx` and a document window. The declaration places the command
-  after `.importExport`; the native menu test also checks before Print when present.
+  file-backed `.md`, `.markdown` or `.mdx` and a document window. The same rule applies to
+  PDF and Print. The declaration places the command after `.importExport`; the native menu
+  test also checks before Print when present.
 - [x] PDF/Print command availability and menu smoke (PR G).
 - [x] HTML: fresh save panels are configured for `.html`, sanitized title/basename defaults,
   directory creation, and accessibility. Destination/presentation seams prove cancellation

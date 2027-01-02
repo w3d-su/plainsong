@@ -79,6 +79,15 @@ final class WorkspaceImageThumbnailEncodedPathTests: XCTestCase {
         let folder = await load(source: "a%20b.png", root: root)
         XCTAssertEqual(folder, .failed(.unreadableFile))
 
+        // Neither is a link to a file that no longer exists.
+        try writePNG(width: 10, at: "c%20d.png", root: root)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("c d.png"),
+            withDestinationURL: root.appendingPathComponent("gone.png")
+        )
+        let dangling = await load(source: "c%20d.png", root: root)
+        XCTAssertEqual(dangling, .failed(.unreadableFile))
+
         // Metadata that cannot be read is not a missing file.
         try writePNG(width: 10, at: "my%20pics/c.png", root: root)
         try writePNG(width: 20, at: "my pics/c.png", root: root)

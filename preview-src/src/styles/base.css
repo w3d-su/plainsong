@@ -1,5 +1,4 @@
-/* Apple system palette. Dark mode matches the macOS text background (#1e1e1e)
-   so the preview sits flush against the source editor. */
+/* Apple system palette & Xcode-inspired syntax colors. */
 :root,
 :root[data-theme="light"] {
   color-scheme: light dark;
@@ -14,7 +13,6 @@
   --preview-caution-bg: #fff7d6;
   --preview-caution-border: #e6b800;
   --preview-caution-fg: #5c4300;
-  /* Xcode "Default (Light)" syntax colors. */
   --hl-keyword: #9b2393;
   --hl-string: #c41a16;
   --hl-number: #1c00cf;
@@ -28,11 +26,9 @@
   --hl-addition-bg: rgba(52, 199, 89, 0.14);
   --hl-deletion-bg: rgba(255, 59, 48, 0.12);
 }
-
 :root[data-theme="light"] {
   color-scheme: light;
 }
-
 :root[data-theme="dark"] {
   color-scheme: dark;
   --preview-bg: #1e1e1e;
@@ -46,7 +42,6 @@
   --preview-caution-bg: #352c00;
   --preview-caution-border: #8a6d00;
   --preview-caution-fg: #f5d76e;
-  /* Xcode "Default (Dark)" syntax colors. */
   --hl-keyword: #fc5fa3;
   --hl-string: #fc6a5d;
   --hl-number: #d0bf69;
@@ -64,30 +59,25 @@
 body {
   background: var(--preview-bg);
   color: var(--preview-fg);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 15px;
   line-height: 1.55;
   margin: 0;
   padding: 0;
 }
-
 #preview-root {
   box-sizing: border-box;
   max-width: 860px;
   min-height: 100vh;
   padding: 28px 34px 48px;
 }
-
 a {
   color: var(--preview-accent);
   text-decoration: none;
 }
-
 a:hover {
   text-decoration: underline;
 }
-
 h1,
 h2,
 h3,
@@ -97,19 +87,16 @@ h6 {
   line-height: 1.25;
   margin: 1.4em 0 0.55em;
 }
-
 h1 {
   border-bottom: 1px solid var(--preview-separator);
   font-size: 2em;
   padding-bottom: 0.3em;
 }
-
 h2 {
   border-bottom: 1px solid var(--preview-separator);
   font-size: 1.5em;
   padding-bottom: 0.25em;
 }
-
 p,
 blockquote,
 ol,
@@ -118,42 +105,39 @@ table,
 pre {
   margin: 0 0 1em;
 }
-
 blockquote {
   border-left: 4px solid var(--preview-border);
   color: var(--preview-muted);
   padding-left: 1em;
 }
-
 code,
 kbd,
-pre {
+pre,
+.mdx-error-banner span,
+.mdx-esm-placeholder,
+.mdx-component-name,
+.mermaid-error,
+.math-error-hint {
   font-family: "SF Mono", Menlo, Consolas, monospace;
 }
-
 code {
   background: var(--preview-code-bg);
   border-radius: 5px;
   font-size: 0.9em;
   padding: 0.15em 0.35em;
 }
-
 pre {
   background: var(--preview-code-bg);
   border-radius: 10px;
   overflow: auto;
   padding: 14px 16px;
 }
-
 pre code {
   background: transparent;
   border-radius: 0;
   display: block;
   padding: 0;
 }
-
-/* highlight.js output: the block already carries the code background and
-   padding, so the highlighted element adds neither (no nested box). */
 pre code.hljs {
   color: inherit;
   overflow-x: auto;
@@ -169,39 +153,33 @@ pre code.hljs {
   color: var(--hl-keyword);
   font-weight: 600;
 }
-
 .hljs-string,
 .hljs-regexp,
 .hljs-code,
 .hljs-meta .hljs-string {
   color: var(--hl-string);
 }
-
 .hljs-number,
 .hljs-symbol,
 .hljs-char.escape_ {
   color: var(--hl-number);
 }
-
 .hljs-comment,
 .hljs-quote,
 .hljs-formula {
   color: var(--hl-comment);
   font-style: normal;
 }
-
 .hljs-type,
 .hljs-built_in,
 .hljs-title.class_,
 .hljs-title.class_.inherited__ {
   color: var(--hl-type);
 }
-
 .hljs-title,
 .hljs-title.function_ {
   color: var(--hl-function);
 }
-
 .hljs-variable,
 .hljs-template-variable,
 .hljs-name,
@@ -209,7 +187,6 @@ pre code.hljs {
 .hljs-property {
   color: var(--hl-declaration);
 }
-
 .hljs-attr,
 .hljs-attribute,
 .hljs-selector-attr,
@@ -218,29 +195,23 @@ pre code.hljs {
 .hljs-selector-pseudo {
   color: var(--hl-attribute);
 }
-
 .hljs-meta,
 .hljs-bullet {
   color: var(--hl-preprocessor);
 }
-
 .hljs-link {
   color: var(--hl-link);
 }
-
 .hljs-section,
 .hljs-strong {
   font-weight: 600;
 }
-
 .hljs-emphasis {
   font-style: italic;
 }
-
 .hljs-addition {
   background: var(--hl-addition-bg);
 }
-
 .hljs-deletion {
   background: var(--hl-deletion-bg);
 }
@@ -252,29 +223,23 @@ table {
   width: max-content;
   max-width: 100%;
 }
-
 th,
 td {
   border: 1px solid var(--preview-border);
   padding: 6px 10px;
 }
-
 th {
   background: var(--preview-code-bg);
 }
-
 tr:nth-child(2n) {
   background: var(--preview-stripe);
 }
-
 img {
   max-width: 100%;
 }
-
 input[type="checkbox"] {
   margin-right: 0.45em;
 }
-
 .preview-stale::before {
   color: var(--preview-muted);
   content: "Preview showing last valid MDX render";
@@ -282,7 +247,6 @@ input[type="checkbox"] {
   font-size: 0.82em;
   margin: 0 0 8px;
 }
-
 .export-image-placeholder {
   background: var(--preview-code-bg);
   border: 1px dashed var(--preview-border);
@@ -293,34 +257,34 @@ input[type="checkbox"] {
   padding: 0.2em 0.55em;
 }
 
-.mdx-error-banner {
+.mdx-error-banner,
+.mermaid-error {
   background: var(--preview-caution-bg);
   border: 1px solid var(--preview-caution-border);
   border-radius: 8px;
   color: var(--preview-caution-fg);
+}
+.mdx-error-banner {
   display: grid;
   gap: 4px;
   margin: 0 0 16px;
   padding: 10px 12px;
 }
-
 .mdx-error-banner span {
-  font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.88em;
   white-space: pre-wrap;
 }
-
 .mdx-esm-placeholder,
-.mdx-expression-row {
+.mdx-expression-row,
+.mdx-expression-chip,
+.mdx-component-props {
   color: var(--preview-muted);
 }
-
 .mdx-esm-placeholder {
   background: var(--preview-code-bg);
   border: 1px solid var(--preview-border);
   border-radius: 999px;
   display: inline-block;
-  font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.82em;
   margin: 0 0 1em;
   max-width: 100%;
@@ -329,29 +293,21 @@ input[type="checkbox"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.mdx-expression-chip {
-  color: var(--preview-muted);
-}
-
 .mdx-component-card {
   border: 1px solid var(--preview-border);
   border-radius: 8px;
   box-sizing: border-box;
 }
-
 .mdx-component-card-flow {
   display: block;
   margin: 0 0 1em;
 }
-
 .mdx-component-card-text {
   display: inline-flex;
   gap: 0.35em;
   padding: 0.08em 0.35em;
   vertical-align: baseline;
 }
-
 .mdx-component-header {
   align-items: baseline;
   background: var(--preview-code-bg);
@@ -361,50 +317,41 @@ input[type="checkbox"] {
   gap: 0.5em;
   padding: 0.45em 0.65em;
 }
-
 .mdx-component-card-text .mdx-component-header {
   background: transparent;
   border: 0;
   display: inline-flex;
   padding: 0;
 }
-
 .mdx-component-name {
-  font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.9em;
   font-weight: 600;
 }
-
 .mdx-component-props {
-  color: var(--preview-muted);
   overflow-wrap: anywhere;
 }
-
 .mdx-component-body {
   display: block;
   padding: 0.7em 0.8em;
 }
-
 .mdx-component-card-text .mdx-component-body {
   display: inline;
   padding: 0;
 }
-
 .mermaid-rendered {
   margin: 1em 0;
   overflow: auto;
 }
-
+.mermaid-error {
+  padding: 12px;
+  white-space: pre-wrap;
+}
 .plainsong-math-block {
   margin: 0 0 1em;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.15em 0;
 }
-
-/* Safe centering: width:max-content + min-width:100% centers a narrow formula
-   via text-align, while an over-wide one becomes left-aligned scrollable
-   content whose leading edge stays reachable. */
 .plainsong-math-block > .katex-display {
   box-sizing: border-box;
   margin: 0.6em auto;
@@ -412,28 +359,15 @@ input[type="checkbox"] {
   text-align: center;
   width: max-content;
 }
-
 .math-error-hint {
   color: var(--preview-muted);
-  font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.8em;
   margin-left: 0.35em;
   white-space: pre-wrap;
 }
-
 .plainsong-math-block > .math-error-hint {
   display: block;
   margin: 0.2em 0 0;
-}
-
-.mermaid-error {
-  background: var(--preview-caution-bg);
-  border: 1px solid var(--preview-caution-border);
-  border-radius: 8px;
-  color: var(--preview-caution-fg);
-  font-family: "SF Mono", Menlo, Consolas, monospace;
-  padding: 12px;
-  white-space: pre-wrap;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -464,12 +398,7 @@ input[type="checkbox"] {
   }
 }
 
-/* Glass themes (project-reference.md §11). The editor theme's backdrop, a blur of what is behind the
-   window under frosted glass, shows through a transparent page, so the preview reads as
-   the same pane of glass. Each theme's colors follow its editor palette and keep 4.5:1
-   against the brightest (dark) and darkest (light) pixel its backdrop renders
-   (test/glass-themes.test.ts). Export and Print freeze the Preview setting instead, so
-   these themes never reach a saved page. */
+/* Glass themes (project-reference.md §11): selectors pinned by test/glass-themes.test.ts. */
 :root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
   color-scheme: light dark;
   --preview-bg: transparent;
@@ -491,7 +420,6 @@ input[type="checkbox"] {
   --hl-addition-bg: rgba(52, 199, 89, 0.18);
   --hl-deletion-bg: rgba(255, 59, 48, 0.14);
 }
-
 :root[data-theme="glacier-glass"] {
   --preview-fg: #1a2030;
   --preview-muted: #4c5669;
@@ -500,7 +428,6 @@ input[type="checkbox"] {
   --preview-separator: rgba(35, 64, 143, 0.14);
   --preview-accent: #0a5a8a;
 }
-
 :root[data-theme="dusk-glass"] {
   --preview-fg: #2a1e1c;
   --preview-muted: #624f4a;
@@ -509,7 +436,6 @@ input[type="checkbox"] {
   --preview-separator: rgba(138, 46, 59, 0.14);
   --preview-accent: #8e380c;
 }
-
 :root[data-theme="frosted-glass"] {
   --preview-fg: #1c1e23;
   --preview-muted: #545862;
@@ -518,13 +444,11 @@ input[type="checkbox"] {
   --preview-separator: rgba(43, 52, 69, 0.12);
   --preview-accent: #1f5a85;
 }
-
-:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) :is(h1, h2, h3, h4, h5, h6) {
+:root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"])
+  :is(h1, h2, h3, h4, h5, h6) {
   color: var(--preview-heading);
 }
 
-/* After the generic dark block, which also matches these themes and would otherwise
-   paint the page background. */
 @media (prefers-color-scheme: dark) {
   :root:is([data-theme="glacier-glass"], [data-theme="dusk-glass"], [data-theme="frosted-glass"]) {
     --preview-bg: transparent;
@@ -546,7 +470,6 @@ input[type="checkbox"] {
     --hl-addition-bg: rgba(48, 209, 88, 0.2);
     --hl-deletion-bg: rgba(255, 69, 58, 0.2);
   }
-
   :root[data-theme="glacier-glass"] {
     --preview-fg: #e8edf7;
     --preview-muted: #c7cee1;
@@ -555,7 +478,6 @@ input[type="checkbox"] {
     --preview-separator: rgba(207, 221, 255, 0.12);
     --preview-accent: #93dcff;
   }
-
   :root[data-theme="dusk-glass"] {
     --preview-fg: #f4eae6;
     --preview-muted: #dececa;
@@ -564,7 +486,6 @@ input[type="checkbox"] {
     --preview-separator: rgba(255, 217, 201, 0.12);
     --preview-accent: #ffc78e;
   }
-
   :root[data-theme="frosted-glass"] {
     --preview-fg: #ecedf1;
     --preview-muted: #c4c7d0;

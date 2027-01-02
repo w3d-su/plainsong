@@ -76,6 +76,7 @@ final class WindowState: ObservableObject {
         didSet { noteEditorReplaceAuthorityInputDidChange() }
     }
 
+    // swiftlint:disable:next identifier_name
     @Published var indeterminateFileWriteReconciliationPrompt:
         IndeterminateFileWriteReconciliationPrompt?
     @Published var wysiwygFallbackMessage: String?
@@ -113,6 +114,7 @@ final class WindowState: ObservableObject {
     deinit {
         completionWorkspaceTask?.cancel()
         workspaceSearchTask?.cancel()
+        workspaceSearchEditRefresh.task?.cancel()
     }
 
     /// The session this window shows, for registry inventories (`docs/window-state-gates.md`
@@ -145,4 +147,14 @@ final class WindowState: ObservableObject {
     ) {
         onExportHTMLContextChange(reason, fileID, line)
     }
+}
+
+/// App-owned ordering, ownership and DEBUG diagnostics for the shared navigation channel.
+@MainActor
+final class EditorNavigationChannelState {
+    var generation: UInt64 = 0
+    var lastWorkspaceSearchNavigationID: UInt64?
+    #if DEBUG
+        var writeHistory: [String] = []
+    #endif
 }

@@ -1,4 +1,4 @@
-import type { TreeNode } from "./mdx-placeholders";
+import type { TreeNode } from "./mdx";
 
 /**
  * How a single line ending inside a paragraph shows (`project-reference.md` §7.2, §11).

@@ -862,6 +862,33 @@ final class WorkspaceAnchoredItemCreationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.url("drafts/images").path))
     }
 
+    /// A folder that another program puts at the staging name does not look like the clone, so its identity must
+    /// not be recorded as the folder Plainsong created.
+    func testAForeignFolderAtTheStagingNameIsNotRecordedAsCreated() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let plan = try fixture.folderPlan(operations: WorkspaceFileOperations())
+        let staging = try XCTUnwrap(plan.stagingLocation).fileURL
+        let hooks = WorkspaceItemCreationHooks(eventHandler: { event in
+            guard event == .didCloneDirectorySource else { return }
+            XCTAssertEqual(Darwin.rmdir(staging.path), 0)
+            XCTAssertEqual(Darwin.mkdir(staging.path, 0o700), 0)
+            XCTAssertEqual(Darwin.chmod(staging.path, 0o755), 0)
+        })
+
+        let outcome = WorkspaceAnchoredItemCreator.createDirectory(
+            using: plan,
+            recordingCreatedArtifact: { _ in XCTFail("nothing of ours to record") },
+            hooks: hooks
+        )
+
+        let indeterminate = try requireIndeterminate(outcome)
+        XCTAssertNil(indeterminate.createdExpectation)
+        XCTAssertEqual(indeterminate.recoveryState, .unknown)
+        XCTAssertNil(indeterminate.recoveryExpectation)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staging.path))
+    }
+
     func testDirectorySourceAllowedXattrMutationCannotReturnDurableSuccess() throws {
         WorkspaceDirectoryCloneSourceRegistry.shared.resetForTesting()
         defer { WorkspaceDirectoryCloneSourceRegistry.shared.resetForTesting() }

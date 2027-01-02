@@ -1,40 +1,42 @@
 import type { PreviewFileKind } from "./bridge";
-import { closedFrontmatterEnd } from "./frontmatter";
-import { HeadingSlugAllocator, headingIDPrefix } from "./heading-anchors";
+import { type KnownLabels, labelsDefined, likelyFootnotes, type UsedLabels } from "./document-labels";
+import { tryFastMarkdownSegment } from "./fast-markdown";
 import type { PreviewLineBreaks } from "./line-breaks";
-import { expandMath, type PreviewMathSlots } from "./math-fragments";
+import { createMathCache, type MathRenderCache, type PreviewMathSlots, WholeDocumentRequired } from "./math";
 import {
-  type RenderedSegment,
+  closedFrontmatterEnd,
+  renderFootnoteSection,
   renderSegment,
   renderWholeDocument,
   SegmentBoundaryOpen,
 } from "./pipeline";
+import { assemble, type PreviewRender, type RenderedSegment } from "./segment-assembly";
 import { closeOffset, closerForUnclosedJsx, type SegmentCloser } from "./segment-closers";
-import { WholeDocumentRequired } from "./segment-holes";
-
-// Incremental preview rendering (docs/decisions/2026-10-24-preview-segmented-render.md).
-// The document is cut into segments at block boundaries, each segment renders on its own,
-// and segments whose text did not change reuse their HTML from the previous render. The
-// result is the same string `renderMarkdown`/`renderMdx` returns for the whole text.
-//
-// A cut goes before a line that follows a blank line, starts in column 1, and cannot
-// continue a list (no `-`, `+`, `*` or `1.`/`1)`), open frontmatter, or carry a BOM.
-// The segment before the cut is parsed with a sentinel paragraph where the next one
-// starts: if a construct is still open there (a fence, math, an HTML block, MDX), the
-// sentinel does not come back as a paragraph of its own and the cut is not taken. The
-// next try skips to where that construct closes, and is at least `retryGrowth` times as
-// long, so the tries from one start cost about as much as the segment they end with.
+import { cuts, startsSegment } from "./segment-cuts";
 
 export interface SegmentLimits {
-  /** Smallest segment that may end at a content-chosen cut. */
   minimumLength: number;
-  /** A segment this long ends at the next acceptable cut regardless of content. */
   maximumLength: number;
-  /** A content-chosen cut is a line whose hash is divisible by this. */
   cutHashModulus: number;
-  /** After an open cut, the next try from the same start needs a segment at least this many
-   * times as long. */
   retryGrowth: number;
+}
+/** What rendering one segment showed. */
+type SegmentOutcome =
+  | { kind: "rendered"; segment: RenderedSegment }
+  /** A construct continues past the cut; `closer` says how it ends, when that is known. */
+  | { kind: "open"; closer?: SegmentCloser }
+  /** The segment does not parse. `esm`: the error is in ESM, which parses differently after
+   * the imports of earlier segments. */
+  | { kind: "error"; esm: boolean }
+  | { kind: "whole" };
+type SegmentCache = { inner: Map<string, SegmentOutcome>; last: Map<string, SegmentOutcome> };
+interface PlacedSegment {
+  segment: RenderedSegment;
+  key: string;
+  startLine: number;
+  endLine: number;
+  offset: number;
+  end: number;
 }
 
 // About 2-4 KB per segment: one segment re-renders in a few milliseconds, and a 1 MiB
@@ -45,51 +47,22 @@ const defaultLimits: SegmentLimits = {
   cutHashModulus: 4,
   retryGrowth: 2,
 };
-
-/** What rendering one segment showed. */
-type SegmentOutcome =
-  | { kind: "rendered"; segment: RenderedSegment }
-  /** A construct continues past the cut; `closer` says how it ends, when that is known. */
-  | { kind: "open"; closer?: SegmentCloser }
-  /** The segment does not parse. `esm`: the error is in ESM, which parses differently after
-   * the imports of earlier segments. */
-  | { kind: "error"; esm: boolean }
-  /** Only a whole-document render is exact (a definition, an unplaced KaTeX message). */
-  | { kind: "whole" };
-
-/** Outcomes by segment text. A segment followed by another is parsed with the sentinel on the
- * line after its text, so the text alone fixes its outcome; a last segment is parsed without
- * one and is kept apart. */
-class SegmentCache {
-  readonly inner = new Map<string, SegmentOutcome>();
-  readonly last = new Map<string, SegmentOutcome>();
-}
-
-export interface MarkdownDOMSegment {
-  source: RenderedSegment;
-  headingIDs: string[];
-  startLine: number;
-  firstNode: number;
-  endNode: number;
-}
-
-export interface PreviewRender {
-  html: string;
-  segments?: MarkdownDOMSegment[];
-}
+const newCache = (): SegmentCache => ({ inner: new Map(), last: new Map() });
+const noop = (): void => {};
 
 export class SegmentedRenderer {
-  private previous = new SegmentCache();
-  private current = new SegmentCache();
-  /** The last render did not parse ("failed") or had a construct only a whole render
-   * reproduces ("required"). Renders stay whole, without a segment pass, until a whole render
-   * shows neither. */
-  private wholeNext: "failed" | "required" | undefined;
-  /** The definition-like lines (`definitionCandidates`) the last whole render saw. */
-  private checkedCandidates = "";
-  /** The definition-like lines of the text whose whole render was "required". */
-  private requiredCandidates = "";
+  private previous = newCache();
+  private current = newCache();
+  private readonly mathCache: MathRenderCache = createMathCache();
+  private lastText?: string;
+  private lastFrontmatterEnd = 0;
+  private lastPlaced?: PlacedSegment[];
+  private lastFailed = false;
   private tail: Promise<void> = Promise.resolve();
+  /** The document's link definitions, first one per label, and its footnote labels. A segment is
+   * rendered and cached with those it may refer to. */
+  private known?: KnownLabels;
+  private footnotes?: { key: string; segment?: RenderedSegment };
   /** Segments the last `render` call ran through the pipeline (cache misses). */
   renderedSegmentCount = 0;
   /** Segments the last `render` call assembled, or 0 after a whole-document render. */
@@ -101,15 +74,12 @@ export class SegmentedRenderer {
     /** Part of every cached segment's HTML: a different setting needs a new renderer. */
     readonly lineBreaks: PreviewLineBreaks = "standard",
   ) {}
-
   /** Equal to the whole render. With `slots`, the bridge receives math markup separately. */
   render(text: string, slots?: PreviewMathSlots): Promise<string> {
-    return this.renderPreview(text, slots).then((result) => result.html);
+    return this.renderPreview(text, slots).then((r) => r.html);
   }
-
   renderPreview(text: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
-    // One at a time: a whole render awaits the pipeline, and a second call started
-    // meanwhile would read and overwrite `wholeNext` and the candidates mid-render.
+    // One at a time, in the order of the calls.
     const result = this.tail.then(() => this.renderNext(text, slots));
     this.tail = result.then(noop, noop);
     return result;
@@ -118,44 +88,92 @@ export class SegmentedRenderer {
   private async renderNext(text: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
     this.renderedSegmentCount = 0;
     this.assembledSegmentCount = 0;
-    // A definition makes the document render whole. New definition-like lines go to a whole
-    // render first, which says whether one is real, instead of to a segment pass that would
-    // find it only at its segment.
-    const candidates = definitionCandidates(text);
-    const startWhole =
-      this.wholeNext === "failed" ||
-      // Once the lines that showed the definitions are gone (another document, or deleted),
-      // segment again; a verdict those lines did not show stays until a whole render clears it.
-      (this.wholeNext === "required" && (candidates !== "" || this.requiredCandidates === "")) ||
-      (candidates !== "" && candidates !== this.checkedCandidates);
-    if (startWhole) {
-      this.checkedCandidates = candidates;
-      return this.renderWhole(text, candidates, slots);
-    }
-
+    if (this.lastFailed) return this.renderWhole(text, slots);
     let segments: PlacedSegment[] | undefined;
+    this.known ??= likelyFootnotes(text);
     try {
       segments = this.segments(text);
+      const found = segments && labelsDefined(segments.map(({ segment }) => segment));
+      if (found && found.json !== this.known.json) {
+        // Where definitions stand does not depend on what they define, so one more pass settles it.
+        this.known = found;
+        this.lastText = undefined;
+        segments = this.segments(text);
+      }
     } finally {
       this.previous = this.current;
-      this.current = new SegmentCache();
+      this.current = newCache();
     }
-    if (segments === undefined) return this.renderWhole(text, candidates, slots);
-    this.wholeNext = undefined;
+    const calls = segments?.flatMap(({ segment }) => segment.footnoteRefs ?? []),
+      section = calls?.length ? this.footnoteSection(text, segments!, calls) : undefined;
+    if (!segments || (calls?.length && !section)) return this.renderWhole(text, slots);
     this.assembledSegmentCount = segments.length;
-    return assemble(segments, slots);
+    return assemble(section ? [...segments, section] : segments, slots);
   }
 
-  /** The whole render, which also decides whether the next render may segment. It leaves the
-   * segment cache alone, so segmenting resumes with the segments of the last segmented render. */
-  private async renderWhole(text: string, candidates: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
+  /** The section that lists the footnotes, or undefined when it does not render on its own. */
+  private footnoteSection(
+    documentText: string,
+    segments: PlacedSegment[],
+    calls: string[],
+  ): Pick<PlacedSegment, "segment" | "startLine"> | undefined {
+    const lines: number[] = [];
+    let text = "";
+    for (const { segment, startLine, end } of segments)
+      for (const note of segment.footnotes ?? []) {
+        // An empty block of the kind that follows it in the document ends each definition.
+        const kind = documentText[end] === ">" ? "container" : "leaf",
+          following = end === documentText.length ? undefined : kind,
+          next = note.next ?? following;
+        const source = note.text + (next === "container" ? ">\n" : next === "leaf" ? "***\n" : "");
+        for (let i = 0, count = source.split("\n").length - (next ? 1 : 0); i < count; i += 1)
+          lines.push(startLine + note.line - 1 + i);
+        text += source;
+      }
+    const startLine = lines[0]!,
+      relative = lines.map((line) => line - startLine + 1),
+      { definitions } = this.known!.usedIn(text),
+      key = JSON.stringify([text, calls, relative, definitions]);
+    if (this.footnotes?.key !== key) {
+      let segment: RenderedSegment | undefined;
+      try {
+        segment = renderFootnoteSection(
+          this.fileKind,
+          text,
+          calls,
+          this.lineBreaks,
+          this.mathCache,
+          definitions,
+        );
+        // The definitions were rendered as if they followed each other.
+        const { pieces } = segment;
+        for (let i = 1; i < pieces.length; i += 3)
+          if (pieces[i] === "L") pieces[i + 1] = String(relative[Number(pieces[i + 1]) - 1] ?? relative.at(-1));
+      } catch {
+        segment = undefined;
+      }
+      this.footnotes = { key, segment };
+    }
+    return this.footnotes.segment && { segment: this.footnotes.segment, startLine };
+  }
+
+  private async renderWhole(text: string, slots?: PreviewMathSlots): Promise<PreviewRender> {
     // Stays set when the render throws: a document that does not parse renders whole until
     // it does, instead of parsing as segments and then again as a whole for its error.
-    this.wholeNext = "failed";
-    const { html, requiresWhole } = await renderWholeDocument(this.fileKind, text, slots, this.lineBreaks);
-    this.wholeNext = requiresWhole ? "required" : undefined;
-    this.requiredCandidates = candidates;
-    return { html };
+    this.lastFailed = true;
+    this.lastText = undefined;
+    this.lastPlaced = undefined;
+    const html = renderWholeDocument(this.fileKind, text, slots, this.lineBreaks, this.mathCache);
+    this.lastFailed = false;
+    return {
+      html,
+      hasMermaid: html.includes("language-mermaid") || html.includes("lang-mermaid"),
+      hasMath: (slots?.html.length ?? 0) > 0 || html.includes("plainsong-math-"),
+    };
+  }
+
+  private keep(seg: PlacedSegment, isLast: boolean): void {
+    this.current[isLast ? "last" : "inner"].set(seg.key, { kind: "rendered", segment: seg.segment });
   }
 
   /** Segments of `text` in order, or undefined when the whole text is one segment or only a
@@ -167,48 +185,103 @@ export class SegmentedRenderer {
     // so remarkClosedFrontmatter reads it there as it does in the whole document; later
     // segments never start with `-` or a BOM, so it reads none in them.
     const frontmatterEnd = closedFrontmatterEnd(text) ?? 0;
-
+    if (this.lastText === text && this.lastPlaced?.length) {
+      for (let i = 0; i < this.lastPlaced.length; i += 1)
+        this.keep(this.lastPlaced[i]!, i === this.lastPlaced.length - 1);
+      return this.lastPlaced;
+    }
     const { minimumLength, maximumLength, cutHashModulus, retryGrowth } = this.limits;
-    const segments: PlacedSegment[] = [];
-    let start = 0;
-    let startLine = 1;
-    // After an open cut, the next try from `start` waits for a cut at this offset.
-    let retryFrom = 0;
-    // The first placed segment whose ESM imports a binding.
-    let importer: number | undefined;
+    const segments: PlacedSegment[] = [],
+      prevText = this.lastText,
+      prevPlaced = this.lastPlaced;
+    let start = 0,
+      startLine = 1,
+      retryFrom = 0,
+      delta = 0,
+      resynced = false,
+      importer: number | undefined,
+      suffixMap: Map<number, number> | undefined;
+
+    if (
+      prevText !== undefined &&
+      prevPlaced &&
+      prevPlaced.length > 1 &&
+      frontmatterEnd === this.lastFrontmatterEnd
+    ) {
+      const prefixDiff = commonAffix(prevText, text, false, 0),
+        suffixSame = commonAffix(prevText, text, true, prefixDiff);
+      delta = text.length - prevText.length;
+      let p = 0;
+      while (p < prevPlaced.length - 1 && prevPlaced[p]!.end < prefixDiff) {
+        // An edit later in the next line can make it a list item (`2` to `2.`), which may belong
+        // to a list in this segment.
+        if (!startsSegment(text, prevPlaced[p]!.end)) break;
+        const seg = prevPlaced[p++]!;
+        if (importer === undefined && seg.segment.importsBindings) importer = segments.length;
+        segments.push(seg);
+        this.keep(seg, false);
+        start = seg.end;
+        startLine = seg.endLine;
+      }
+      if (suffixSame > 2) {
+        const suffixStartOld = prevText.length - suffixSame;
+        for (let j = Math.max(p + 1, 1); j < prevPlaced.length; j += 1) {
+          const seg = prevPlaced[j]!;
+          if (seg.offset > suffixStartOld + 1 && !seg.segment.hasEsm)
+            (suffixMap ??= new Map()).set(seg.offset + delta, j);
+        }
+      }
+    }
 
     // Places text[start, end), ending before document line `endLine` (none for the last).
-    const place = (outcome: SegmentOutcome, end: number, endLine: number | undefined): boolean => {
-      // micromark-extension-mdxjs-esm parses each ESM block after `var <imports of earlier
-      // blocks>`, so ESM parses differently after the imports of an earlier segment. Such a
-      // segment is merged with every segment from the importing one, which then parses with
-      // the same imports as in the whole document.
-      const esm = (outcome.kind === "rendered" && outcome.segment.hasEsm) ||
-        (outcome.kind === "error" && outcome.esm);
+    const place = (
+      [outcome, key]: [SegmentOutcome, string],
+      end: number,
+      endLine: number | undefined,
+    ): boolean => {
+      const esm =
+        (outcome.kind === "rendered" && outcome.segment.hasEsm) || (outcome.kind === "error" && outcome.esm);
       if (importer !== undefined && esm) {
-        const from = segments[importer];
-        const merged = this.outcome(
+        const from = segments[importer]!;
+        const [merged, mergedKey] = this.outcome(
           text.slice(from.offset, end),
           endLine === undefined ? undefined : endLine - from.startLine + 1,
         );
         if (merged.kind !== "rendered") return false;
         segments.length = importer;
-        segments.push({ segment: merged.segment, startLine: from.startLine, offset: from.offset });
+        segments.push({
+          segment: merged.segment,
+          key: mergedKey,
+          startLine: from.startLine,
+          endLine: endLine ?? from.startLine,
+          offset: from.offset,
+          end,
+        });
         return true;
       }
       if (outcome.kind !== "rendered") return false;
       if (importer === undefined && outcome.segment.importsBindings) importer = segments.length;
-      segments.push({ segment: outcome.segment, startLine, offset: start });
+      segments.push({
+        segment: outcome.segment,
+        key,
+        startLine,
+        endLine: endLine ?? startLine,
+        offset: start,
+        end,
+      });
       return true;
     };
 
-    for (const cut of cuts(text, frontmatterEnd)) {
-      if (cut.offset < retryFrom) continue;
-      const length = cut.offset - start;
-      if (length < minimumLength) continue;
-      if (length < maximumLength && cut.hash % cutHashModulus !== 0) continue;
-
-      const outcome = this.outcome(text.slice(start, cut.offset), cut.line - startLine + 1);
+    for (const cut of cuts(text, start, startLine, frontmatterEnd)) {
+      const len = cut.offset - start;
+      if (
+        cut.offset < retryFrom ||
+        len < minimumLength ||
+        (len < maximumLength && cut.hash % cutHashModulus !== 0)
+      )
+        continue;
+      const rendered = this.outcome(text.slice(start, cut.offset), cut.line - startLine + 1),
+        outcome = rendered[0];
       if (outcome.kind === "open") {
         const retry = nextTry(text, start, cut.offset, outcome.closer, retryGrowth);
         if (retry === "whole") return undefined;
@@ -216,28 +289,76 @@ export class SegmentedRenderer {
         retryFrom = retry;
         continue;
       }
-      if (!place(outcome, cut.offset, cut.line)) return undefined;
+      if (!place(rendered, cut.offset, cut.line)) return undefined;
       start = cut.offset;
       startLine = cut.line;
       retryFrom = 0;
-    }
-    if (segments.length === 0) return undefined;
 
-    // The last segment's errors are the document's: a whole render reports them.
-    if (!place(this.outcome(text.slice(start), undefined), text.length, undefined)) return undefined;
+      const matchIndex = suffixMap?.get(start);
+      if (
+        matchIndex !== undefined &&
+        prevPlaced &&
+        prevText !== undefined &&
+        (importer === undefined || !prevPlaced.slice(matchIndex).some((s) => s.segment.hasEsm))
+      ) {
+        const lineDelta = startLine - prevPlaced[matchIndex]!.startLine;
+        for (let j = matchIndex; j < prevPlaced.length; j += 1) {
+          const old = prevPlaced[j]!;
+          segments.push({
+            segment: old.segment,
+            key: old.key,
+            startLine: old.startLine + lineDelta,
+            endLine: old.endLine + lineDelta,
+            offset: old.offset + delta,
+            end: old.end + delta,
+          });
+          this.keep(old, j === prevPlaced.length - 1);
+        }
+        resynced = true;
+        break;
+      }
+    }
+
+    if (
+      !resynced &&
+      (!segments.length || !place(this.outcome(text.slice(start), undefined), text.length, undefined))
+    )
+      return undefined;
+    this.lastText = text;
+    this.lastFrontmatterEnd = frontmatterEnd;
+    this.lastPlaced = segments;
     return segments;
   }
 
-  private outcome(text: string, nextSegmentLine: number | undefined): SegmentOutcome {
+  private outcome(text: string, nextSegmentLine: number | undefined): [SegmentOutcome, string] {
+    const used = this.known!.usedIn(text),
+      key = used.definitions.length || used.footnotes.length ? `${text}\0${JSON.stringify(used)}` : text;
     const cache = nextSegmentLine === undefined ? "last" : "inner";
-    let outcome = this.current[cache].get(text) ?? this.previous[cache].get(text);
-    if (outcome === undefined) {
+    let res = this.current[cache].get(key) ?? this.previous[cache].get(key);
+    if (res === undefined) {
       this.renderedSegmentCount += 1;
-      outcome = renderOutcome(this.fileKind, text, nextSegmentLine, this.lineBreaks);
+      res = renderOutcome(this.fileKind, text, nextSegmentLine, this.lineBreaks, this.mathCache, used);
     }
-    this.current[cache].set(text, outcome);
-    return outcome;
+    this.current[cache].set(key, res);
+    return [res, key];
   }
+}
+
+function commonAffix(a: string, b: string, fromEnd: boolean, prefix: number): number {
+  const max = Math.min(a.length - prefix, b.length - prefix);
+  let n = 0;
+  if (fromEnd) {
+    while (
+      n + 512 <= max &&
+      a.slice(a.length - n - 512, a.length - n) === b.slice(b.length - n - 512, b.length - n)
+    )
+      n += 512;
+    while (n < max && a.charCodeAt(a.length - 1 - n) === b.charCodeAt(b.length - 1 - n)) n += 1;
+  } else {
+    while (n + 512 <= max && a.slice(n, n + 512) === b.slice(n, n + 512)) n += 512;
+    while (n < max && a.charCodeAt(n) === b.charCodeAt(n)) n += 1;
+  }
+  return n;
 }
 
 function renderOutcome(
@@ -245,9 +366,18 @@ function renderOutcome(
   text: string,
   nextSegmentLine: number | undefined,
   lineBreaks: PreviewLineBreaks,
+  mathCache: MathRenderCache,
+  { definitions, footnotes }: UsedLabels,
 ): SegmentOutcome {
+  if (!definitions.length && !footnotes.length) {
+    const fast = tryFastMarkdownSegment(text, lineBreaks, mathCache, fileKind);
+    if (fast) return { kind: "rendered", segment: fast };
+  }
   try {
-    return { kind: "rendered", segment: renderSegment(fileKind, text, nextSegmentLine, lineBreaks) };
+    return {
+      kind: "rendered",
+      segment: renderSegment(fileKind, text, nextSegmentLine, lineBreaks, mathCache, definitions, footnotes),
+    };
   } catch (error) {
     if (error instanceof WholeDocumentRequired) return { kind: "whole" };
     if (error instanceof SegmentBoundaryOpen) return { kind: "open", closer: error.closer };
@@ -255,9 +385,8 @@ function renderOutcome(
     // reaching the end of the text: the construct may close in a later segment. One placed
     // before it is in the segment itself.
     const line = (error as { line?: unknown }).line;
-    if (nextSegmentLine !== undefined && (typeof line !== "number" || line >= nextSegmentLine)) {
+    if (nextSegmentLine !== undefined && (typeof line !== "number" || line >= nextSegmentLine))
       return { kind: "open", closer: closerForUnclosedJsx(error) };
-    }
     return { kind: "error", esm: (error as { source?: unknown }).source === "micromark-extension-mdxjs-esm" };
   }
 }
@@ -276,168 +405,7 @@ function nextTry(
   growth: number,
 ): number | "whole" | undefined {
   const grown = start + (cutOffset - start) * growth;
-  if (closer === undefined) {
-    // Unknown end: stop before a try would hold more than half of the rest, which keeps the
-    // tries to about the length of the rest when the construct never closes.
-    return grown - start > (text.length - start) / 2 ? undefined : grown;
-  }
+  if (!closer) return grown - start > (text.length - start) / 2 ? undefined : grown;
   const close = closeOffset(text, cutOffset, closer);
-  if (close === undefined) return closer.kind === "jsx" ? "whole" : undefined;
-  return Math.max(grown, close);
+  return close === undefined ? (closer.kind === "jsx" ? "whole" : undefined) : Math.max(grown, close);
 }
-
-interface PlacedSegment {
-  segment: RenderedSegment;
-  startLine: number;
-  /** UTF-16 offset of the segment's first character. */
-  offset: number;
-}
-
-function assemble(segments: PlacedSegment[], slots?: PreviewMathSlots): PreviewRender {
-  const output: string[] = [];
-  const placements: MarkdownDOMSegment[] | undefined =
-    segments.every(({ segment }) => segment.rootNodeCount !== undefined) ? [] : undefined;
-  const slugs = new HeadingSlugAllocator();
-  let mathOffset = 0;
-  let firstNode = 0;
-  let joined = false;
-  for (const { segment, startLine } of segments) {
-    const ids = segment.headingSlugs.map((base) => headingIDPrefix + slugs.next(base));
-    // The root's nodes are joined by newlines before the MDX pipeline drops any, so a segment
-    // joins when it had nodes, even if none reached its HTML.
-    if (segment.hasBlocks) {
-      if (placements && segment.rootNodeCount !== undefined) {
-        const endNode = firstNode + segment.rootNodeCount + Number(joined);
-        placements.push({ source: segment, headingIDs: ids, startLine, firstNode, endNode });
-        firstNode = endNode;
-      } else {
-        if (joined) output.push("\n");
-        appendHTML(output, segment, startLine, ids, mathOffset, slots);
-      }
-      joined = true;
-    }
-    mathOffset += segment.mathCount;
-  }
-  if (placements) return {
-    segments: placements,
-    get html() { return markdownRangeHTML(placements, 0, placements.length); },
-  };
-  return { html: output.join("") };
-}
-
-export function markdownRangeHTML(segments: MarkdownDOMSegment[], start: number, end: number): string {
-  const output: string[] = [];
-  for (let index = start; index < end; index++) {
-    const { source, startLine, headingIDs } = segments[index];
-    if (index > 0) output.push("\n");
-    appendHTML(output, source, startLine, headingIDs, 0);
-  }
-  return output.join("");
-}
-
-function appendHTML(
-  output: string[], segment: RenderedSegment, startLine: number, ids: string[],
-  mathOffset: number, slots?: PreviewMathSlots,
-): void {
-  const { pieces, mathHTML } = segment;
-  output.push(expandMath(pieces[0], mathHTML, slots));
-  for (let index = 1; index < pieces.length; index += 3) {
-    const value = Number(pieces[index + 1]);
-    switch (pieces[index]) {
-      case "L":
-        output.push(String(value + startLine - 1));
-        break;
-      case "M":
-        output.push(String(value + mathOffset));
-        break;
-      default:
-        output.push(ids[value]);
-    }
-    output.push(expandMath(pieces[index + 2], mathHTML, slots));
-  }
-}
-
-// A line that may start a link reference or footnote definition: `[label]:` after
-// indentation, block quote markers and a list marker.
-const definitionLine = /^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?\[[^\]\n]*\]:/gmu;
-
-/** The definition-like lines of `text`, joined. Every definition has `]:` after its label; one
- * whose label spans lines is missed here, which costs a segment pass before its whole render. */
-function definitionCandidates(text: string): string {
-  if (!text.includes("]:")) return "";
-  return text.match(definitionLine)?.join("\n") ?? "";
-}
-
-interface Cut {
-  /** UTF-16 offset of the first character of the line the next segment starts with. */
-  offset: number;
-  /** 1-based line number of that line. */
-  line: number;
-  hash: number;
-}
-
-/** Cuts after `firstOffset`, in order. */
-function* cuts(text: string, firstOffset: number): Generator<Cut> {
-  let lineStart = 0;
-  let line = 1;
-  let previousBlank = false;
-  while (lineStart < text.length) {
-    const newline = text.indexOf("\n", lineStart);
-    const lineEnd = newline === -1 ? text.length : newline;
-    if (previousBlank && lineStart >= firstOffset && startsSegment(text, lineStart)) {
-      yield { offset: lineStart, line, hash: lineHash(text, lineStart, lineEnd) };
-    }
-    previousBlank = isBlank(text, lineStart, lineEnd);
-    if (newline === -1) break;
-    lineStart = newline + 1;
-    line += 1;
-  }
-}
-
-function isBlank(text: string, start: number, end: number): boolean {
-  for (let index = start; index < end; index += 1) {
-    const code = text.charCodeAt(index);
-    // Space, tab, and the CR of a CRLF line ending.
-    if (code !== 0x20 && code !== 0x09 && code !== 0x0d) return false;
-  }
-  return true;
-}
-
-function startsSegment(text: string, start: number): boolean {
-  const code = text.charCodeAt(start);
-  switch (code) {
-    case 0x20: // space: indented code, list continuation
-    case 0x09: // tab
-    case 0x0a: // blank line
-    case 0x0d:
-    case 0x2a: // `*` bullet or thematic break
-    case 0x2b: // `+` bullet
-    case 0x2d: // `-` bullet, thematic break, frontmatter fence
-    case 0xfeff: // byte order mark, stripped only at the start of a document
-      return false;
-  }
-  // An ordered list marker: up to nine digits, then `.` or `)`.
-  let index = start;
-  while (index < text.length && index - start < 9) {
-    const digit = text.charCodeAt(index);
-    if (digit < 0x30 || digit > 0x39) break;
-    index += 1;
-  }
-  if (index === start) return true;
-  const marker = text.charCodeAt(index);
-  return marker !== 0x2e && marker !== 0x29;
-}
-
-/** FNV-1a over the first 64 UTF-16 units: cuts depend on nearby text only, so an edit
- * moves at most the cuts around it. */
-function lineHash(text: string, start: number, end: number): number {
-  let hash = 0x811c9dc5;
-  const limit = Math.min(end, start + 64);
-  for (let index = start; index < limit; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-function noop(): void {}

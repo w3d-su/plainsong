@@ -43,60 +43,34 @@ enum WorkspaceSearchResultsPresenter {
         isWorkspaceSearchReady: Bool,
         sectionsCache: WorkspaceSearchResultSectionsCache? = nil
     ) -> WorkspaceSearchResultsPresentation {
-        if !canUseWorkspaceSearch {
-            return WorkspaceSearchResultsPresentation(
-                status: .prompt("Open a folder workspace to search."),
-                sections: [],
-                banners: [],
-                showsRetry: false
-            )
-        }
-
-        if !isWorkspaceSearchReady {
-            return WorkspaceSearchResultsPresentation(
-                status: .prompt("Preparing workspace…"),
-                sections: [],
-                banners: [],
-                showsRetry: false
-            )
-        }
-
-        if queryText.isEmpty {
-            return WorkspaceSearchResultsPresentation(
-                status: .prompt("Type to search Markdown and MDX files."),
-                sections: [],
-                banners: [],
-                showsRetry: false
-            )
-        }
+        if !canUseWorkspaceSearch { return promptPresentation("Open a folder workspace to search.") }
+        if !isWorkspaceSearchReady { return promptPresentation("Preparing workspace…") }
+        if queryText.isEmpty { return promptPresentation("Type to search Markdown and MDX files.") }
 
         let generation = searchState.queryGeneration
-        let sections = sectionsCache?.sections(
-            for: searchState.fileResults,
-            queryGeneration: generation
-        ) ?? makeSections(
-            fileResults: searchState.fileResults,
-            queryGeneration: generation
-        )
+        let sections = sectionsCache?.sections(for: searchState.fileResults, queryGeneration: generation)
+            ?? makeSections(fileResults: searchState.fileResults, queryGeneration: generation)
+        return phasePresentation(searchState: searchState, sections: sections)
+    }
 
+    private static func promptPresentation(_ message: String) -> WorkspaceSearchResultsPresentation {
+        WorkspaceSearchResultsPresentation(status: .prompt(message), sections: [], banners: [], showsRetry: false)
+    }
+
+    private static func phasePresentation(
+        searchState: WorkspaceSearchState,
+        sections: [WorkspaceSearchResultFileSectionModel]
+    ) -> WorkspaceSearchResultsPresentation {
         switch searchState.phase {
         case .idle:
-            // Non-empty chrome with idle phase (e.g. after invalidation without refresh).
             return WorkspaceSearchResultsPresentation(
                 status: sections.isEmpty ? .prompt("Type to search Markdown and MDX files.") : .hidden,
-                sections: sections,
-                banners: makeBanners(searchState: searchState),
-                showsRetry: false
+                sections: sections, banners: makeBanners(searchState: searchState), showsRetry: false
             )
-
         case .debouncing:
             return WorkspaceSearchResultsPresentation(
-                status: .waiting,
-                sections: sections,
-                banners: [],
-                showsRetry: false
+                status: .waiting, sections: sections, banners: [], showsRetry: false
             )
-
         case .searching:
             let progress = searchState.progress
             return WorkspaceSearchResultsPresentation(
@@ -104,43 +78,21 @@ enum WorkspaceSearchResultsPresenter {
                     completedFileCount: progress?.completedFileCount ?? 0,
                     candidateFileCount: progress?.candidateFileCount ?? 0
                 ),
-                sections: sections,
-                banners: makeBanners(searchState: searchState),
-                showsRetry: false
+                sections: sections, banners: makeBanners(searchState: searchState), showsRetry: false
             )
-
         case .completed:
-            let banners = makeBanners(searchState: searchState)
-            if sections.isEmpty {
-                return WorkspaceSearchResultsPresentation(
-                    status: .noResults,
-                    sections: [],
-                    banners: banners,
-                    showsRetry: false
-                )
-            }
             return WorkspaceSearchResultsPresentation(
-                status: .hidden,
-                sections: sections,
-                banners: banners,
-                showsRetry: false
+                status: sections.isEmpty ? .noResults : .hidden,
+                sections: sections, banners: makeBanners(searchState: searchState), showsRetry: false
             )
-
         case let .validationFailure(error):
             return WorkspaceSearchResultsPresentation(
-                status: .validationFailure(validationMessage(error)),
-                sections: [],
-                banners: [],
-                showsRetry: false
+                status: .validationFailure(validationMessage(error)), sections: [], banners: [], showsRetry: false
             )
-
         case let .serviceFailure(failure):
-            // Keep partial results; do not present as an empty successful search.
             return WorkspaceSearchResultsPresentation(
                 status: .serviceFailure(serviceFailureMessage(failure)),
-                sections: sections,
-                banners: makeBanners(searchState: searchState),
-                showsRetry: true
+                sections: sections, banners: makeBanners(searchState: searchState), showsRetry: true
             )
         }
     }
@@ -188,46 +140,27 @@ extension WorkspaceSearchResultsPresenter {
         )
     }
 
+    struct ActivationTarget {
+        let context: WorkspaceSearchContext
+        let fileResult: WorkspaceSearchFileResult
+        let match: TextSearchMatch
+    }
+
     /// Resolves a row back to the live search payload for activation (no URL rebuild).
     static func activationLookup(
         rowID: WorkspaceSearchResultRowID,
         searchState: WorkspaceSearchState
-    ) -> (
-        context: WorkspaceSearchContext,
-        fileResult: WorkspaceSearchFileResult,
-        match: TextSearchMatch
-    )? {
+    ) -> ActivationTarget? {
         guard let context = searchState.activeContext,
               context.queryGeneration == rowID.queryGeneration,
-              searchState.queryGeneration == rowID.queryGeneration
-        else {
-            return nil
-        }
-
-        guard let fileResult = searchState.fileResults.first(where: {
-            Data($0.relativePath.utf8) == rowID.pathUTF8
-        }) else {
-            return nil
-        }
-
-        guard fileResult.fileAuthority != nil else {
-            return nil
-        }
-
-        guard rowID.ordinal >= 0,
-              rowID.ordinal < fileResult.matches.count
-        else {
-            return nil
-        }
-
+              searchState.queryGeneration == rowID.queryGeneration,
+              let fileResult = searchState.fileResults.first(where: { Data($0.relativePath.utf8) == rowID.pathUTF8 }),
+              fileResult.fileAuthority != nil,
+              rowID.ordinal >= 0, rowID.ordinal < fileResult.matches.count
+        else { return nil }
         let match = fileResult.matches[rowID.ordinal]
-        guard match.range.location == rowID.matchLocation,
-              match.range.length == rowID.matchLength
-        else {
-            return nil
-        }
-
-        return (context, fileResult, match)
+        guard match.range.location == rowID.matchLocation, match.range.length == rowID.matchLength else { return nil }
+        return ActivationTarget(context: context, fileResult: fileResult, match: match)
     }
 
     // MARK: Private

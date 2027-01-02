@@ -99,8 +99,10 @@ make build       # 產生 Plainsong.xcodeproj 並建置
 make test-plan   # 預覽目前改動會跑哪些測試
 make test-changed # 跑一次選出的測試
 make test-watch  # 存檔後自動重跑，按 Ctrl-C 停止
+make test-fast   # 同樣的選測流程，或用 TEST_METHOD=Bundle/Class/testMethod 跑單一 XCTest
 make test        # Swift 套件測試 + App 測試 + 預覽 vitest 測試
 cd preview-src && npm run typecheck
+make verify      # 審查前檢查：lint + 工具測試 + 完整 Mac 測試 + 預覽檢查
 ```
 
 想加快完整測試，可用 `make test-parallel`，讓套件測試最多同時跑兩組。

@@ -97,8 +97,8 @@ final class EditorReplaceWYSIWYGTests: XCTestCase {
     func testAdjacentMatchNeitherRevealsFoldNorRefuses() async throws {
         let ready = try await foldedReady(source: "Intro **one**tail", pattern: "tail")
         try navigateAndReveal(ready, replacement: "TAIL")
-        let region = try XCTUnwrap(ready.fixture.textView.replacePresentationSnapshot?.styledText.foldPlan?.regions
-            .first)
+        let region =
+            try XCTUnwrap(ready.fixture.textView.replacePresentationSnapshot?.styledText.foldPlan?.regions.first)
         XCTAssertFalse(region.isRevealed)
         XCTAssertTrue(hasHiddenAttributes(ready))
         guard case .replaced = EditorReplaceSingleSupport.perform(ready, replacement: "TAIL") else {
@@ -261,8 +261,8 @@ final class EditorReplaceWYSIWYGTests: XCTestCase {
         storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { attrs, _, _ in
             hidden = hidden || WYSIWYGInlineFoldPresentation.containsFoldedDelimiterAttributes(attrs)
                 || (attrs[WYSIWYGImagePresentationMarker.attribute] as? WYSIWYGImagePresentationMarker).map {
-                    $0.generation == ready.fixture.textView.wysiwygZeroWidthContentStorageDelegate?
-                        .imagePresentationGeneration
+                    $0.generation
+                        == ready.fixture.textView.wysiwygZeroWidthContentStorageDelegate?.imagePresentationGeneration
                 } == true
         }
         return hidden

@@ -73,6 +73,24 @@ def run_scripts(workflow):
 
 
 class CICoverageTests(unittest.TestCase):
+    def test_required_aggregate_includes_every_ci_job(self):
+        jobs = re.search(r"(?ms)^jobs:\n(.*?)(?=^  build-and-test:)", CI)
+        self.assertIsNotNone(jobs, "CI jobs must appear before the required aggregate")
+        declared = set(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):", jobs[1]))
+
+        aggregate = re.search(r"(?m)^    needs: \[([^]]+)\]$", CI)
+        self.assertIsNotNone(aggregate, "build-and-test must enumerate its upstream jobs")
+        required = {name.strip() for name in aggregate[1].split(",")}
+
+        self.assertEqual(required, declared)
+
+    def test_codeql_runs_on_manual_dispatch_and_is_aggregated(self):
+        codeql = re.search(r"(?ms)^  codeql:\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)", CI)
+        self.assertIsNotNone(codeql)
+        self.assertIn("if: ${{ needs.changes.outputs.docs_only != 'true' }}", codeql[1])
+        self.assertNotIn("github.event_name != 'workflow_dispatch'", codeql[1])
+        self.assertIn("needs: [changes, codeql,", CI)
+
     def test_codeql_is_part_of_the_required_gate_and_runs_on_dispatch(self):
         aggregate = re.search(r"(?ms)^  build-and-test:\n.*?^    needs: \[([^]]+)\]", CI)
         self.assertIsNotNone(aggregate, "build-and-test must declare its complete needs list")
@@ -215,6 +233,16 @@ class CICoverageTests(unittest.TestCase):
         phony = {name for line in re.findall(r"(?m)^\.PHONY:(.*)$", MAKEFILE) for name in line.split()}
         rules = set(re.findall(r"(?m)^([A-Za-z0-9_.-]+):", MAKEFILE))
         self.assertEqual(phony - rules, set())
+
+    def test_unknown_package_lane_fails_closed(self):
+        result = subprocess.run(
+            ["make", "--no-print-directory", "test-packages-lane-does-not-exist"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown test package lane", result.stderr)
 
     def test_clean_removes_every_package_and_the_release_directory(self):
         body = target_body("clean")

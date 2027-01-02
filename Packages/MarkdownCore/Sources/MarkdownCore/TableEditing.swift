@@ -1,19 +1,134 @@
 import Foundation
 
+private typealias Edit = MarkdownTextEditingSupport
+
+/// One GFM pipe-table row: its unescaped pipes and its cells, in absolute UTF-16 offsets.
+public struct MarkdownTableRowStructure: Equatable, Sendable {
+    public enum Alignment: Equatable, Sendable { case none, left, center, right }
+
+    public struct Cell: Equatable, Sendable {
+        public let rawRange: NSRange, contentRange: NSRange, trimmedText: String
+        public init(rawRange: NSRange, contentRange: NSRange, trimmedText: String) {
+            self.rawRange = rawRange
+            self.contentRange = contentRange
+            self.trimmedText = trimmedText
+        }
+
+        /// Whether this cell is a delimiter-row cell such as `---`, `:--`, `:-:` or `--:`.
+        public var isDelimiter: Bool {
+            MarkdownTableRowStructure.isDelimiterCell(trimmedText)
+        }
+
+        public var alignment: Alignment {
+            let trimmed = trimmedText.trimmingCharacters(in: .whitespaces)
+            return switch (trimmed.hasPrefix(":"), trimmed.hasSuffix(":")) {
+            case (true, true): .center
+            case (true, false): .left
+            case (false, true): .right
+            case (false, false): .none
+            }
+        }
+    }
+
+    public let lineRange: NSRange, pipeOffsets: [Int], hasLeadingPipe: Bool, hasTrailingPipe: Bool, cells: [Cell]
+
+    /// Parses `line` (without its terminator), which starts at `lineStart` in the document.
+    /// Returns nil when the line has no unescaped pipe.
+    public init?(line: String, lineStart: Int) {
+        guard lineStart >= 0, let layout = Layout(line),
+              layout.storage.length <= Int.max - lineStart else { return nil }
+        lineRange = NSRange(lineStart, layout.storage.length)
+        pipeOffsets = layout.pipes.map { $0 + lineStart }
+        hasLeadingPipe = layout.leading
+        hasTrailingPipe = layout.trailing
+        cells = layout.cells(at: lineStart)
+    }
+
+    /// Whether every cell is a delimiter cell, as in the row under a table's header.
+    public var isDelimiterRow: Bool {
+        !cells.isEmpty && cells.allSatisfy(\.isDelimiter)
+    }
+
+    static func isDelimiterCell(_ text: String) -> Bool {
+        var body = text.trimmingCharacters(in: .whitespaces)[...]
+        if body.first == ":" { body.removeFirst() }
+        if body.last == ":" { body.removeLast() }
+        return !body.isEmpty && body.allSatisfy { $0 == "-" }
+    }
+
+    struct Layout {
+        let storage: NSString, pipes: [Int], leading: Bool, trailing: Bool, count: Int
+
+        init?(_ line: String) {
+            guard line.utf8.contains(124) else { return nil }
+            var pipes: [Int] = [], escaped = false, firstContent: Int?, lastContent: Int?
+            for (idx, unit) in line.utf16.enumerated() {
+                if unit == 124, !escaped { pipes.append(idx) }
+                if unit != 32, unit != 9 {
+                    if firstContent == nil { firstContent = idx }
+                    lastContent = idx
+                }
+                escaped = unit == 92 && !escaped
+            }
+            guard !pipes.isEmpty else { return nil }
+            leading = pipes.first == firstContent
+            trailing = pipes.last == lastContent
+            count = pipes.count + 1 - (leading ? 1 : 0) - (trailing ? 1 : 0)
+            guard count > 0 else { return nil }
+            self.pipes = pipes
+            storage = line as NSString
+        }
+
+        var isDelimiterRow: Bool {
+            (0 ..< count)
+                .allSatisfy { MarkdownTableRowStructure.isDelimiterCell(storage.substring(with: rawRange(of: $0))) }
+        }
+
+        func cells(at lineStart: Int) -> [Cell] {
+            (0 ..< count).map { col in
+                let raw = rawRange(of: col)
+                return Cell(
+                    rawRange: NSRange(lineStart + raw.location, raw.length),
+                    contentRange: contentRange(of: col, at: lineStart),
+                    trimmedText: storage.substring(with: raw).trimmingCharacters(in: .whitespaces)
+                )
+            }
+        }
+
+        func contentRange(of col: Int, at lineStart: Int) -> NSRange {
+            let raw = rawRange(of: col)
+            var start = raw.location, end = NSMaxRange(raw)
+            while start < end, storage.character(at: start) == 32 || storage.character(at: start) == 9 {
+                start += 1
+            }
+            while end > start, storage.character(at: end - 1) == 32 || storage.character(at: end - 1) == 9 {
+                end -= 1
+            }
+            if start == end, raw.length > 0 {
+                start = raw.location
+                end = raw.location + 1
+            }
+            return NSRange(lineStart + start, max(0, end - start))
+        }
+
+        private func rawRange(of col: Int) -> NSRange {
+            let boundary = col + (leading ? 1 : 0)
+            let start = boundary == 0 ? 0 : pipes[boundary - 1] + 1
+            return NSRange(start, (boundary == pipes.count ? storage.length : pipes[boundary]) - start)
+        }
+    }
+}
+
 enum TableEditing {
     static func format(in text: String, selection: NSRange) -> MarkdownEditResult? {
         guard let block = TableBlock(containing: selection.location, in: text, for: .format) else { return nil }
-
         let formatted = block.formattedText()
         guard formatted != block.storage.substring(with: block.range) else { return nil }
-
-        let formattedStorage = formatted as NSString
-        var caret = min(selection.location - block.range.location, formattedStorage.length)
-        if !formattedStorage.isScalarBoundary(at: caret) { caret += 1 }
-        return MarkdownTextEditingSupport.replacement(
-            range: block.range,
-            string: formatted,
-            selection: NSRange(location: block.range.location + caret, length: 0)
+        let storage = formatted as NSString
+        var caret = min(selection.location - block.range.location, storage.length)
+        if !storage.isScalarBoundary(at: caret) { caret += 1 }
+        return MarkdownEditResult(
+            block.range, formatted, sel: NSRange(block.range.location + caret, 0)
         )
     }
 
@@ -21,138 +136,109 @@ enum TableEditing {
         guard let block = TableBlock(containing: selection.location, in: text, for: .navigation) else { return nil }
         let target = block.adjacentCell(at: selection.location, backwards: backwards)
         if target == nil, NSMaxRange(selection) > block.current.line.fullEndLocation,
-           let indentation = ListEditing.handleTab(in: text, selection: selection, backwards: backwards)
-        {
-            return indentation
-        }
+           let indent = ListEditing.handleTab(in: text, selection: selection, backwards: backwards) { return indent }
         // Declining a boundary key lets native input overwrite the selected text.
-        return MarkdownTextEditingSupport.replacement(
-            range: NSRange(location: selection.location, length: 0),
-            string: "",
-            selection: target ?? selection
-        )
+        return MarkdownEditResult(NSRange(selection.location, 0), "", sel: target ?? selection)
     }
 
     static func handleEnter(in text: String, selection: NSRange) -> MarkdownEditResult? {
         guard selection.length == 0,
-              let block = TableBlock(containing: selection.location, in: text, for: .insertRow) else { return nil }
-        let row = block.current.line
-        guard row.range != block.delimiter.range,
-              // A table inside fenced code, such as a Markdown example, is code: Enter
-              // there is a plain newline.
-              MarkdownFenceScanner.openFence(
-                  in: text,
-                  before: row.range.location,
-                  indentation: .anyWhitespace
-              ) == nil
-        else { return nil }
-
-        let inHeader = row.range.location < block.delimiter.range.location
-        let insertion = inHeader ? block.delimiter.endLocation : selection.location
-        let newline = MarkdownTextEditingSupport.insertedLineTerminator(on: inHeader ? block.delimiter : row, in: text)
-        let rowText = "|" + String(repeating: "  |", count: block.columnCount)
-        let replacement = "\(newline)\(rowText)"
-        return MarkdownTextEditingSupport.replacement(
-            range: NSRange(location: insertion, length: 0),
-            string: replacement,
-            // The first cell's second space, between its padding spaces.
-            selection: NSRange(
-                location: insertion + MarkdownTextEditingSupport.utf16Length(newline) + 2,
-                length: 1
-            )
+              let block = TableBlock(containing: selection.location, in: text, for: .insertRow),
+              block.current.line.range != block.delimiter.range else { return nil }
+        let inHeader = block.current.line.range.location < block.delimiter.range.location
+        let ins = inHeader ? block.delimiter.endLocation : selection.location
+        let nl = Edit.insertedLineTerminator(on: inHeader ? block.delimiter : block.current.line, in: text)
+        return MarkdownEditResult(
+            ins, 0, "\(nl)|" + String(repeating: "  |", count: block.headerColumnCount),
+            sel: ins + (nl as NSString).length + 2, 1
         )
+    }
+
+    static func displayWidth(of string: String) -> Int {
+        MonospaceDisplayWidth.cells(in: string)
     }
 }
 
 private struct TableBlock {
     enum Purpose { case format, navigation, insertRow }
-
-    let rows: ArraySlice<TableRow>
-    let current: TableRow
-    let delimiter: MarkdownLine
-    let storage: NSString
-    let range: NSRange
-
-    var columnCount: Int {
-        rows.lazy.map(\.layout.count).max() ?? 0
-    }
+    let rows: ArraySlice<TableRow>, current: TableRow, delimiter: MarkdownLine
+    let headerColumnCount: Int, storage: NSString, range: NSRange
 
     init?(containing location: Int, in text: String, for purpose: Purpose) {
         storage = text as NSString
-        let line = MarkdownTextEditingSupport.line(containing: location, in: storage)
-        guard let current = TableRow(line: line), purpose != .insertRow || current.isAtEnd(location) else { return nil }
+        let line = Edit.line(containing: location, in: storage)
+        guard let current = TableRow(line: line), purpose != .insertRow || current.isAtEnd(location)
+        else { return nil }
         self.current = current
-        var collected = [current]
-        var before = line.range.location
+        var collected = Self.collectPrecedingRows(from: current, in: storage, purpose: purpose)
+        let curIdx = collected.count - 1
+        var cur = line
+        while cur.fullEndLocation < storage.length, purpose != .navigation || collected.count - curIdx <= 2 {
+            cur = Edit.line(containing: cur.fullEndLocation, in: storage)
+            guard let row = TableRow(line: cur) else { break }
+            collected.append(row)
+        }
+        guard let delimIdx = collected.indices.dropFirst().first(where: {
+                  collected[$0].layout.count == collected[$0 - 1].layout.count && collected[$0].isDelimiter
+              }), curIdx >= delimIdx - 1,
+              // A table inside fenced code, such as a Markdown example, is code. This reads the document from
+              // its start, so it comes last.
+              !MarkdownFenceScanner.isInsideFence(in: text, before: line.range.location) else { return nil }
+        let startIdx = purpose == .navigation ? max(delimIdx - 1, curIdx - 3) : delimIdx - 1
+        rows = collected[startIdx...]
+        delimiter = collected[delimIdx].line
+        headerColumnCount = collected[delimIdx].layout.count
+        let start = collected[startIdx].line.range.location
+        range = NSRange(start, collected[collected.count - 1].line.endLocation - start)
+    }
+
+    private static func collectPrecedingRows(from current: TableRow, in storage: NSString,
+                                             purpose: Purpose) -> [TableRow]
+    {
+        var collected = [current], before = current.line.range.location
         var nextProbe = purpose == .navigation ? 8 : Int.max
         while before > 0 {
-            var delimiterWidth: Int?
+            var delimWidth: Int?
             if collected.count == nextProbe, let next = collected.last {
                 if next.isDelimiter {
-                    delimiterWidth = next.layout.count
+                    delimWidth = next.layout.count
                     nextProbe = collected.count * 2
                 } else {
-                    let earlier = Self.skipBodyRows(before: before, in: storage)
+                    let earlier = skipBodyRows(before: before, in: storage)
                     nextProbe = before - earlier < 64 ? collected.count * 2 : collected.count + 1
                     before = earlier
                 }
             }
-            guard let previous = MarkdownTextEditingSupport.line(before: before, in: storage),
-                  let row = TableRow(line: previous) else { break }
+            guard before > 0, let row = TableRow(line: Edit.line(containing: before - 1, in: storage)) else { break }
             collected.append(row)
-            if row.layout.count == delimiterWidth { break }
-            before = previous.range.location
+            if row.layout.count == delimWidth { break }
+            before = row.line.range.location
         }
-        collected.reverse()
-        let currentIndex = collected.count - 1
-        var cursor = line
-        while cursor.fullEndLocation < storage.length, purpose != .navigation || collected.count - currentIndex <= 2 {
-            cursor = MarkdownTextEditingSupport.line(containing: cursor.fullEndLocation, in: storage)
-            guard let row = TableRow(line: cursor) else { break }
-            collected.append(row)
-        }
-
-        // GFM starts a table at its header row, the line directly above the first
-        // delimiter row. Earlier lines that merely contain `|` are paragraph text: they
-        // are neither part of the block nor a place the table helpers act from.
-        guard let delimiterIndex = collected.indices.dropFirst().first(where: { index in
-            let header = collected[index - 1]
-            let delimiter = collected[index]
-            return delimiter.layout.count == header.layout.count && delimiter.isDelimiter
-        }) else { return nil }
-        let headerIndex = delimiterIndex - 1
-        guard currentIndex >= headerIndex else { return nil }
-        let startIndex = purpose == .navigation ? max(headerIndex, currentIndex - 3) : headerIndex
-        rows = collected[startIndex...]
-        delimiter = collected[delimiterIndex].line
-        let start = collected[startIndex].line.range.location
-        let last = collected[collected.count - 1]
-        range = NSRange(location: start, length: last.line.endLocation - start)
+        return collected.reversed()
     }
 
     private static func skipBodyRows(before location: Int, in storage: NSString) -> Int {
-        withUnsafeTemporaryAllocation(of: unichar.self, capacity: 4096) { buffer in
+        withUnsafeTemporaryAllocation(of: unichar.self, capacity: 4096) { buf in
             var before = location
             chunks: while before > 0 {
-                let count = min(before, buffer.count)
-                let base = before - count
-                storage.getCharacters(buffer.baseAddress!, range: NSRange(location: base, length: count))
+                let count = min(before, buf.count), base = before - count
+                storage.getCharacters(buf.baseAddress!, range: NSRange(base, count))
                 var row = count
                 while row > 0 {
                     var end = row - 1
-                    if buffer[end] == 10, end > 0, buffer[end - 1] == 13 { end -= 1 }
+                    if buf[end] == 10, end > 0, buf[end - 1] == 13 { end -= 1 }
                     var start = end
-                    while start > 0, buffer[start - 1] != 10, buffer[start - 1] != 13 {
+                    while start > 0, buf[start - 1] != 10, buf[start - 1] != 13 {
                         start -= 1
                     }
                     if start == 0, base > 0 {
                         if row < count { break }
-                        guard let first = buffer[..<end].firstIndex(where: { $0 != 92 }),
-                              TableRow.isKnownBody(buffer[(first + 1) ..< end]) else { return before }
-                        before = MarkdownTextEditingSupport.lineStart(before: base, in: storage)
+                        guard let first = buf[..<end].firstIndex(where: { $0 != 92 }),
+                              TableRow.isKnownBody(buf[(first + 1) ..< end]) else { return before }
+                        before = Edit.lineStart(before: base, in: storage)
                         continue chunks
                     }
-                    guard TableRow.isKnownBody(buffer[start ..< end]) else { return base + row }
+                    guard TableRow.isKnownBody(buf[start ..< end]) else { return base + row }
                     row = start
                 }
                 before = base + row
@@ -162,15 +248,14 @@ private struct TableBlock {
     }
 
     func adjacentCell(at caret: Int, backwards: Bool) -> NSRange? {
-        var following: NSRange?
-        var foundCurrent = false
+        var following: NSRange?, found = false
         for row in rows.reversed() where row.line.range != delimiter.range {
-            for column in (0 ..< row.layout.count).reversed() {
-                let cell = row.layout.contentRange(of: column, at: row.line.range.location)
-                if foundCurrent { return cell }
+            for col in (0 ..< row.layout.count).reversed() {
+                let cell = row.layout.contentRange(of: col, at: row.line.range.location)
+                if found { return cell }
                 if cell.location <= caret {
                     if !backwards { return following }
-                    foundCurrent = true
+                    found = true
                 }
                 following = cell
             }
@@ -179,93 +264,42 @@ private struct TableBlock {
     }
 
     func formattedText() -> String {
-        let cellsByRow = rows.map(\.cells)
-        var widths = Array(repeating: 3, count: columnCount)
+        let cellsByRow = rows.map { $0.layout.cells(at: $0.line.range.location) }
+        var widths = Array(repeating: 3, count: rows.lazy.map(\.layout.count).max() ?? 0)
         for (row, cells) in zip(rows, cellsByRow) where row.line.range != delimiter.range {
-            for (column, cell) in cells.enumerated() {
-                widths[column] = max(widths[column], displayWidth(of: cell.trimmedText))
+            for (col, cell) in cells.enumerated() {
+                widths[col] = max(
+                    widths[col],
+                    TableEditing.displayWidth(of: cell.trimmedText)
+                )
             }
         }
-        var formatted = ""
-        for (row, sourceCells) in zip(rows, cellsByRow) {
-            let cells = (0 ..< widths.count).map { column -> String in
-                let cell = column < sourceCells.count ? sourceCells[column] : nil
+        return zip(rows, cellsByRow).map { row, srcCells -> String in
+            let cells = (0 ..< widths.count).map { col -> String in
+                let cell = col < srcCells.count ? srcCells[col] : nil
                 if row.line.range == delimiter.range {
-                    return separatorText(for: cell?.alignment ?? .none, width: widths[column])
+                    return switch cell?.alignment ?? .none {
+                    case .none: String(repeating: "-", count: widths[col])
+                    case .left: ":" + String(repeating: "-", count: max(2, widths[col] - 1))
+                    case .right: String(repeating: "-", count: max(2, widths[col] - 1)) + ":"
+                    case .center: ":" + String(repeating: "-", count: max(1, widths[col] - 2)) + ":"
+                    }
                 }
-                return pad(cell?.trimmedText ?? "", toDisplayWidth: widths[column])
+                let txt = cell?.trimmedText ?? ""
+                return txt + String(repeating: " ", count: max(0, widths[col] - TableEditing.displayWidth(of: txt)))
             }
-            formatted += "| " + cells.joined(separator: " | ") + " |"
-            if row.line.endLocation < NSMaxRange(range) {
-                formatted += storage.substring(with: row.line.terminatorRange)
-            }
-        }
-        return formatted
-    }
-
-    private func pad(_ string: String, toDisplayWidth width: Int) -> String {
-        let padding = max(0, width - displayWidth(of: string))
-        return string + String(repeating: " ", count: padding)
-    }
-
-    private func displayWidth(of string: String) -> Int {
-        MonospaceDisplayWidth.cells(in: string)
-    }
-
-    private func separatorText(for alignment: MarkdownTableRowStructure.Alignment, width: Int) -> String {
-        switch alignment {
-        case .none:
-            String(repeating: "-", count: width)
-        case .left:
-            ":" + String(repeating: "-", count: max(2, width - 1))
-        case .right:
-            String(repeating: "-", count: max(2, width - 1)) + ":"
-        case .center:
-            ":" + String(repeating: "-", count: max(1, width - 2)) + ":"
-        }
+            let suffix = row.line.endLocation < NSMaxRange(range) ? storage
+                .substring(with: row.line.terminatorRange) : ""
+            return "| " + cells.joined(separator: " | ") + " |" + suffix
+        }.joined()
     }
 }
 
 private struct TableRow {
     private static let whitespaces = CharacterSet.whitespaces
-
-    let line: MarkdownLine
-    let layout: MarkdownTableRowStructure.Layout
-
-    var cells: [MarkdownTableRowStructure.Cell] {
-        layout.cells(at: line.range.location)
-    }
-
+    let line: MarkdownLine, layout: MarkdownTableRowStructure.Layout
     var isDelimiter: Bool {
         line.text.utf8.contains(45) && layout.isDelimiterRow
-    }
-
-    static func isKnownBody(_ units: Slice<UnsafeMutableBufferPointer<unichar>>) -> Bool {
-        var hasPipe = false
-        var hasText = false
-        var hasDash = false
-        var escaped = false
-        for unit in units {
-            switch unit {
-            case 124 where !escaped:
-                if hasPipe, !hasDash { return true }
-                hasPipe = true
-                hasDash = false
-            case 45: hasDash = true
-            case 9, 32, 58: break
-            // U+3000 is the last Foundation whitespace. Even a partial
-            // surrogate pair in a scan chunk rules out a delimiter cell.
-            case 128 ... 0x3000:
-                if !hasText, let scalar = Unicode.Scalar(unit) {
-                    hasText = !whitespaces.contains(scalar)
-                }
-            default:
-                hasText = true
-            }
-            if hasPipe, hasText { return true }
-            escaped = unit == 92 && !escaped
-        }
-        return false
     }
 
     init?(line: MarkdownLine) {
@@ -275,17 +309,31 @@ private struct TableRow {
         self.layout = layout
     }
 
-    func isAtEnd(_ location: Int) -> Bool {
-        let storage = layout.storage
-        var end = storage.length
-        while end > 0 {
-            let unit = storage.character(at: end - 1)
-            if unit == 32 || unit == 9 {
-                end -= 1
-            } else {
-                break
-            }
+    static func isKnownBody(_ units: Slice<UnsafeMutableBufferPointer<unichar>>) -> Bool {
+        var hasPipe = false, hasText = false, hasDash = false, escaped = false
+        for unit in units {
+            if unit == 124, !escaped {
+                if hasPipe, !hasDash { return true }
+                hasPipe = true
+                hasDash = false
+            } else if unit == 45 {
+                hasDash = true
+            } else if unit != 9, unit != 32, unit != 58,
+                      unit < 128 || unit > 0x3000 || Unicode.Scalar(unit).map({ !whitespaces.contains($0) }) == true
+            { hasText = true }
+            if hasPipe, hasText { return true }
+            escaped = unit == 92 && !escaped
         }
-        return location == line.range.location + end
+        return false
+    }
+
+    func isAtEnd(_ loc: Int) -> Bool {
+        var end = layout.storage.length
+        while end > 0,
+              layout.storage.character(at: end - 1) == 32 || layout.storage.character(at: end - 1) == 9
+        {
+            end -= 1
+        }
+        return loc == line.range.location + end
     }
 }

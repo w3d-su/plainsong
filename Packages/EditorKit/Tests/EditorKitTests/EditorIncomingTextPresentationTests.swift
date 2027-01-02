@@ -153,9 +153,10 @@ final class EditorIncomingTextPresentationTests: XCTestCase {
     }
 
     /// The marked-text guard is unchanged: the candidate defers, the commit publishes, and
-    /// the deferred document-transition retry installs the refreshed source through
+    /// the deferred document-transition retry installs a source that changed since through
     /// `assignWholeSource` — proven by the presentation bookkeeping it discards and the
-    /// live Find request the same installation pass re-materialises.
+    /// live Find request the same installation pass re-materialises. An unchanged source is
+    /// covered by `EditorDeferredTransitionRetryTests`.
     func testIncomingSourceWhileMarkedTextExistsDefersToTheRetry() async throws {
         let original = Self.longSource(word: "wprd")
         let match = (original as NSString).range(of: "bold")
@@ -190,13 +191,16 @@ final class EditorIncomingTextPresentationTests: XCTestCase {
         )
 
         fixture.textView.insertText("台", replacementRange: .notFound)
-        let committed = original + "台"
+        XCTAssertEqual(fixture.model.source, original + "台")
+        let reloaded = original + "台 reloaded"
+        fixture.model.source = reloaded
+        fixture.model.revision += 1
         for _ in 0 ..< 16 {
             await Task.yield()
         }
 
-        XCTAssertEqual(EditorReplaceBatchSpikeSupport.viewText(in: fixture.textView), committed)
-        XCTAssertEqual(fixture.model.source, committed)
+        XCTAssertEqual(EditorReplaceBatchSpikeSupport.viewText(in: fixture.textView), reloaded)
+        XCTAssertEqual(fixture.model.source, reloaded)
         XCTAssertTrue(fixture.coordinator.isPreparedDocumentInstalled)
         XCTAssertNil(
             fixture.coordinator.lastAppliedHighlightFoldPlan,

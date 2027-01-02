@@ -1,79 +1,79 @@
 import Foundation
 import MarkdownCore
 
-/// Debounced, revision-fenced in-document find controller (PR B).
+/// Immutable document binding observed by in-document find.
+public struct EditorFindDocumentBinding: Equatable, Sendable {
+    public let identity: EditorDocumentIdentity?, text: String, revision: UInt64
+    public init(identity: EditorDocumentIdentity?, text: String, revision: UInt64) {
+        self.identity = identity
+        self.text = text
+        self.revision = revision
+    }
+
+    public static let empty = EditorFindDocumentBinding(identity: nil, text: "", revision: 0)
+}
+
+/// Why a match was scheduled — decides whether completion emits navigation.
 ///
-/// Match work is admitted after debounce and runs off the main actor by default.
-/// `Task.detached` does not inherit cancellation and `TextSearchEngine` has no cancel
-/// points, so "cancel" means the in-flight result is **dropped** at apply time (fence),
-/// not that the engine call is interrupted. Find never mutates source text.
-///
-/// **Navigation IDs:** when `navigationIDProvider` is installed (production App), IDs come
-/// from the shared `editorNavigationGeneration` domain used by workspace search. When nil
-/// (unit tests), a controller-local sequence is used — safe only while nothing else shares
-/// the `editorNavigationCommand` channel.
+/// Product rules (docs/editor-find-gates.md §5.1):
+/// - `.query` → navigate to the match resolved from the caret anchor
+/// - `.edit` / `.rebind` → recompute session/counter only; do **not** move selection
+enum EditorFindScheduleReason: Equatable { case query, patternOnly, edit, rebind, replacement(resumeUTF16: Int) }
+
+/// Debounced, revision-fenced in-document find controller.
 @MainActor
 public final class EditorFindController {
-    public private(set) var session: EditorFindSession?
-    public private(set) var pendingNavigationCommand: EditorNavigationCommand?
-    public private(set) var documentBinding: EditorFindDocumentBinding
-    public private(set) var query: TextSearchQuery?
-    public private(set) var caretAnchorUTF16: Int = 0
-    public private(set) var queryGeneration: UInt64 = 0
-    /// True when the last applied match observed `!Thread.isMainThread` inside the worker.
-    public private(set) var lastMatchRanOffMain = false
-    public private(set) var completedMatchCount = 0
-    public private(set) var cancelledMatchCount = 0
-    public private(set) var droppedStaleMatchCount = 0
+    struct Arm: Equatable { var publication: EditorFindDocumentBinding? }
+    private struct PendingStep: Equatable {
+        let generation: UInt64, firstDirection: Int
+        var netSteps: Int
+    }
+
+    private struct Fence: Equatable { let id: EditorDocumentIdentity?, rev, gen: UInt64 }
+
+    struct BatchReplacementAdmission {
+        let plan: MarkdownCore.EditorReplaceBatchPlan, text: String, revision: UInt64
+        let preWriteCurrentMatch: TextSearchMatch?, preWriteCaretUTF16, mappedAnchorUTF16: Int
+    }
+
+    public private(set) var session: EditorFindSession?, pendingNavigationCommand: EditorNavigationCommand?
+    public private(set) var documentBinding: EditorFindDocumentBinding, query: TextSearchQuery?
+    public private(set) var caretAnchorUTF16 = 0, queryGeneration: UInt64 = 0, lastMatchRanOffMain = false
+    public private(set) var completedMatchCount = 0, cancelledMatchCount = 0, droppedStaleMatchCount = 0
+    /// Searches that stopped before their end because a newer one replaced them.
+    private(set) var interruptedMatchCount = 0
     /// Ordinary `.edit` schedules. A replacement revision must not increment this.
-    private(set) var editScheduleCount = 0
-    /// `afterOneReplace` rescans admitted (one full `EditorFindSession.search` each).
-    private(set) var replacementEngineInvocationCount = 0
-    /// Replacement publications admitted. One revision admits one.
-    private(set) var replacementScheduleCount = 0
+    private(set) var editScheduleCount = 0, replacementEngineInvocationCount = 0, replacementScheduleCount = 0
     private(set) var lastScheduleReason: EditorFindScheduleReason?
-    /// Set only while a single Replace's own native write runs (see `+Replacement`).
-    var armedReplacementPublication: EditorFindReplacementArm?
-    /// Publications recorded by an armed write instead of scheduling `.edit`.
-    var recordedReplacementPublicationCount = 0
+    var armedReplacementPublication: Arm?, recordedReplacementPublicationCount = 0
 
     /// Debounce before match admission. Tests may set to 0.
     public var debounceNanoseconds: UInt64 = 150_000_000
+    public var navigationIDProvider: (() -> UInt64)?, onSessionDidChange: (() -> Void)?
+    var forceMainActorMatchForTesting = false, testMatchHold: EditorFindMatchHold?
 
-    /// Optional shared-domain ID source (App installs `advanceEditorNavigationGeneration`).
-    /// When nil, falls back to a controller-local sequence for isolated unit tests.
-    public var navigationIDProvider: (() -> UInt64)?
-
-    /// Invoked on the main actor after a generation’s session (and optional navigation)
-    /// is applied, or after a query is cleared / session invalidated.
-    public var onSessionDidChange: (() -> Void)?
-
-    /// Test seam: when true, match work runs on the main actor (off-main negative control).
-    /// Internal only — must never be reachable from App or other production clients
-    /// (would put the synchronous engine on the main actor and break §12).
-    var forceMainActorMatchForTesting = false
-
-    /// Test seam: when set, the match worker awaits `waitIfHeld()` before searching.
-    /// Internal only (`@testable import`).
-    var testMatchHold: EditorFindMatchHold?
-
-    private var navigationSequence: UInt64 = 0
-    private let matchWorker = EditorFindMatchWorker()
-    private var stepIntentState = EditorFindStepIntentState()
+    private var navigationSequence: UInt64 = 0, activateCurrentOnNextStep = false, pendingStep: PendingStep?
+    private var matchTask, debounceTask: Task<Void, Never>?
 
     public init(documentBinding: EditorFindDocumentBinding = .empty) {
         self.documentBinding = documentBinding
     }
 
-    // MARK: - Document lifecycle (F4 / F4b controller half)
+    deinit {
+        matchTask?.cancel()
+        debounceTask?.cancel()
+    }
 
     /// Rebinds to a new document: cancel, clear, re-run. Does **not** auto-navigate.
     public func rebindDocument(_ binding: EditorFindDocumentBinding) {
         armedReplacementPublication = nil
-        let identityChanged = binding.identity != documentBinding.identity
+        let changed = binding.identity != documentBinding.identity
         documentBinding = binding
-        if identityChanged {
-            clearSessionKeepingQuery()
+        if changed {
+            session = nil
+            pendingNavigationCommand = nil
+            activateCurrentOnNextStep = false
+            pendingStep = nil
         }
         scheduleMatch(reason: .rebind)
     }
@@ -81,21 +81,19 @@ public final class EditorFindController {
     /// Source publication: an ordinary `.edit` recomputes matches/counter and does
     /// **not** move the selection.
     ///
-    /// While a single Replace's own native write is in progress, the publication is
+    /// While a Replace's own native write is in progress, the publication is
     /// only recorded. The executor then admits it as one `.replacement` rescan that
     /// navigates to the continuation, or hands it back here as an ordinary edit.
     public func documentTextDidChange(text: String, revision: UInt64) {
-        guard revision != documentBinding.revision || text != documentBinding.text else {
+        guard revision != documentBinding.revision || !ExactSourceText.matches(text, documentBinding.text)
+        else { return }
+        let next = EditorFindDocumentBinding(identity: documentBinding.identity, text: text, revision: revision)
+        if armedReplacementPublication != nil {
+            recordedReplacementPublicationCount &+= 1
+            armedReplacementPublication?.publication = next
             return
         }
-        if recordArmedReplacementPublication(text: text, revision: revision) {
-            return
-        }
-        documentBinding = EditorFindDocumentBinding(
-            identity: documentBinding.identity,
-            text: text,
-            revision: revision
-        )
+        documentBinding = next
         scheduleMatch(reason: .edit)
     }
 
@@ -108,17 +106,17 @@ public final class EditorFindController {
         query = nil
         session = nil
         pendingNavigationCommand = nil
-        stepIntentState.clear()
-        notifySessionDidChange()
+        activateCurrentOnNextStep = false
+        pendingStep = nil
+        onSessionDidChange?()
     }
 
-    // MARK: - Query / navigation
-
     public func setQuery(_ query: TextSearchQuery?, emitsNavigation: Bool = true) {
+        // An option toggle and a reopened bar run the pattern Find already has, so no more keys follow.
+        let isKnownPattern = emitsNavigation && query?.pattern == self.query?.pattern
         self.query = query
         caretAnchorUTF16 = max(0, caretAnchorUTF16)
-        // ⌘E / pattern-only updates recompute the counter without auto-jumping.
-        scheduleMatch(reason: emitsNavigation ? .query : .patternOnly)
+        scheduleMatch(reason: emitsNavigation ? .query : .patternOnly, isKnownPattern: isKnownPattern)
     }
 
     public func setCaretAnchor(_ utf16: Int) {
@@ -126,46 +124,18 @@ public final class EditorFindController {
     }
 
     public func findNext() {
-        // While a match is in flight, record intent — do not re-schedule the query
-        // (that would restart debounce and drop reverse/forward intent).
-        guard var session else {
-            stepIntentState.record(1, generation: queryGeneration, hasQuery: query != nil)
-            return
-        }
-        if stepIntentState.consumeCurrentActivation() {
-            self.session = session
-            emitNavigation(for: session.currentMatch)
-            notifySessionDidChange()
-            return
-        }
-        session = session.next()
-        self.session = session
-        emitNavigation(for: session.currentMatch)
-        notifySessionDidChange()
+        step(delta: 1)
     }
 
     public func findPrevious() {
-        guard var session else {
-            stepIntentState.record(-1, generation: queryGeneration, hasQuery: query != nil)
-            return
-        }
-        if stepIntentState.consumeCurrentActivation() {
-            self.session = session
-            emitNavigation(for: session.currentMatch)
-            notifySessionDidChange()
-            return
-        }
-        session = session.previous()
-        self.session = session
-        emitNavigation(for: session.currentMatch)
-        notifySessionDidChange()
+        step(delta: -1)
     }
 
     /// Re-activates the current match with a fresh navigation ID (F3).
     public func activateCurrentMatch() {
-        stepIntentState.clearCurrentActivation()
-        emitNavigation(for: session?.currentMatch)
-        notifySessionDidChange()
+        activateCurrentOnNextStep = false
+        if let match = session?.currentMatch { emitNavigation(to: match.range) }
+        onSessionDidChange?()
     }
 
     /// Retains the resolved ordinal; `cancelInFlightWork` advances the generation so a detached
@@ -173,212 +143,78 @@ public final class EditorFindController {
     /// leave it permanently unusable, so it reruns counter-only. Otherwise ⌘G continues from it.
     public func suspendNavigation() {
         pendingNavigationCommand = nil
-        stepIntentState.clear()
+        activateCurrentOnNextStep = false
+        pendingStep = nil
         guard session != nil else {
             scheduleMatch(reason: .patternOnly)
             return
         }
         cancelInFlightWork()
-        // The retained session already resolved an ordinal, so the next step moves from it.
-        stepIntentState.clearCurrentActivation()
-        notifySessionDidChange()
-    }
-
-    public func cancelInFlightWork() {
-        // Count supersession of debounce admission (the common rapid-typing path) or match work.
-        if matchWorker.cancel() {
-            cancelledMatchCount &+= 1
-        }
-        // Advance the fence so a detached worker that still finishes cannot apply.
-        // scheduleMatch will increment again when it starts a new generation — double
-        // advance is fine and keeps cancel-only callers safe.
-        queryGeneration &+= 1
-    }
-}
-
-extension EditorFindController {
-    // MARK: - Private
-
-    private func clearSessionKeepingQuery() {
-        session = nil
-        pendingNavigationCommand = nil
-        stepIntentState.clear()
-    }
-
-    private func scheduleMatch(reason: EditorFindScheduleReason) {
-        if case .replacement = reason {
-            assertionFailure("Replacement publications use startReplacementGeneration")
-            return
-        }
-        if reason == .edit {
-            editScheduleCount &+= 1
-        }
-        lastScheduleReason = reason
-        let binding = documentBinding
-        let query = query
-        let anchor = caretAnchorUTF16
-        let debounce = debounceNanoseconds
-        // Capture ordinal before invalidating session (edit preserves it when still valid).
-        let preferredOrdinal: Int? = reason == .edit ? session?.currentOrdinal : nil
-        let shouldNavigate = reason.emitsNavigationOnCompletion
-        let generation = beginGeneration()
-
-        guard let query, !query.pattern.isEmpty else {
-            session = query.map { EditorFindSession.empty(query: $0, caretAnchorUTF16: anchor) }
-            pendingNavigationCommand = nil
-            stepIntentState.clearPendingSteps()
-            notifySessionDidChange()
-            return
-        }
-
-        let work = Work(
-            binding: binding,
-            generation: generation,
-            query: query,
-            caretAnchor: anchor,
-            preferredOrdinal: preferredOrdinal,
-            shouldNavigate: shouldNavigate
-        )
-        matchWorker.schedule(owner: self, work: work, debounce: debounce) { controller, work in
-            controller.runMatch(work)
-        }
-    }
-
-    private struct Work {
-        let binding: EditorFindDocumentBinding
-        let generation: UInt64
-        let query: TextSearchQuery
-        let caretAnchor: Int
-        let preferredOrdinal: Int?
-        let shouldNavigate: Bool
-    }
-
-    private func runMatch(_ work: Work) {
-        startMatchWork(binding: work.binding, generation: work.generation) {
-            EditorFindSession.search(
-                in: work.binding.text,
-                query: work.query,
-                caretAnchorUTF16: work.caretAnchor,
-                preferredOrdinal: work.preferredOrdinal
-            )
-        } apply: { controller, session in
-            controller.applyMatchResult(
-                session,
-                generation: work.generation,
-                shouldNavigate: work.shouldNavigate
-            )
-        }
-    }
-
-    /// Applies a fence-current search result (`startMatchWork` already checked the fence).
-    private func applyMatchResult(
-        _ newSession: EditorFindSession,
-        generation: UInt64,
-        shouldNavigate: Bool
-    ) {
-        let resolution = stepIntentState.resolve(
-            newSession, generation: generation, shouldNavigate: shouldNavigate
-        )
-        session = resolution.session
-        if resolution.emitsNavigation {
-            emitNavigation(for: resolution.session.currentMatch)
-        }
-        notifySessionDidChange()
-    }
-
-    private func emitNavigation(for match: TextSearchMatch?) {
-        guard let match else { return }
-        emitNavigation(to: match.range)
-    }
-
-    private func emitNavigation(to selection: NSRange) {
-        guard let identity = documentBinding.identity else { return }
-        let id: UInt64
-        if let navigationIDProvider {
-            id = navigationIDProvider()
-        } else {
-            navigationSequence &+= 1
-            id = navigationSequence
-        }
-        let request = EditorNavigationRequest(
-            id: id,
-            documentIdentity: identity,
-            selection: selection,
-            shouldFocusEditor: false
-        )
-        pendingNavigationCommand = .navigate(request)
-    }
-
-    private func notifySessionDidChange() {
         onSessionDidChange?()
     }
 
-    // MARK: - Generations and match work (shared by Find and single Replace)
-
-    /// Fences work and clears results and steps before notifying observers. New presses
-    /// record against the returned generation, never superseded query or revision ranges.
-    private func beginGeneration() -> UInt64 {
-        cancelInFlightWork()
+    public func cancelInFlightWork() {
+        if debounceTask != nil || matchTask != nil { cancelledMatchCount &+= 1 }
+        debounceTask?.cancel()
+        debounceTask = nil
+        matchTask?.cancel()
+        matchTask = nil
         queryGeneration &+= 1
-        session = nil
-        pendingNavigationCommand = nil
-        stepIntentState.clear()
-        notifySessionDidChange()
-        return queryGeneration
     }
 
-    /// Delegates weak-owner work to the task owner; current results update counters and apply
-    /// here, while superseded results still increment the stale-drop counter.
-    private func startMatchWork<Output: Sendable>(
-        binding: EditorFindDocumentBinding,
-        generation: UInt64,
-        compute: @escaping @Sendable () -> Output,
-        apply: @escaping @MainActor (EditorFindController, Output) -> Void
-    ) {
-        matchWorker.start(
-            owner: self,
-            request: .init(
-                binding: binding, generation: generation,
-                hold: testMatchHold, forceMain: forceMainActorMatchForTesting
-            ),
-            compute: compute,
-            current: { ($0.documentBinding, $0.queryGeneration) },
-            apply: { controller, output, ranOffMain, isCurrent in
-                controller.lastMatchRanOffMain = ranOffMain
-                guard isCurrent else {
-                    controller.droppedStaleMatchCount &+= 1
-                    return
-                }
-                controller.completedMatchCount &+= 1
-                apply(controller, output)
-            }
-        )
-    }
-
-    /// Admits one verified Replace revision: one rescan, run without
-    /// the typing debounce because Replace is one explicit command and the counter is blank
-    /// until it lands. A later edit, query, or rebind supersedes it like any generation.
-    func startReplacementGeneration(
-        work: EditorFindMatchWorker.Replacement,
-        text: String,
-        revision: UInt64
-    ) {
-        lastScheduleReason = .replacement(resumeUTF16: work.resumeUTF16)
-        replacementScheduleCount &+= 1
-        documentBinding = EditorFindDocumentBinding(
-            identity: documentBinding.identity,
-            text: text,
-            revision: revision
-        )
-        replacementEngineInvocationCount &+= 1
-        // Retain the admitted identity across the observer callback; it may rebind.
-        let binding = documentBinding
-        let generation = beginGeneration()
-        startMatchWork(binding: binding, generation: generation) {
-            work.continuation(postWriteSource: text)
-        } apply: { controller, continuation in
-            controller.installContinuation(continuation, stepsRecordedFor: generation)
+    private func step(delta: Int) {
+        guard var cur = session else {
+            guard query != nil else { return }
+            let lim = EditorFindLimits.retainedMatchCeiling
+            if var step = pendingStep, step.generation == queryGeneration {
+                step.netSteps = min(lim, max(-lim, step.netSteps &+ delta))
+                pendingStep = step
+            } else { pendingStep = .init(generation: queryGeneration, firstDirection: delta, netSteps: delta) }
+            return
         }
+        if activateCurrentOnNextStep {
+            activateCurrentOnNextStep = false
+        } else {
+            cur = delta > 0 ? cur.next() : cur.previous()
+        }
+        session = cur
+        if let match = cur.currentMatch { emitNavigation(to: match.range) }
+        onSessionDidChange?()
+    }
+
+    /// The executor verified that `text` at `revision` is exactly the planned post-write
+    /// source. That revision is consumed once, by one `afterOneReplace` rescan; a recorded
+    /// publication of the same write is superseded by it and never becomes an `.edit`.
+    ///
+    /// Returns `false` without effect when the arm did not survive the write: a rebind or
+    /// `clearForNoDocument` during it already moved Find to newer document state.
+    func admitReplacementPublication(plan: EditorReplaceOneMatchPlan, text: String, revision: UInt64) -> Bool {
+        guard armedReplacementPublication != nil else { return false }
+        armedReplacementPublication = nil
+        runReplacement(resumeUTF16: plan.resumeUTF16, text: text, revision: revision) {
+            EditorReplaceContinuationPlanning.afterOneReplace(plan: plan, postWriteSource: text)
+        }
+        return true
+    }
+
+    func admitBatchReplacementPublication(_ adm: BatchReplacementAdmission) -> Bool {
+        guard armedReplacementPublication != nil else { return false }
+        armedReplacementPublication = nil
+        runReplacement(resumeUTF16: adm.mappedAnchorUTF16, text: adm.text, revision: adm.revision) {
+            EditorReplaceContinuationPlanning.afterBatch(
+                plan: adm.plan, preWriteCurrentMatch: adm.preWriteCurrentMatch,
+                preWriteCaretUTF16: adm.preWriteCaretUTF16, postWriteSource: adm.text
+            )
+        }
+        return true
+    }
+
+    /// The write did not produce the planned source. A publication recorded during it is
+    /// handed back as an ordinary edit (counter-only, no navigation).
+    func abandonReplacementPublication() {
+        guard let arm = armedReplacementPublication else { return }
+        armedReplacementPublication = nil
+        if let pub = arm.publication { documentTextDidChange(text: pub.text, revision: pub.revision) }
     }
 
     /// Installs a Replace continuation and emits its non-focus-stealing navigation: the new
@@ -387,14 +223,136 @@ extension EditorFindController {
     /// ⌘G / ⇧⌘G pressed while `generation` was computing apply on top of the continuation,
     /// each as one step past it (a navigating result, like `.query`). Pass `nil` when no
     /// generation was in flight (literal-identical advance).
-    func installContinuation(
-        _ continuation: EditorReplaceContinuation,
-        stepsRecordedFor generation: UInt64?
-    ) {
-        let resolved = stepIntentState.resolveContinuation(continuation.session, generation: generation)
+    func installContinuation(_ cont: EditorReplaceContinuation, generation: UInt64? = nil) {
+        var resolved = cont.session
+        if let gen = generation, let step = pendingStep, step.generation == gen {
+            resolved = resolved.stepped(by: step.netSteps)
+        }
+        activateCurrentOnNextStep = false
+        pendingStep = nil
         session = resolved
-        caretAnchorUTF16 = continuation.resumeUTF16
-        emitNavigation(to: resolved.currentMatch?.range ?? continuation.collapsedSelection)
-        notifySessionDidChange()
+        caretAnchorUTF16 = cont.resumeUTF16
+        emitNavigation(to: resolved.currentMatch?.range ?? cont.collapsedSelection)
+        onSessionDidChange?()
+    }
+
+    private func runReplacement(
+        resumeUTF16: Int, text: String, revision: UInt64,
+        compute: @escaping @Sendable () -> EditorReplaceContinuation
+    ) {
+        lastScheduleReason = .replacement(resumeUTF16: resumeUTF16)
+        replacementScheduleCount &+= 1
+        replacementEngineInvocationCount &+= 1
+        documentBinding = .init(identity: documentBinding.identity, text: text, revision: revision)
+        // Beginning a generation calls the session observer, which may rebind.
+        let binding = documentBinding, gen = beginGeneration()
+        startMatchWork(binding: binding, generation: gen, compute: compute) { owner, cont in
+            owner.installContinuation(cont, generation: gen)
+        }
+    }
+
+    private func scheduleMatch(reason: EditorFindScheduleReason, isKnownPattern: Bool = false) {
+        if reason == .edit { editScheduleCount &+= 1 }
+        lastScheduleReason = reason
+        let binding = documentBinding, curQuery = query, anchor = caretAnchorUTF16
+        let debounce = isKnownPattern ? 0 : debounceNanoseconds
+        let preferred: Int? = reason == .edit ? session?.currentOrdinal : nil
+        let shouldNav = reason == .query, gen = beginGeneration()
+        guard let curQuery, !curQuery.pattern.isEmpty else {
+            session = curQuery.map { .empty(query: $0, caretAnchorUTF16: anchor) }
+            pendingNavigationCommand = nil
+            pendingStep = nil
+            onSessionDidChange?()
+            return
+        }
+        debounceTask = Task { @MainActor [weak self] in
+            if debounce > 0 { try? await Task.sleep(nanoseconds: debounce) }
+            guard !Task.isCancelled, let self else { return }
+            startMatchWork(binding: binding, generation: gen) {
+                EditorFindSession.search(
+                    in: binding.text, query: curQuery, caretAnchorUTF16: anchor, preferredOrdinal: preferred,
+                    isCancelled: { Task.isCancelled }
+                )
+            } apply: { owner, found in
+                let resolved: EditorFindSession, emitsNav: Bool
+                if let step = owner.pendingStep, step.generation == gen {
+                    owner.activateCurrentOnNextStep = false
+                    owner.pendingStep = nil
+                    let delta = shouldNav ? step.netSteps : step.netSteps - step.firstDirection
+                    resolved = delta == 0 ? found : found.stepped(by: delta)
+                    emitsNav = true
+                } else {
+                    owner.activateCurrentOnNextStep = !shouldNav && found.currentMatch != nil
+                    resolved = found
+                    emitsNav = shouldNav
+                }
+                owner.session = resolved
+                if emitsNav, let match = resolved.currentMatch { owner.emitNavigation(to: match.range) }
+                owner.onSessionDidChange?()
+            }
+        }
+    }
+
+    /// Fences work and clears results and steps before notifying observers. New presses
+    /// record against the returned generation, never superseded query or revision ranges.
+    private func beginGeneration() -> UInt64 {
+        cancelInFlightWork()
+        queryGeneration &+= 1
+        session = nil
+        pendingNavigationCommand = nil
+        activateCurrentOnNextStep = false
+        pendingStep = nil
+        onSessionDidChange?()
+        return queryGeneration
+    }
+
+    /// Runs `compute` off the main actor. A current result updates the counters and applies
+    /// here; a superseded one only increments the stale-drop counter.
+    private func startMatchWork<Output: Sendable>(
+        binding: EditorFindDocumentBinding, generation: UInt64,
+        compute: @escaping @Sendable () -> Output?, apply: @escaping @MainActor (EditorFindController, Output) -> Void
+    ) {
+        let fence = Fence(id: binding.identity, rev: binding.revision, gen: generation)
+        let hold = testMatchHold, forceMain = forceMainActorMatchForTesting
+        matchTask?.cancel()
+        matchTask = Task { @MainActor [weak self] in
+            let res: (Output?, Bool) = if forceMain {
+                await {
+                    if let hold { await hold.waitIfHeld() }
+                    return (compute(), pthread_main_np() == 0)
+                }()
+            } else {
+                await {
+                    let search = Task.detached(priority: .userInitiated) {
+                        if let hold { await hold.waitIfHeld() }
+                        return (compute(), pthread_main_np() == 0)
+                    }
+                    // A detached task does not notice that this one was cancelled.
+                    return await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
+                }()
+            }
+            guard let self else { return }
+            lastMatchRanOffMain = res.1
+            if res.0 == nil { interruptedMatchCount &+= 1 }
+            guard Fence(id: documentBinding.identity, rev: documentBinding.revision, gen: queryGeneration) == fence,
+                  let output = res.0
+            else {
+                droppedStaleMatchCount &+= 1
+                return
+            }
+            completedMatchCount &+= 1
+            apply(self, output)
+        }
+    }
+
+    private func emitNavigation(to selection: NSRange) {
+        guard let identity = documentBinding.identity else { return }
+        let id = navigationIDProvider?() ?? {
+            navigationSequence &+= 1
+            return navigationSequence
+        }()
+        pendingNavigationCommand = .navigate(EditorNavigationRequest(
+            id: id, documentIdentity: identity, selection: selection, shouldFocusEditor: false
+        ))
     }
 }

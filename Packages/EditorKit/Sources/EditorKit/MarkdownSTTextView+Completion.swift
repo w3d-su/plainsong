@@ -69,7 +69,7 @@ extension MarkdownSTTextView {
         }
         completionWindowObserver = nil
         guard let window else { return }
-        completionWindowObserver = CoordinatorNotificationObserver(NotificationCenter.default.addObserver(
+        completionWindowObserver = NotificationToken(NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.cancelComplete(nil) }
