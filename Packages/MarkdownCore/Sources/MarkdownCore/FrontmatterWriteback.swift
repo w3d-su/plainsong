@@ -86,7 +86,9 @@ extension Frontmatter {
                   let span = topLevelKeySpan(in: lines[mark.line - 1]), span.key == key else { return nil }
             let start = mark.line - 1
             let nextKey: Int = keyLines.first { $0 > start } ?? lines.count
-            var end = min(nextKey, lines.count)
+            // `...` ends the document, so it is never part of a value.
+            var end: Int = lines[..<min(nextKey, lines.count)].indices
+                .first { $0 > start && isDocumentEnd(lines[$0]) } ?? min(nextKey, lines.count)
             while end > start + 1,
                   comments.contains(end - 1) || lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty
             {
@@ -94,6 +96,10 @@ extension Frontmatter {
             }
             return TopLevelEntry(key: key, lines: start ..< end, span: span, valueNode: entry.value)
         }
+    }
+
+    private static func isDocumentEnd(_ line: String) -> Bool {
+        line.hasPrefix("...") && line.dropFirst(3).first.map { $0 == " " || $0 == "\t" } ?? true
     }
 
     /// The lines that hold only a comment. Inside a quoted or block scalar a line that starts with

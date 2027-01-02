@@ -7,9 +7,10 @@ final class HeadingToggleSelectionTests: XCTestCase {
     private func edit(
         _ command: MarkdownEditCommand,
         _ text: String,
-        _ selection: NSRange
+        _ selection: NSRange,
+        fileKind: FileKind = .markdown
     ) throws -> (text: String, selection: NSRange) {
-        let edit = try XCTUnwrap(MarkdownEditing.apply(command, to: text, selection: selection))
+        let edit = try XCTUnwrap(MarkdownEditing.apply(command, to: text, selection: selection, fileKind: fileKind))
         let result = NSMutableString(string: text)
         result.replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
         return (result as String, edit.newSelection)
@@ -72,6 +73,24 @@ final class HeadingToggleSelectionTests: XCTestCase {
             let marked = try edit(.format(.heading(level: 1)), note, whole)
             XCTAssertEqual(marked.text, "# a\n\n# [^1]:\(body)# text\n\n# end")
             XCTAssertEqual(try edit(.format(.heading(level: 1)), marked.text, marked.selection).text, note)
+        }
+    }
+
+    /// Nested items and continuation lines. A second press would not find a `#` four columns in.
+    func testSeveralLinesLeaveLinesFourColumnsInAlone() throws {
+        for kind in [FileKind.markdown, .mdx] {
+            for (text, marked) in [
+                ("- a\n    - b\n\ntext", "## - a\n    - b\n\n## text"),
+                ("1. one\n\tmore\n  \tand more", "## 1. one\n\tmore\n  \tand more"),
+                ("[^1]: Note\n    more\n\nend", "## [^1]: Note\n    more\n\n## end"),
+                ("- a\n   - b", "## - a\n   ## - b"),
+            ] {
+                let whole = NSRange(location: 0, length: text.utf16.count)
+                let first = try edit(.format(.heading(level: 2)), text, whole, fileKind: kind)
+                XCTAssertEqual(first.text, marked)
+                let second = try edit(.format(.heading(level: 2)), first.text, first.selection, fileKind: kind)
+                XCTAssertEqual(second.text, text)
+            }
         }
     }
 

@@ -102,8 +102,11 @@ enum FormattingEditing {
             in: units, from: max(textStart, units.first == 0xFEFF ? 1 : 0), fileKind: fileKind,
             stopAfterUTF16: NSMaxRange(range)
         )
+        // Four columns in, `#` is code, or text of a list item or a footnote where `headingPrefix`
+        // would not find the marker again to take it off.
         let isText = { (line: MarkdownLine) -> Bool in
             line.range.location >= textStart && !codeLineEnds.contains(line.endLocation)
+                && !isIndentedFourColumns(line.text)
         }
         let stripAll = level == nil || lines.allSatisfy {
             headingPrefix(in: $0.text)?.level == level || Edit.isBlank($0.text) || !isText($0)
@@ -198,6 +201,11 @@ enum FormattingEditing {
         let level = end - hashStart
         guard (1 ... 6).contains(level), end < units.count, units[end].isSpaceOrTab else { return nil }
         return (level, NSRange(hashStart, level + 1))
+    }
+
+    private static func isIndentedFourColumns(_ line: String) -> Bool {
+        let indent = line.utf16.prefix(while: \.isSpaceOrTab)
+        return indent.count >= 4 || indent.contains(9)
     }
 
     private static func quotePrefixRange(in line: String) -> NSRange? {
