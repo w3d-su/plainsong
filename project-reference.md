@@ -310,6 +310,10 @@ revision.
   session's file in that root is scanned inside them. "Show all files" rescans everything.
   The iOS scan has no "Show all files" toggle, so it lists those visible folders; it only
   skips descending into hidden directories while hidden entries are off.
+  Opening the parent folder or a subfolder of the open one keeps the shown document, with its
+  unsaved text, when it lies in both folders and both prove the same file on disk
+  (`docs/decisions/2027-01-02-open-parent-or-subfolder.md`). If its file is gone, the document
+  stays as a missing file. If another folder has taken the place of its own, opening fails.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
   trash not hard delete). Move to Trash stages the item under its own name inside a hidden
   root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
