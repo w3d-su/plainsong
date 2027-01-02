@@ -312,6 +312,19 @@ extension AppState {
         }
     }
 
+    /// Retirements that hold the file at `location`, by path or by identity. The identity finds
+    /// one under another spelling of the name or through a hard link.
+    func retirementURLs(
+        ofFileAt location: WorkspaceFileSystemLocation,
+        identity: WorkspaceFileSystemIdentity
+    ) -> [URL] {
+        retiredEditorDocumentSessions.compactMap { url, retirement in
+            exactFileURLSpellingMatches(url, location.fileURL) || owns(retirement.session, identity: identity)
+                ? url
+                : nil
+        }
+    }
+
     private var fileOwnershipCandidates: [DocumentSession] {
         registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .fileBackedWindowDocuments,

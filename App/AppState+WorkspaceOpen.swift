@@ -103,21 +103,29 @@ extension AppState {
             return nil
         }
         let read = try prepareEditorImageAssetDocumentRead(fileStore: fileStore, at: location)
+        var identity = read.result.metadata.identity
         // A resign-key flush may already have retried a failed teardown save.
-        if let retirement = retiredEditorDocumentSessions[key], !retirement.session.isDirty {
-            finishRetiredEditorDocumentSessionIfPossible(key)
+        for retiredURL in retirementURLs(ofFileAt: location, identity: identity)
+            where retiredEditorDocumentSessions[retiredURL]?.session.isDirty == false
+        {
+            finishRetiredEditorDocumentSessionIfPossible(retiredURL)
         }
         // Closing the workspace saves this window's dirty copy of the file, so activation reads
         // the saved file instead. A copy whose editor is still live is saved only when the editor
         // lets go. Opened through another folder, the new session would own the file by then and
         // that save would be refused.
-        let unsaved = unsavedSessions(ofFileAt: location, identity: read.result.metadata.identity)
+        let unsaved = unsavedSessions(ofFileAt: location, identity: identity)
         for session in unsaved {
             try save(session: session)
             finishRetiredEditorDocumentSessionIfPossible(for: session)
         }
+        // A save replaces the file. Another spelling of its name now reaches the new file, but a
+        // hard link still reaches the old one, which the saved session no longer owns.
+        if !unsaved.isEmpty, case let .regular(current) = WorkspaceNoFollowFileInspector.status(at: location) {
+            identity = current
+        }
         // Activation cannot reuse a remaining retirement through the new parent authority.
-        guard retiredEditorDocumentSessions[key] == nil else {
+        guard retirementURLs(ofFileAt: location, identity: identity).isEmpty else {
             throw AppStateError.invalidSessionIdentity(key)
         }
         if !unsaved.isEmpty { return nil }

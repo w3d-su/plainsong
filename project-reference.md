@@ -386,11 +386,12 @@ revision.
   refused before that close: one that another folder still holds, one with an uncertain last
   operation, or one with an undecided outside change. Unsaved text of the same file that a
   live editor holds through the folder is saved first. If saving at editor teardown
-  failed, opening the file through a different parent retries the save and finishes
-  retirement before taking ownership. A shown or retired document keeps its pending
-  disk version or unconfirmed write even without a live editor. The folder stays
-  open if the previous owner cannot release the file to the new authority. A close
-  that would retire two sessions at one path is refused until the old editor lets go.
+  failed, opening the file through a different parent, another spelling of its name or a
+  hard link retries the save and finishes retirement before taking ownership. A shown or
+  retired document keeps its pending disk version or unconfirmed write even without a live
+  editor. The folder stays open if the previous owner cannot release the file to the new
+  authority. A close that would retire two sessions at one path is refused until the old
+  editor lets go.
   Same-file routing (WD1) and a user-facing New Window remain with D2.
 - With no attached workspace window, New File, Open, and Open Recent wait for a scene
   that has claimed the owner. A three-second attach timeout lets the next command retry;

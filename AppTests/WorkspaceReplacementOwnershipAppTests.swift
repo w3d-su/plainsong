@@ -51,6 +51,70 @@ final class WorkspaceReplacementOwnershipAppTests: SharedRootAppTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "after flush")
     }
 
+    func testReopeningUnderAnotherSpellingFinishesTheRetirement() async throws {
+        let (file, owner) = try await leaveSavedRetirement("sub/caf\u{E9}.md")
+        try assertOpening(otherSpelling(of: file), finishesTheRetirementOf: file, owner)
+    }
+
+    func testReopeningThroughAHardLinkFinishesTheRetirement() async throws {
+        let (file, owner) = try await leaveSavedRetirement("sub/post.md")
+        try assertOpening(hardLink(to: file), finishesTheRetirementOf: file, owner)
+    }
+
+    /// Saving the unsaved text replaces the file, and the other spelling then reaches the new one.
+    func testUnsavedFileUnderAnotherSpellingWaitsForRevocation() async throws {
+        let (file, original, release) = try await leaveUnsavedFile("sub/caf\u{E9}.md")
+        let root = primary.workspaceRootURL
+        let other = try otherSpelling(of: file)
+
+        XCTAssertThrowsError(try openAlone(other))
+
+        XCTAssertEqual(primary.workspaceRootURL, root)
+        XCTAssertTrue(primary.retiredEditorDocumentSessions[file]?.session === original)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "local A")
+        release()
+        try openAlone(other)
+        XCTAssertEqual(primary.shownSession.text, "local A")
+        try assertShownTextSaves(to: other)
+    }
+
+    /// Saving the unsaved text replaces the file, but the link keeps the old one, which then has
+    /// no other owner.
+    func testHardLinkOfAnUnsavedFileOpensBesideThePreviousEditor() async throws {
+        let (file, original, release) = try await leaveUnsavedFile("sub/post.md")
+        let link = try hardLink(to: file)
+
+        try openAlone(link)
+
+        XCTAssertEqual(primary.shownSession.text, "A")
+        XCTAssertTrue(primary.retiredEditorDocumentSessions[file]?.session === original)
+        try assertShownTextSaves(to: link)
+        release()
+        XCTAssertNil(primary.retiredEditorDocumentSessions[file])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "local A")
+    }
+
+    func testHardLinkWaitsForAnotherWindowsPreviousEditor() async throws {
+        let file = try await openFolder("A", file: "sub/post.md", in: second)
+        let original = second.shownSession
+        let release = installEditor(in: second)
+        _ = try await openFolder("B", file: "next.md", in: second)
+        _ = try await openFolder("C", file: "other.md")
+        let shown = primary.shownSession
+        let root = primary.workspaceRootURL
+        let link = try hardLink(to: file)
+
+        XCTAssertThrowsError(try openAlone(link))
+
+        XCTAssertEqual(primary.workspaceRootURL, root)
+        XCTAssertTrue(primary.shownSession === shown)
+        XCTAssertTrue(primary.retiredEditorDocumentSessions[file]?.session === original)
+        release()
+        try openAlone(link)
+        XCTAssertEqual(primary.shownSession.text, "A")
+        try assertShownTextSaves(to: link)
+    }
+
     func testNestedFileStillHeldByPreviousEditorWaitsForRevocation() async throws {
         let file = try await openFolder("A", file: "sub/post.md")
         let original = primary.shownSession
@@ -187,13 +251,66 @@ final class WorkspaceReplacementOwnershipAppTests: SharedRootAppTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "outside")
     }
 
-    private func failTeardownSave() async throws -> (URL, DocumentSession, RetiredWorkspaceAuthorityOwner) {
-        let file = try await openFolder("A", file: "sub/post.md")
+    /// Autosave saves the text after the failed teardown save, so the old session is clean but its
+    /// retirement remains.
+    private func leaveSavedRetirement(_ path: String) async throws -> (URL, RetiredWorkspaceAuthorityOwner) {
+        let (file, original, owner) = try await failTeardownSave(path)
+        primary.flushAutosaveIfNeeded()
+        XCTAssertFalse(original.isDirty)
+        XCTAssertTrue(primary.retiredEditorDocumentSessions[file]?.session === original)
+        return (file, owner)
+    }
+
+    private func assertOpening(
+        _ other: URL,
+        finishesTheRetirementOf file: URL,
+        _ owner: RetiredWorkspaceAuthorityOwner
+    ) throws {
+        try openAlone(other)
+
+        XCTAssertNil(primary.workspaceRootURL)
+        XCTAssertNil(primary.retiredEditorDocumentSessions[file])
+        XCTAssertTrue(owner.hasStopped)
+        XCTAssertEqual(primary.shownSession.text, "local A")
+        try assertShownTextSaves(to: other)
+    }
+
+    private func assertShownTextSaves(to file: URL) throws {
+        primary.replaceDocumentText("saved again")
+        try primary.saveCurrentDocument()
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "saved again")
+        XCTAssertNil(primary.presentedError)
+    }
+
+    /// The same path with the accented letter of its name composed instead of decomposed, or the
+    /// other way around.
+    private func otherSpelling(of file: URL) throws -> URL {
+        let folder = try WorkspaceFileSystemRootAuthority(rootURL: file.deletingLastPathComponent())
+        let spellings = try ["caf\u{E9}.md", "cafe\u{301}.md"].map { try folder.location(relativePath: $0).fileURL }
+        return try XCTUnwrap(spellings.first { !primary.exactFileURLSpellingMatches($0, file) })
+    }
+
+    private func hardLink(to file: URL) throws -> URL {
+        let link = directory.appendingPathComponent("linked.md")
+        try FileManager.default.linkItem(at: file, to: link)
+        return link
+    }
+
+    /// Edits a file of one folder, then opens another folder while the first editor is still live.
+    private func leaveUnsavedFile(_ path: String) async throws -> (URL, DocumentSession, () -> Void) {
+        let file = try await openFolder("A", file: path)
         let original = primary.shownSession
         let release = installEditor()
         primary.replaceDocumentText("local A", in: original)
         primary.cancelAutosave(for: original)
         _ = try await openFolder("B", file: "next.md")
+        return (file, original, release)
+    }
+
+    private func failTeardownSave(
+        _ path: String = "sub/post.md"
+    ) async throws -> (URL, DocumentSession, RetiredWorkspaceAuthorityOwner) {
+        let (file, original, release) = try await leaveUnsavedFile(path)
         let root = primary.workspaceRootURL
         let next = primary.shownSession
         primary.anchoredFileSaveOverride = { _, _, _ in throw CocoaError(.fileWriteUnknown) }
@@ -226,20 +343,22 @@ final class WorkspaceReplacementOwnershipAppTests: SharedRootAppTestCase {
         }
     }
 
-    private func openFolder(_ name: String, file: String) async throws -> URL {
+    private func openFolder(_ name: String, file: String, in window: AppState? = nil) async throws -> URL {
+        let window = window ?? primary!
         let root = try makeRoot(name, files: [file: name])
         WorkspaceFixtureEventSettle.settle(root: root)
-        try await open(primary, root: root)
-        XCTAssertEqual(primary.shownSession.text, name)
-        return try XCTUnwrap(primary.sessionStateURL(for: primary.shownSession))
+        try await open(window, root: root)
+        XCTAssertEqual(window.shownSession.text, name)
+        return try XCTUnwrap(window.sessionStateURL(for: window.shownSession))
     }
 
     private func openAlone(_ file: URL) throws {
         try primary.open(url: file, rememberAsLastOpened: false, preserveWorkspace: false)
     }
 
-    private func installEditor() -> () -> Void {
-        let binding = primary.editorDocumentBinding(for: primary.shownSession)
+    private func installEditor(in window: AppState? = nil) -> () -> Void {
+        let window = window ?? primary!
+        let binding = window.editorDocumentBinding(for: window.shownSession)
         let installation = EditorDocumentBindingInstallation(
             bindingID: binding.id, installationID: EditorDocumentBindingInstallationID()
         )
