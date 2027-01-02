@@ -187,6 +187,34 @@ final class WorkspaceReloadRowsAppTests: SharedRootAppTestCase {
         XCTAssertEqual(primary.shownSession.text, "alpha text")
     }
 
+    func testAFailedRetryIsReportedInTheWindowThatAskedForIt() async throws {
+        let root = try makeRoot("root")
+        try await openWithFailedScan(root)
+
+        scanner.failNextScan()
+        try second.openWorkspace(url: root, rememberAsLastOpened: false)
+        await second.workspaceReloadTask?.value
+
+        XCTAssertEqual(second.presentedError?.title, "Could Not Open Workspace")
+        XCTAssertNil(primary.presentedError)
+    }
+
+    func testAFailedRetryIsReportedInTheOtherWindowOnceTheAskingWindowLeft() async throws {
+        let root = try makeRoot("root")
+        try await openWithFailedScan(root)
+
+        scanner.failNextScan()
+        await scanner.gate.holdNext()
+        try second.openWorkspace(url: root, rememberAsLastOpened: false)
+        let retry = try XCTUnwrap(second.workspaceReloadTask)
+        try second.closeWorkspaceForReplacement()
+        await scanner.gate.release()
+        await retry.value
+
+        XCTAssertEqual(primary.presentedError?.title, "Could Not Open Workspace")
+        XCTAssertNil(second.presentedError)
+    }
+
     // MARK: - Hard links
 
     func testSearchResultWithASecondNameInTheFolderSaysWhyItStaysClosed() async throws {

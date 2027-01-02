@@ -204,8 +204,10 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
     /// One path check at a time, because it blocks its thread on a slow volume too. It is apart from the reads, so
     /// a cached image does not wait for one.
     private actor PathChecker {
+        /// A load cancelled while it waited its turn skips its check, so images still shown do not wait for it. It
+        /// ends like a cancelled read, and no other path is tried.
         func run(_ check: @Sendable () -> Preflight) -> Preflight {
-            check()
+            Task.isCancelled ? .early(.failed(.unreadableFile)) : check()
         }
     }
 

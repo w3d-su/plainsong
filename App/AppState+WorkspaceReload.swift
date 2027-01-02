@@ -98,7 +98,9 @@ extension AppState {
             } catch is CancellationError {
                 return
             } catch {
-                guard let context, let facade = context.facades.first ?? self,
+                // The window that asked for the scan shows the alert, unless it has left the folder since.
+                let asking: AppState? = context?.facades.first { $0 === self }
+                guard let context, let facade = asking ?? context.facades.first ?? self,
                       facade.workspaceRootContext === context,
                       facade.isCurrentWorkspaceReload(root: root, generation: generation)
                 else { return }

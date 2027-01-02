@@ -84,6 +84,43 @@ final class WorkspaceImageThumbnailIsolationTests: XCTestCase {
         XCTAssertEqual(maximum, 1)
     }
 
+    func testALoadCancelledInTheQueueSkipsItsPathCheck() async throws {
+        let root = try makeWorkspace()
+        try writePNG(size: 40, to: root.appendingPathComponent("photo.png"))
+        let checks = OverlapCounter()
+        let firstCheckStarted = DispatchSemaphore(value: 0)
+        let releaseFirstCheck = DispatchSemaphore(value: 0)
+        var hooks = WorkspaceImageThumbnailProvider.Hooks()
+        hooks.willCheckPath = {
+            checks.enter()
+            if checks.total == 1 {
+                firstCheckStarted.signal()
+                _ = releaseFirstCheck.wait(timeout: .now() + 10)
+            }
+            checks.leave()
+        }
+        let provider = WorkspaceImageThumbnailProvider(hooks: hooks)
+        let load: @Sendable () async -> WorkspaceImageThumbnailOutcome = {
+            await provider.load(
+                rootURL: root, documentDirectoryRelativePath: "", source: "photo.png", hasDirectoryScope: true
+            )
+        }
+
+        let shown = Task { await load() }
+        await waitOffCooperativePool(for: firstCheckStarted)
+        let scrolledAway = Task { await load() }
+        // Time to join the queue. A slow start cannot fail the test, because the load is cancelled either way.
+        try await Task.sleep(for: .milliseconds(50))
+        scrolledAway.cancel()
+        releaseFirstCheck.signal()
+
+        let cancelled = await scrolledAway.value
+        let outcome = await shown.value
+        XCTAssertNil(cancelled.readyThumbnail)
+        XCTAssertNotNil(outcome.readyThumbnail)
+        XCTAssertEqual(checks.total, 1)
+    }
+
     /// Loads several images at once and returns how many calls of the hook that `install` sets ran together.
     private func maximumOverlap(
         install: (inout WorkspaceImageThumbnailProvider.Hooks, @escaping @Sendable () -> Void) -> Void
@@ -150,6 +187,7 @@ final class WorkspaceImageThumbnailIsolationTests: XCTestCase {
 private final class OverlapCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var active = 0
+    private var entered = 0
     private var peak = 0
 
     var maximum: Int {
@@ -158,9 +196,16 @@ private final class OverlapCounter: @unchecked Sendable {
         return peak
     }
 
+    var total: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entered
+    }
+
     func enter() {
         lock.lock()
         active += 1
+        entered += 1
         peak = max(peak, active)
         lock.unlock()
     }
