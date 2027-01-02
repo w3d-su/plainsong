@@ -151,7 +151,9 @@ final class FrontmatterWritebackTests: XCTestCase {
     }
 
     func testBlankLinesBeforeAnIndentedCommentSurviveAnEdit() throws {
-        for (value, edited) in [("x", "\"y\""), ("x # why", "\"y\" # why"), ("|\n    x", "\"y\"")] {
+        for (value, edited) in [
+            ("x", "\"y\""), ("x # why", "\"y\" # why"), ("|\n    x", "\"y\""), ("\n  - |\n    x", "\"y\""),
+        ] {
             let rest = "\n\n  # about tags\n\n  # more\ntags: []\n---\n"
             let text = "---\ntitle: \(value)\(rest)"
             XCTAssertEqual(
@@ -172,6 +174,24 @@ final class FrontmatterWritebackTests: XCTestCase {
                 ),
                 "---\ntitle: \"y\"\ntags: []\n---\n"
             )
+        }
+    }
+
+    /// A quoted string over several lines is text up to its closing quote, and a tag or an anchor does
+    /// not change what a block scalar holds. What follows the value is still a comment.
+    func testAHashLineInsideAQuotedOrTaggedValueIsReplacedWithIt() throws {
+        for value in [
+            "\"first\n  # second\"", "'a\n  #b\n\n  #c'", "\"a\n# b\"", "[\"a\n  # b\"]", "\n  - 'a\n    # b'",
+            "&a |2\n    one\n  # two", "!!str >2-\n    one\n  # two", "\n  - |\n    one\n    # two",
+        ] {
+            for rest in ["\ntags: []\n---\n", "\n\n # about tags\ntags: []\n---\n"] {
+                let text = "---\ntitle: \(value)\(rest)"
+                XCTAssertEqual(
+                    Frontmatter.updating(text, key: "title", value: .string("y")), "---\ntitle: \"y\"\(rest)", value
+                )
+                let title = try XCTUnwrap(Frontmatter.parse(text).block?.fields.first { $0.key == "title" })
+                XCTAssertEqual(title.rawValue?.contains("about tags"), false, value)
+            }
         }
     }
 

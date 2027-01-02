@@ -73,8 +73,11 @@ extension Frontmatter {
         let inlineValue: String
     }
 
-    static func topLevelEntries(in parsed: ParsedMapping, lines: [String]) -> [TopLevelEntry] {
+    static func topLevelEntries(
+        in parsed: ParsedMapping, rawYAML: String, lines: [String]
+    ) throws -> [TopLevelEntry] {
         guard let entries = parsed.root?.mapping else { return [] }
+        let comments = try commentLines(among: lines, in: rawYAML)
         // Every key ends the value above it, also one in a spelling that `topLevelKeySpan` does not read.
         let keyLines = entries.compactMap { $0.key.mark.map { $0.line - 1 } }.sorted()
         return entries.compactMap { entry -> TopLevelEntry? in
@@ -84,34 +87,34 @@ extension Frontmatter {
             let start = mark.line - 1
             let nextKey: Int = keyLines.first { $0 > start } ?? lines.count
             var end = min(nextKey, lines.count)
-            let textIndent = blockScalarIndent(of: entry.value, span: span, below: lines[(start + 1) ..< end])
-            while end > start + 1, isBlankOrComment(lines[end - 1], outdentedFrom: textIndent) {
+            while end > start + 1,
+                  comments.contains(end - 1) || lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty
+            {
                 end -= 1
             }
             return TopLevelEntry(key: key, lines: start ..< end, span: span, valueNode: entry.value)
         }
     }
 
-    /// The indentation from which a line that starts with `#` is text of the block scalar ending
-    /// `value`, or `nil` when such a line can only be a comment.
-    private static func blockScalarIndent(
-        of value: Node, span: TopLevelKeySpan, below lines: ArraySlice<String>
-    ) -> Int? {
-        var last = value
-        while let child = last.mapping?.map(\.value).last ?? last.sequence?.last {
-            last = child
+    /// The lines that hold only a comment. Inside a quoted or block scalar a line that starts with
+    /// `#` is text, and only the scanner knows where such a value ends.
+    private static func commentLines(among lines: [String], in rawYAML: String) throws -> Set<Int> {
+        var comments = Set(lines.indices.filter {
+            lines[$0].unicodeScalars.first { $0 != " " && $0 != "\t" } == "#"
+        })
+        guard !comments.isEmpty else { return [] }
+        try withScanner(of: rawYAML) { parser in
+            var tok = yaml_token_t()
+            defer { yaml_token_delete(&tok) }
+            repeat {
+                yaml_token_delete(&tok)
+                guard yaml_parser_scan(parser, &tok) != 0 else { throw ParseError.unreadableTokens }
+                // A block scalar ends at the start of the line below its text.
+                let end = tok.end_mark.column == 0 ? tok.end_mark.line : tok.end_mark.line + 1
+                comments.subtract(tok.start_mark.line ..< end)
+            } while tok.type != YAML_STREAM_END_TOKEN
         }
-        guard let style = last.scalar?.style, style == .literal || style == .folded else { return nil }
-        // `|2` states the indentation. Otherwise the first line of the text sets it.
-        if let stated = span.inlineValue.prefix(3).compactMap(\.wholeNumberValue).first { return stated }
-        let first = lines.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return first.map { $0.prefix { $0 == " " }.count } ?? 0
-    }
-
-    private static func isBlankOrComment(_ line: String, outdentedFrom textIndent: Int?) -> Bool {
-        let content = line.drop { $0 == " " || $0 == "\t" }
-        guard content.first == "#" else { return line.trimmingCharacters(in: .whitespaces).isEmpty }
-        return textIndent.map { line.count - content.count < $0 } ?? true
+        return comments
     }
 
     static func replacing(
@@ -119,8 +122,8 @@ extension Frontmatter {
     ) throws -> String? {
         let sourceLines = yamlSourceLines(in: rawYAML), lines = sourceLines.map(String.init)
         if original.values[key] != nil {
-            guard let entry = topLevelEntries(in: original, lines: lines).first(where: { $0.key == key })
-            else { return nil }
+            guard let entry = try topLevelEntries(in: original, rawYAML: rawYAML, lines: lines)
+                .first(where: { $0.key == key }) else { return nil }
             let quoted = entry.span.inlineValue.hasPrefix("\"") || entry.span.inlineValue.hasPrefix("'")
             var replacement = try formattedLines(keyToken: entry.span.keyToken, value: value, quotesDate: quoted)
             try preserveComments(in: lines[entry.lines], rawYAML: rawYAML, replacement: &replacement)
@@ -262,6 +265,42 @@ extension Frontmatter {
         replacement: inout [String]
     ) throws {
         guard replacedLines.contains(where: { $0.contains("#") }) else { return }
+        try withScanner(of: rawYAML) { parser in
+            var tok = yaml_token_t()
+            defer { yaml_token_delete(&tok) }
+            for lineIdx in replacedLines.indices {
+                let scalars = replacedLines[lineIdx].unicodeScalars
+                for (col, idx) in scalars.indices.enumerated() where scalars[idx] == "#" {
+                    let pos = (lineIdx, col)
+                    while (tok.end_mark.line, tok.end_mark.column) <= pos {
+                        guard tok.type != YAML_STREAM_END_TOKEN else { break }
+                        yaml_token_delete(&tok)
+                        guard yaml_parser_scan(parser, &tok) != 0 else { throw ParseError.unreadableTokens }
+                    }
+                    let isBlock = tok.type == YAML_SCALAR_TOKEN && tok.start_mark.line == lineIdx
+                        && (tok.data.scalar.style == YAML_LITERAL_SCALAR_STYLE
+                            || tok.data.scalar.style == YAML_FOLDED_SCALAR_STYLE)
+                    guard isBlock || pos < (tok.start_mark.line, tok.start_mark.column)
+                        || tok.type == YAML_STREAM_END_TOKEN else { continue }
+                    let before = scalars[..<idx], comment = String(scalars[idx...])
+                    if lineIdx == replacedLines.startIndex {
+                        let pad = String(String.UnicodeScalarView(
+                            before.reversed().prefix { $0 == " " || $0 == "\t" }.reversed()
+                        ))
+                        replacement[0] += (pad.isEmpty ? " " : pad) + comment
+                    } else {
+                        replacement.append(String(before.prefix { $0 == " " || $0 == "\t" }) + comment)
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    /// Runs `body` with the LibYAML scanner at the start of `rawYAML`.
+    private static func withScanner(
+        of rawYAML: String, _ body: (UnsafeMutablePointer<yaml_parser_t>) throws -> Void
+    ) throws {
         try Array(rawYAML.utf8).withUnsafeBufferPointer { bytes in
             var parser = yaml_parser_t()
             try withUnsafeMutablePointer(to: &parser) { parser in
@@ -269,34 +308,7 @@ extension Frontmatter {
                 defer { yaml_parser_delete(parser) }
                 // LibYAML retains both addresses until scanning finishes.
                 yaml_parser_set_input_string(parser, bytes.baseAddress, bytes.count)
-                var tok = yaml_token_t()
-                defer { yaml_token_delete(&tok) }
-                for lineIdx in replacedLines.indices {
-                    let scalars = replacedLines[lineIdx].unicodeScalars
-                    for (col, idx) in scalars.indices.enumerated() where scalars[idx] == "#" {
-                        let pos = (lineIdx, col)
-                        while (tok.end_mark.line, tok.end_mark.column) <= pos {
-                            guard tok.type != YAML_STREAM_END_TOKEN else { break }
-                            yaml_token_delete(&tok)
-                            guard yaml_parser_scan(parser, &tok) != 0 else { throw ParseError.unreadableTokens }
-                        }
-                        let isBlock = tok.type == YAML_SCALAR_TOKEN && tok.start_mark.line == lineIdx
-                            && (tok.data.scalar.style == YAML_LITERAL_SCALAR_STYLE
-                                || tok.data.scalar.style == YAML_FOLDED_SCALAR_STYLE)
-                        guard isBlock || pos < (tok.start_mark.line, tok.start_mark.column)
-                            || tok.type == YAML_STREAM_END_TOKEN else { continue }
-                        let before = scalars[..<idx], comment = String(scalars[idx...])
-                        if lineIdx == replacedLines.startIndex {
-                            let pad = String(String.UnicodeScalarView(
-                                before.reversed().prefix { $0 == " " || $0 == "\t" }.reversed()
-                            ))
-                            replacement[0] += (pad.isEmpty ? " " : pad) + comment
-                        } else {
-                            replacement.append(String(before.prefix { $0 == " " || $0 == "\t" }) + comment)
-                        }
-                        break
-                    }
-                }
+                try body(parser)
             }
         }
     }

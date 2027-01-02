@@ -107,6 +107,12 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
             (.bold, ["**[[a** and **b]]**", "[[a** and **b]]"]),
             (.italic, ["[[one *two* three]]", "*[[one *two* three]]*"]),
             (.italic, ["[[*a* and *b*]]", "*[[*a* and *b*]]*"]),
+            (.italic, ["[[**a** and *b*]]", "*[[**a** and *b*]]*"]),
+            (.italic, ["[[*a* and **b**]]", "*[[*a* and **b**]]*"]),
+            (.italic, ["[[**a** and **b**]]", "*[[**a** and **b**]]*"]),
+            // The `**` around is bold, so Italic adds to it.
+            (.italic, ["**[[*a* and *b*]]**", "***[[*a* and *b*]]***"]),
+            (.italic, ["**[[**a** and *b*]]**", "***[[**a** and *b*]]***"]),
             (.strikethrough, ["[[one ~~two~~ three]]", "~~[[one ~~two~~ three]]~~"]),
             (.strikethrough, ["[[~~a~~ and ~~b~~]]", "~~[[~~a~~ and ~~b~~]]~~"]),
             (.inlineCode, ["[[run `ls` now]]", "`[[run `ls` now]]`"]),
@@ -119,7 +125,6 @@ final class MarkdownEditingMarkerBoundaryTests: XCTestCase {
         assertEdit(.format(.bold), from: "[[**This is **very** important**]]", to: "[[This is **very** important]]")
         assertEdit(.format(.bold), from: "[[**use `**` here**]]", to: "[[use `**` here]]")
         assertEdit(.format(.italic), from: "[[*one *two* three*]]", to: "[[one *two* three]]")
-        // The `**` around is bold, so Italic adds to it.
         assertEdit(.format(.italic), from: #"**[[*a* or \*b\*]]**"#, to: #"***[[*a* or \*b\*]]***"#)
     }
 

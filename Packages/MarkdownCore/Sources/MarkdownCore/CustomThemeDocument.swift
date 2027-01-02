@@ -168,9 +168,9 @@ public enum CustomThemeValidation {
 
 private enum StrictJSONValue { case object([String: Self]), array([Self]), string(String), integer(Int), other }
 
-/// Single-pass strict RFC 8259 parser: depth <= 32, unique object keys, exact integer syntax. Like
-/// `JSONSerialization`, which read the themes stored so far, it accepts a byte order mark and one
-/// comma after the last member.
+/// Single-pass strict RFC 8259 parser: depth <= 32, unique object keys. Like `JSONSerialization`,
+/// which read the themes stored so far, it accepts a byte order mark, one comma after the last
+/// member, and a whole number written as `1.0` or `1e0`.
 private struct StrictJSONParser {
     private static let escapeMap: [Unicode.Scalar: Unicode.Scalar] = [
         "\"": "\"", "\\": "\\", "/": "/", "b": "\u{08}", "f": "\u{0C}", "n": "\n", "r": "\r", "t": "\t",
@@ -283,18 +283,14 @@ private struct StrictJSONParser {
         let first = scalars[idx]
         idx += 1
         if first != "0" { _ = consumeDigits(requireOne: false) }
-        var isExact = true
-        if consume(".") {
-            isExact = false
-            guard consumeDigits(requireOne: true) else { return nil }
-        }
+        if consume("."), !consumeDigits(requireOne: true) { return nil }
         if consume("e") || consume("E") {
-            isExact = false
             _ = consume("+") || consume("-")
             guard consumeDigits(requireOne: true) else { return nil }
         }
-        guard isExact, let val = Int(String(String.UnicodeScalarView(scalars[start ..< idx]))) else { return .other }
-        return .integer(val)
+        let text = String(String.UnicodeScalarView(scalars[start ..< idx]))
+        let whole: Int? = Int(text) ?? Double(text).flatMap { Int(exactly: $0) }
+        return whole.map(StrictJSONValue.integer) ?? .other
     }
 
     private mutating func consumeDigits(requireOne: Bool) -> Bool {

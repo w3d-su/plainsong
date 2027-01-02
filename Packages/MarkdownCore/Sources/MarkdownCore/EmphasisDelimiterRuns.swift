@@ -20,26 +20,26 @@ enum EmphasisDelimiterRuns {
     }
 
     /// For a selection with `delimiter` directly before and after it: whether those are a
-    /// pair the command may remove. Around separate spans (`**a* and *b**`) a single `*` is a pair
-    /// of its own, although it forms one run with the `*` of the span next to it.
+    /// pair the command may remove. Around separate spans (`**a* and *b**`) only the asterisks outside
+    /// the selection count, although they form one run with those of the span next to them.
     static func isOwnPair(
         _ delimiter: String, around selection: NSRange, in text: String, holdsSeparateSpans: Bool
     ) -> Bool {
         guard delimiter == "*" else { return true }
-        let storage = text as NSString, before = selection.location - 1, after = NSMaxRange(selection)
-        if holdsSeparateSpans, isDelimiter(in: storage, at: before), !isDelimiter(in: storage, at: before - 1),
-           isDelimiter(in: storage, at: after), !isDelimiter(in: storage, at: after + 1) { return true }
-        return carriesItalic(run(in: text, at: before), run(in: text, at: after))
+        let before = selection.location - 1, after = NSMaxRange(selection)
+        return holdsSeparateSpans
+            ? carriesItalic(outerRun(in: text, from: before, step: -1), outerRun(in: text, from: after, step: 1))
+            : carriesItalic(run(in: text, at: before), run(in: text, at: after))
     }
 
-    /// Whether `content`, the text between two delimiters, closes the first one and opens the last
-    /// one (`a** and **b`). Those are then no pair, and removing them would leave malformed text.
-    /// A span nested in `content` separates nothing, a run touching either edge belongs to the
+    /// Whether `selected`, which begins and ends with `delimiter`, closes the first one and opens the
+    /// last one (`**a** and **b**`). Those are then no pair, and removing them would leave malformed
+    /// text. A span nested between them separates nothing, a run touching either edge belongs to the
     /// outer delimiters, and a longer asterisk run is bold rather than an italic boundary.
-    static func separatesSpans(_ delimiter: String, in content: String) -> Bool {
-        let units = Array(content.utf16)
+    static func holdsSeparateSpans(_ delimiter: String, in selected: String) -> Bool {
+        let units = Array(selected.utf16)
         if delimiter == "`" {
-            return units.indices.dropFirst().dropLast().contains {
+            return units.indices.dropFirst(2).dropLast(2).contains {
                 units[$0] == 0x60 && units[$0 - 1] != 0x60 && units[$0 + 1] != 0x60
             }
         }
@@ -55,7 +55,13 @@ enum EmphasisDelimiterRuns {
                 openSpans += 1
             }
         }
-        return false
+        // For Italic the two can also be a bold and an italic span, as in `**a** and *b*`.
+        guard delimiter == "*" else { return false }
+        let spans: [Range<Int>] = MarkdownEmphasisMatcher.matchedSpans(
+            runs: scan.runs, inlineLinkTexts: scan.inlineLinkTexts, bracketPairs: scan.bracketPairs
+        ) ?? []
+        return !spans.contains(0 ..< units.count) && spans.contains { $0.lowerBound == 0 }
+            && spans.contains { $0.upperBound == units.count }
     }
 
     private static func carriesItalic(_ first: Int, _ last: Int) -> Bool {
@@ -73,6 +79,12 @@ enum EmphasisDelimiterRuns {
             count += isDelimiter(in: storage, at: location + 2 * step) ? 2 : 1
         }
         return count
+    }
+
+    /// The unescaped asterisks from `location` on in the direction of `step`, counted up to three.
+    private static func outerRun(in text: String, from location: Int, step: Int) -> Int {
+        let storage = text as NSString
+        return (0 ..< 3).prefix { isDelimiter(in: storage, at: location + $0 * step) }.count
     }
 
     private static func isDelimiter(in storage: NSString, at index: Int) -> Bool {

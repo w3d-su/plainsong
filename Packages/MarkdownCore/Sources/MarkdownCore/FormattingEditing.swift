@@ -41,7 +41,7 @@ enum FormattingEditing {
         var holdsSeparateSpans = false
         if selection.length >= dLen * 2, selected.hasPrefix(delim), selected.hasSuffix(delim) {
             let inner = storage.slice(selection.location + dLen, selection.length - dLen * 2)
-            holdsSeparateSpans = EmphasisDelimiterRuns.separatesSpans(delim, in: inner)
+            holdsSeparateSpans = EmphasisDelimiterRuns.holdsSeparateSpans(delim, in: selected)
             if !holdsSeparateSpans, EmphasisDelimiterRuns.isOwnPair(delim, inside: selection, in: text) {
                 return MarkdownEditResult(
                     selection,

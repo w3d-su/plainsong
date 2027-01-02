@@ -64,6 +64,17 @@ final class HeadingToggleSelectionTests: XCTestCase {
         }
     }
 
+    /// The fence needs no blank line above it, and a second press finds no `#` four columns in.
+    func testSeveralLinesLeaveTheIndentedLinesOfAFootnoteDefinitionAlone() throws {
+        let fence = "\n    ```sh\n    # install\n    ```\n"
+        for body in [" Run\(fence)", "\n\(fence)\n    # Then\n", " - Run\n  \(fence)    Then\n\n"] {
+            let note = "a\n\n[^1]:\(body)text\n\nend", whole = NSRange(location: 0, length: note.utf16.count)
+            let marked = try edit(.format(.heading(level: 1)), note, whole)
+            XCTAssertEqual(marked.text, "# a\n\n# [^1]:\(body)# text\n\n# end")
+            XCTAssertEqual(try edit(.format(.heading(level: 1)), marked.text, marked.selection).text, note)
+        }
+    }
+
     func testCaretInsideAReplacedPrefixMovesToItsEnd() throws {
         let result = try edit(.format(.heading(level: 1)), "### Title", NSRange(location: 1, length: 0))
         XCTAssertEqual(result.text, "# Title")

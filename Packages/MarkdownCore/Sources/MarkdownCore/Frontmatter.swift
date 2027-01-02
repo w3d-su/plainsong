@@ -192,7 +192,9 @@ public enum Frontmatter {
         do {
             let parsed = try ParsedMapping(yaml: rawYAML), lines = yamlSourceLines(in: rawYAML).map(String.init)
             var rem = Set(parsed.values.keys), fields: [FrontmatterField] = []
-            for entry in topLevelEntries(in: parsed, lines: lines) where rem.remove(entry.key) != nil {
+            for entry in try topLevelEntries(in: parsed, rawYAML: rawYAML, lines: lines)
+                where rem.remove(entry.key) != nil
+            {
                 let raw = entry.lines.count == 1
                     ? (entry.valueNode.scalar?.string ?? entry.span.inlineValue)
                     : lines[entry.lines.dropFirst()].joined(separator: lineEnding)

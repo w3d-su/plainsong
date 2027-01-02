@@ -51,7 +51,7 @@ struct MarkdownParagraphScanner {
 
     private struct OpenContainer {
         let container: MarkdownBlockContainer
-        var hasContent: Bool
+        var hasContent: Bool, isFootnote = false
     }
 
     private struct ParagraphDraft {
@@ -59,6 +59,8 @@ struct MarkdownParagraphScanner {
     }
 
     let units: [UInt16], fileKind: FileKind, followsMDXAcrossLines: Bool
+    /// Whether to read `[^1]:` as a container. The line break conversion leaves a definition alone.
+    private var opensFootnotes = false
     /// End of the last multiline MDX probe rejected because prose followed it.
     var mdxLookaheadEnd = 0
     private var stack: [OpenContainer] = [], leaf = OpenLeaf.none, draft = ParagraphDraft()
@@ -87,17 +89,19 @@ struct MarkdownParagraphScanner {
     }
 
     /// The ends, before the terminator, of the lines up to `limit` that code and math blocks take,
-    /// fence lines included.
+    /// fence lines included. All lines of a footnote definition below its first count too: they are
+    /// indented by four columns, where the heading commands do not see a `#`.
     static func codeLineEnds(
         in units: [UInt16], from start: Int, fileKind: FileKind, stopAfterUTF16 limit: Int
     ) -> Set<Int> {
-        scanned(units, from: start, fileKind: fileKind, stopAfterUTF16: limit).codeLineEnds
+        scanned(units, from: start, fileKind: fileKind, stopAfterUTF16: limit, opensFootnotes: true).codeLineEnds
     }
 
     private static func scanned(
-        _ units: [UInt16], from start: Int, fileKind: FileKind, stopAfterUTF16: Int?
+        _ units: [UInt16], from start: Int, fileKind: FileKind, stopAfterUTF16: Int?, opensFootnotes: Bool = false
     ) -> MarkdownParagraphScanner {
         var scanner = MarkdownParagraphScanner(units: units, fileKind: fileKind)
+        scanner.opensFootnotes = opensFootnotes
         var lineStart = start
         while lineStart < units.count {
             if let limit = stopAfterUTF16, lineStart > limit, scanner.leaf != .paragraph { break }
@@ -124,6 +128,7 @@ struct MarkdownParagraphScanner {
             if !isTrusted, !staysUntrusted, mayOpenBlockAcrossBlankLines(from: start, to: end) { staysUntrusted = true }
         }
         var depth = matchContainers(&cur)
+        if stack.prefix(depth).contains(where: \.isFootnote) { codeLineEnds.insert(end) }
         let allMatched = depth == stack.count, wasCode = leaf.isCode
         if allMatched, continueLeaf(&cur) || endParagraphAsHeadingOrTable(at: cur) {
             if wasCode { codeLineEnds.insert(end) }
@@ -272,6 +277,7 @@ struct MarkdownParagraphScanner {
             let next = cur.nextNonspace.offset
             guard next < cur.end else { break }
             let container: MarkdownBlockContainer
+            var isFootnote = false
             if units[next] == 0x3E {
                 container = .blockQuote
                 _ = Self.continueBlockQuote(&cur)
@@ -279,6 +285,15 @@ struct MarkdownParagraphScanner {
                       let indent = listItemStart(&cur, interruptsParagraph: paragraphIsOpen)
             {
                 container = .listItem(contentIndent: indent)
+            } else if opensFootnotes, leafStart(at: cur, interruptsParagraph: true) == .footnoteDefinition,
+                      let close = units[next ..< cur.end].firstIndex(of: 0x5D),
+                      !units[next ..< close].contains(where: \.isSpaceOrTab)
+            {
+                container = .listItem(contentIndent: 4)
+                isFootnote = true
+                cur.column = cur.nextNonspace.column + close + 2 - next
+                cur.offset = close + 2
+                (cur.offset, cur.column) = cur.nextNonspace
             } else { break }
             if stack.count > depth {
                 closeLeaf()
@@ -288,7 +303,7 @@ struct MarkdownParagraphScanner {
             for idx in stack.indices {
                 stack[idx].hasContent = true
             }
-            stack.append(OpenContainer(container: container, hasContent: false))
+            stack.append(OpenContainer(container: container, hasContent: isFootnote, isFootnote: isFootnote))
             depth = stack.count
             opened = true
         }

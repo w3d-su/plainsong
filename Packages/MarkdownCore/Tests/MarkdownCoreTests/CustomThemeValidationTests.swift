@@ -307,6 +307,21 @@ final class CustomThemeValidationTests: XCTestCase {
         }
     }
 
+    /// They were read as the integer 1 too, so a stored theme may have one.
+    func testAWholeSchemaVersionMayBeWrittenWithAFractionOrAnExponent() throws {
+        let validate = { (version: String) -> Result<CustomThemeDocument, CustomThemeValidationFailure> in
+            let members = "\"schemaVersion\":\(version),\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}"
+            return CustomThemeValidation.validate(Data("{\(members)}".utf8))
+        }
+        for version in ["1.0", "1e0", "10E-1", "1.00000000000000001"] {
+            XCTAssertEqual(try validate(version).get().id, "ink", version)
+        }
+        for version in ["1.5", "1e-1", "1e400"] {
+            XCTAssertEqual(validate(version), .failure(.invalidJSON), version)
+        }
+        XCTAssertEqual(validate("2.0"), .failure(.unsupportedSchemaVersion(2)))
+    }
+
     private struct RawRejection {
         var label: String
         var payload: Data
@@ -341,22 +356,6 @@ final class CustomThemeValidationTests: XCTestCase {
             RawRejection(label: "editor array", payload: editorArray, expected: .invalidJSON),
             RawRejection(label: "light string", payload: lightString, expected: .invalidJSON),
             RawRejection(label: "deep nesting", payload: nested, expected: .invalidJSON),
-            RawRejection(
-                label: "float 1.0 schema",
-                payload: Data("{\"schemaVersion\":1.0,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
-                expected: .invalidJSON
-            ),
-            RawRejection(
-                label: "precision-lost float schema",
-                payload: Data("{\"schemaVersion\":1.00000000000000001,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}"
-                    .utf8),
-                expected: .invalidJSON
-            ),
-            RawRejection(
-                label: "exponent integer schema",
-                payload: Data("{\"schemaVersion\":1e0,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}".utf8),
-                expected: .invalidJSON
-            ),
             RawRejection(
                 label: "int64 overflow schema",
                 payload: Data("{\"schemaVersion\":9223372036854775808,\"id\":\"ink\",\"name\":\"Ink\",\"light\":{}}"
