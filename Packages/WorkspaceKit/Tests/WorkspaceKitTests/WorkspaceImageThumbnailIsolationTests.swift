@@ -74,7 +74,20 @@ final class WorkspaceImageThumbnailIsolationTests: XCTestCase {
         XCTAssertTrue(decodeWasReleasedInTime.value)
     }
 
+    func testPathChecksRunOneAtATime() async throws {
+        let maximum = try await maximumOverlap { hooks, body in hooks.willCheckPath = body }
+        XCTAssertEqual(maximum, 1)
+    }
+
     func testSourceReadsRunOneAtATime() async throws {
+        let maximum = try await maximumOverlap { hooks, body in hooks.willReadSource = body }
+        XCTAssertEqual(maximum, 1)
+    }
+
+    /// Loads several images at once and returns how many calls of the hook that `install` sets ran together.
+    private func maximumOverlap(
+        install: (inout WorkspaceImageThumbnailProvider.Hooks, @escaping @Sendable () -> Void) -> Void
+    ) async throws -> Int {
         let root = try makeWorkspace()
         let names = (0 ..< 6).map { "photo\($0).png" }
         for name in names {
@@ -82,7 +95,7 @@ final class WorkspaceImageThumbnailIsolationTests: XCTestCase {
         }
         let overlap = OverlapCounter()
         var hooks = WorkspaceImageThumbnailProvider.Hooks()
-        hooks.willReadSource = {
+        install(&hooks) {
             overlap.enter()
             usleep(20000)
             overlap.leave()
@@ -103,7 +116,7 @@ final class WorkspaceImageThumbnailIsolationTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(overlap.maximum, 1)
+        return overlap.maximum
     }
 
     func testEntrySwappedForAnEscapingSymlinkAfterContainmentIsNotDecoded() async throws {

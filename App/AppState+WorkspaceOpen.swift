@@ -9,6 +9,7 @@ extension AppState {
         try refuseWindowFileOpenIfNeeded()
         if let shared = matchingWorkspaceRoot(for: url) {
             if shared === workspaceRootContext, workspaceRootURL != nil {
+                if shared.workspaceSnapshot == nil { installSharedWorkspaceTreeIfReady() }
                 rememberWorkspaceIfNeeded(url, remember: rememberAsLastOpened)
                 return
             }

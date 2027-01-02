@@ -81,18 +81,6 @@ extension ManagedSessionTable {
         return result
     }
 
-    mutating func replaceURLSet(
-        _ keyPath: WritableKeyPath<ManagedURLRecord, Bool>,
-        with set: Set<URL>
-    ) {
-        let keys = Set(urls.keys).union(set)
-        for url in keys {
-            var record = self[url: url]
-            record[keyPath: keyPath] = set.contains(url)
-            self[url: url] = record
-        }
-    }
-
     func sessionUInt64Map(_ keyPath: KeyPath<ManagedSessionRecord, UInt64>) -> [ObjectIdentifier: UInt64] {
         var result: [ObjectIdentifier: UInt64] = [:]
         for (id, record) in sessions where record[keyPath: keyPath] != 0 {
@@ -133,6 +121,25 @@ extension ManagedSessionTable {
 
 @MainActor
 extension AppDocumentRegistry {
+    // These two write each entry held before or now through the app's own setter, so the tests that expect
+    // Replace and Save to hear of a change check the app and not this file.
+
+    private func write<Key: Hashable, Value>(
+        _ new: [Key: Value], over old: [Key: Value], through set: @MainActor (Value?, Key) -> Void
+    ) {
+        for key in Set(old.keys).union(new.keys) {
+            set(new[key], key)
+        }
+    }
+
+    private func write<Key: Hashable>(
+        _ new: Set<Key>, over old: Set<Key>, through set: @MainActor (Bool, Key) -> Void
+    ) {
+        for key in old.union(new) {
+            set(new.contains(key), key)
+        }
+    }
+
     var sessionCache: [URL: DocumentSession] {
         get { table.urlMap(\.warmSession) }
         set { table.replaceURLMap(\.warmSession, with: newValue) }
@@ -155,29 +162,17 @@ extension AppDocumentRegistry {
 
     var pendingExternalTexts: [URL: String] {
         get { table.urlMap(\.pendingExternalText) }
-        set {
-            let old = pendingExternalTexts.keys
-            table.replaceURLMap(\.pendingExternalText, with: newValue)
-            noteFenceDidChange(urls: Array(old) + newValue.keys)
-        }
+        set { write(newValue, over: pendingExternalTexts, through: setPendingExternalText) }
     }
 
     var pendingExternalFileVersions: [URL: ObservedRetainedFileVersion] {
         get { table.urlMap(\.pendingExternalFileVersion) }
-        set {
-            let old = pendingExternalFileVersions.keys
-            table.replaceURLMap(\.pendingExternalFileVersion, with: newValue)
-            noteFenceDidChange(urls: Array(old) + newValue.keys)
-        }
+        set { write(newValue, over: pendingExternalFileVersions, through: setPendingExternalFileVersion) }
     }
 
     var deferredExternalChangeResolutions: [URL: DeferredExternalChangeResolution] {
         get { table.urlMap(\.deferredExternalResolution) }
-        set {
-            let old = deferredExternalChangeResolutions.keys
-            table.replaceURLMap(\.deferredExternalResolution, with: newValue)
-            noteFenceDidChange(urls: Array(old) + newValue.keys)
-        }
+        set { write(newValue, over: deferredExternalChangeResolutions, through: setDeferredExternalResolution) }
     }
 
     var externalResolutionIntentCaptures: [URL: ExternalResolutionIntentCapture] {
@@ -187,15 +182,7 @@ extension AppDocumentRegistry {
 
     var detachedSessionURLs: Set<URL> {
         get { table.urlSet(\.isDetached) }
-        set {
-            let oldValue = table.urlSet(\.isDetached)
-            table.replaceURLSet(\.isDetached, with: newValue)
-            noteFenceDidChange(urls: Array(oldValue.union(newValue)))
-            let reattached = oldValue.subtracting(newValue)
-            for url in reattached {
-                table.clearCleanDetachedRecords(forStateURL: url)
-            }
-        }
+        set { write(newValue, over: detachedSessionURLs, through: setDetached) }
     }
 
     var editorDocumentBindingIDs: [ObjectIdentifier: EditorDocumentBindingID] {
@@ -225,29 +212,17 @@ extension AppDocumentRegistry {
 
     var externalReloadTasks: [ObjectIdentifier: ExternalReloadTask] {
         get { table.sessionMap(\.externalReloadTask) }
-        set {
-            let old = externalReloadTasks.keys
-            table.replaceSessionMap(\.externalReloadTask, with: newValue)
-            noteFenceDidChange(sessions: Array(old) + newValue.keys)
-        }
+        set { write(newValue, over: externalReloadTasks, through: setExternalReloadTask) }
     }
 
     var externalDiskInspectionTasks: [ObjectIdentifier: ExternalDiskInspectionTask] {
         get { table.sessionMap(\.externalDiskInspectionTask) }
-        set {
-            let old = externalDiskInspectionTasks.keys
-            table.replaceSessionMap(\.externalDiskInspectionTask, with: newValue)
-            noteFenceDidChange(sessions: Array(old) + newValue.keys)
-        }
+        set { write(newValue, over: externalDiskInspectionTasks, through: setExternalDiskInspectionTask) }
     }
 
     var pendingExternalReloadApplications: [ObjectIdentifier: PendingExternalReloadApplication] {
         get { table.sessionMap(\.pendingExternalReloadApplication) }
-        set {
-            let old = pendingExternalReloadApplications.keys
-            table.replaceSessionMap(\.pendingExternalReloadApplication, with: newValue)
-            noteFenceDidChange(sessions: Array(old) + newValue.keys)
-        }
+        set { write(newValue, over: pendingExternalReloadApplications, through: setPendingExternalReloadApplication) }
     }
 
     var cleanDetachedSessionRecords: [ObjectIdentifier: CleanDetachedSessionRecord] {
@@ -272,12 +247,7 @@ extension AppDocumentRegistry {
 
     var indeterminateSessionWrites: [ObjectIdentifier: WorkspaceIndeterminateFileWrite] {
         get { table.sessionMap(\.indeterminateWrite) }
-        set {
-            let old = indeterminateSessionWrites.keys
-            table.replaceSessionMap(\.indeterminateWrite, with: newValue)
-            noteFenceDidChange(sessions: Array(old) + newValue.keys)
-            noteMenuEnablementDidChange()
-        }
+        set { write(newValue, over: indeterminateSessionWrites, through: setIndeterminateWrite) }
     }
 
     var indeterminateSessionWriteContexts: [ObjectIdentifier: IndeterminateSessionWriteContext] {
@@ -287,12 +257,7 @@ extension AppDocumentRegistry {
 
     var workspaceMutationWriteFences: Set<ObjectIdentifier> {
         get { table.sessionSet(\.hasMutationWriteFence) }
-        set {
-            let old = workspaceMutationWriteFences
-            table.replaceSessionSet(\.hasMutationWriteFence, with: newValue)
-            noteFenceDidChange(sessions: Array(old.union(newValue)))
-            noteMenuEnablementDidChange()
-        }
+        set { write(newValue, over: workspaceMutationWriteFences, through: setMutationWriteFence) }
     }
 
     var saveAsPanelSessions: Set<ObjectIdentifier> {
@@ -302,12 +267,7 @@ extension AppDocumentRegistry {
 
     var indeterminateWorkspaceMutationSessions: Set<ObjectIdentifier> {
         get { table.sessionSet(\.hasIndeterminateMutation) }
-        set {
-            let old = indeterminateWorkspaceMutationSessions
-            table.replaceSessionSet(\.hasIndeterminateMutation, with: newValue)
-            noteFenceDidChange(sessions: Array(old.union(newValue)))
-            noteMenuEnablementDidChange()
-        }
+        set { write(newValue, over: indeterminateWorkspaceMutationSessions, through: setIndeterminateMutation) }
     }
 
     var workspaceMutationRecoveryIDBySession: [ObjectIdentifier: UUID] {

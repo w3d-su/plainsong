@@ -91,6 +91,15 @@ private struct WorkspaceSearchPipeline {
     private var skippedFiles: [WorkspaceSearchSkippedFile] = []
     private var truncatedPaths: [String] = []
 
+    init(
+        request: WorkspaceSearchRequest, ctx: WorkspaceSearchContext, reader: any WorkspaceSearchFileReading,
+        continuation: AsyncStream<WorkspaceSearchEvent>.Continuation,
+        checkpointHook: (@Sendable (WorkspaceSearchPipelineFailurePoint) throws -> Void)?, usesFastRead: Bool
+    ) {
+        (self.request, self.ctx, self.reader, self.continuation) = (request, ctx, reader, continuation)
+        (self.checkpointHook, self.usesFastRead) = (checkpointHook, usesFastRead)
+    }
+
     mutating func run() async throws {
         if request.query.pattern.isEmpty {
             try yield(.validationFailure(ctx, .emptyQuery))

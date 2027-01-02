@@ -187,8 +187,8 @@ final class PlainsongApplicationDelegate: NSObject, NSApplicationDelegate {
                     if let request, DebugEditorFindFixture.cleanupRequestMatches(
                         fixtureIdentifier: fixture.identifier, cleanupToken: token, request: request
                     ) {
+                        // A refused quit returns here, and the next turn asks again.
                         NSApplication.shared.terminate(nil)
-                        return
                     }
                 }
             }

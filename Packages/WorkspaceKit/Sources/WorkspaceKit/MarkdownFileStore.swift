@@ -166,6 +166,27 @@ public enum MarkdownFileStoreError: LocalizedError, Equatable {
     }
 }
 
+/// Alerts show this text. Without it they would show the number of the case.
+extension WorkspaceAnchoredFileSystemError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .missing: "The file no longer exists."
+        case .symbolicLink: "A symbolic link is in the way."
+        case .notRegularFile: "The item is not a regular file."
+        case .unreadable: "The file could not be read. Check its permissions with Get Info in the Finder."
+        case .changedIdentity, .changedContent, .namespaceChanged, .unstable:
+            "The file or its folder changed in the meantime."
+        case .durabilityFailed: "The change could not be confirmed on the disk."
+        case .cleanupFailed: "A temporary file could not be removed."
+        case .cancelled: "The operation was cancelled."
+        case .unsupportedVolume: "The disk cannot replace files safely."
+        case .insufficientSpace: "The disk is full."
+        case .readOnlyVolume: "The disk is read-only."
+        case .writeNotPermitted: "Writing to the file is not permitted."
+        }
+    }
+}
+
 public struct MarkdownFileStore: Sendable {
     public init() {}
 

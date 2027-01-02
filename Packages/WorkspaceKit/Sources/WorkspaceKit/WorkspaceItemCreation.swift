@@ -4,7 +4,7 @@ import Foundation
 enum WorkspaceItemCreationEvent: Equatable {
     case willCreate, didCreateName, didCreate, willSyncParent, postflight
     case willUnlinkDirectorySource(Int32, URL), willRemoveVerifiedDirectorySource(Int32, URL),
-         willCloneDirectorySource(Int32)
+         willCloneDirectorySource(Int32), didCloneDirectorySource
 }
 
 enum WorkspaceItemCreationInjectedCall: Hashable { case createDirectory, syncCreatedDirectory, syncParent }
@@ -279,12 +279,12 @@ private extension CreationRunner {
         withStagedParent { chain, parent, leaf, rootExp in
             try hooks.check(.createDirectory)
             try chain.validateNamespace()
-            try WorkspaceAnchoredFileSystem
-                .checkCancellation()
+            try WorkspaceAnchoredFileSystem.checkCancellation()
             let cloneResult: WorkspaceDirectoryCloneResult
             do { cloneResult = try cloneEmptyDirectory(hooks) } catch {
                 return .failure(.init(outcome: .notCreated(Self.creationFailure(error))))
             }
+            hooks.emit(.didCloneDirectorySource)
             var artifact: WorkspacePreparedItemCreationArtifact?
             do {
                 let fd = try openContainedDirectory(staging)
@@ -293,9 +293,10 @@ private extension CreationRunner {
                     location: staging,
                     expectation: .init(identity: id, kind: .directory)
                 )
-                artifact = created
+                // Only a folder that looks like the clone is ours. Another program's folder at this name is not.
                 let policy = try WorkspaceDirectoryCloneSourceSupport
                     .captureCreatedDirectoryPolicy(descriptor: fd.rawValue)
+                artifact = created
                 guard cloneResult.sourceRemainedExact else { throw WorkspaceItemMutationFailure.namespaceChanged }
                 func check() throws {
                     try chain.validateNamespace()

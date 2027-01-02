@@ -237,10 +237,7 @@ private extension AppState {
         let context = workspaceRootContext
         context.detach(self)
         if let authority = context.registrationAuthority {
-            // After a failed first scan another window can own the registration for this folder.
-            if registry.workspaceRoots[authority]?.context === context {
-                registry.workspaceRoots[authority] = nil
-            }
+            registry.workspaceRoots[authority] = nil
             context.registrationAuthority = nil
         }
         // An image placement still running holds its fence on the closed root's context.
@@ -335,7 +332,7 @@ private extension AppState {
             $0.retiredSession.map { ObjectIdentifier($0.session) }
         })
         var proofRetainedSessionIdentities = retainedSessionIdentities
-        for session in registry.sessions(from: [.fileBackedWindowDocuments]) {
+        for session in registry.sessions(from: [.windowDocuments]) {
             proofRetainedSessionIdentities.insert(ObjectIdentifier(session))
         }
         if releasesShownSession {

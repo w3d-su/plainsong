@@ -301,12 +301,12 @@ enum DarwinFS {
         }
     }
 
-    static func writeAllBytes(_ data: Data, descriptor fd: Int32, checkCancellation: Bool = true) throws {
+    static func writeAllBytes(_ data: Data, descriptor fd: Int32) throws {
         try data.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
             var offset = 0
             while offset < bytes.count {
-                if checkCancellation { try WorkspaceAnchoredFileSystem.checkCancellation() }
+                try WorkspaceAnchoredFileSystem.checkCancellation()
                 let got = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
                 if got < 0 {
                     let code = errno

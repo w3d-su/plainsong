@@ -62,6 +62,12 @@ from that descriptor before and after reading. Before returning bytes, the reade
 3. that same retained chain again; and
 4. byte count and metadata stability for that descriptor.
 
+Production workspace search and the front matter reads for completion open the whole path below
+the root in one call with `O_NOFOLLOW_ANY`, without that chain. After the last byte the path must
+still name the same file, or the read fails with `namespaceChanged`; changed metadata is
+`unstable`. Search proves the root itself once for each batch of files, and completion proves it
+once after its last read. Document opening, image reads, and every write keep the chain.
+
 `namespaceChanged` is fail-closed and the reader does not retry it. Content instability may be
 retried within the bounded coherent reader. Cancellation is returned as `cancelled`. No
 successful outcome may contain bytes from a descriptor detached from the captured namespace.
@@ -148,10 +154,10 @@ All writes first create a same-directory, exclusive `.plainsong-write-*.tmp` fil
 `O_RDWR` descriptor: `0600` when it will replace an existing destination, and `0666` with the
 process umask applied when the destination is missing (Save As, Save Copy to a new name), so
 a new document gets the same mode any other app would give it. Preparation explicitly truncates
-to zero, writes the requested byte count, `fsync`s, verifies descriptor size plus SHA-256 against
-the requested `Data`, applies the existing destination's `rwx` permission bits (`st_mode & 0777`;
-setuid, setgid, and sticky bits are never carried over) when replacing, copies the replaced
-file's own metadata (below), `fsync`s again, and repeats exact verification.
+to zero and writes the requested byte count. When replacing, it then applies the existing
+destination's `rwx` permission bits (`st_mode & 0777`; setuid, setgid, and sticky bits are never
+carried over) and copies the replaced file's own metadata (below). After that it `fsync`s once and
+verifies the descriptor's identity, its size, and its bytes against the requested `Data`.
 
 Publication replaces the destination's inode, so a replacing write carries the original's
 extended attributes (Finder tags and colors, `kMDItemWhereFroms`, quarantine), its extended ACL

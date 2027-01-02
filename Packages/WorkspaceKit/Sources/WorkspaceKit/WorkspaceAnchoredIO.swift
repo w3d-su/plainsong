@@ -359,29 +359,52 @@ enum WorkspaceAnchoredFileSystem {
         }
     }
 
-    /// 3-syscall read-only anchored open using Darwin's kernel-atomic `O_NOFOLLOW_ANY`.
+    /// Opens the whole root-relative path in one call with Darwin's kernel-atomic `O_NOFOLLOW_ANY`. After the last
+    /// byte, the path must still name that same file; otherwise a folder swapped during the read would put old text
+    /// under the new path. This does not check the root's own name: a caller proves that once for all its reads.
     static func fastReadOnly(
-        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String, maximumByteCount: Int?
+        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String, maximumByteCount: Int?,
+        hooks: Hooks = .production
     ) throws -> ReadResult {
-        try checkCancellation()
-        let fd = try openReadOnlyNoFollowAny(rootAuthority: rootAuthority, relativePath: relativePath)
-        let before = try regularFileMetadata(descriptor: fd.rawValue)
-        let data = try DarwinFS.readAllBytes(
-            descriptor: fd.rawValue, maximumByteCount: maximumByteCount, hintCapacity: Int(before.byteCount)
-        )
-        let after = try regularFileMetadata(descriptor: fd.rawValue)
+        let ((data, before), after) = try withFileOpenedByPath(rootAuthority, relativePath) { fd, opened in
+            hooks.emit(.fileOpened)
+            let data = try DarwinFS.readAllBytes(
+                descriptor: fd, maximumByteCount: maximumByteCount, hintCapacity: Int(opened.byteCount), hooks: hooks
+            )
+            hooks.emit(.bytesRead)
+            return (data, opened)
+        }
         guard before == after, maximumByteCount != nil || after.byteCount == Int64(data.count) else {
             throw WorkspaceAnchoredFileSystemError.unstable
         }
         return ReadResult(data: data, metadata: after)
     }
 
+    /// `fastReadOnly` without the bytes: only the file's identity matters, so new content is allowed.
     static func fastValidateReadOnly(
-        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String
+        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String, hooks: Hooks = .production
     ) throws -> WorkspaceCoherentFileMetadata {
+        try withFileOpenedByPath(rootAuthority, relativePath) { _, _ in hooks.emit(.fileOpened) }.proven
+    }
+
+    /// Passes `body` the metadata of the opened file and returns the metadata that proved its path afterwards.
+    private static func withFileOpenedByPath<T>(
+        _ root: WorkspaceFileSystemRootAuthority, _ path: String,
+        _ body: (Int32, WorkspaceCoherentFileMetadata) throws -> T
+    ) throws -> (value: T, proven: WorkspaceCoherentFileMetadata) {
         try checkCancellation()
-        let fd = try openReadOnlyNoFollowAny(rootAuthority: rootAuthority, relativePath: relativePath)
-        return try regularFileMetadata(descriptor: fd.rawValue)
+        return try root.withRetainedRootDescriptor { rootFD in
+            let raw = DarwinFS.openat(rootFD, path, flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+            guard let fd = OwnedFD(taking: raw) else {
+                throw DarwinFS.openError(parentFD: rootFD, path: path, code: errno)
+            }
+            let opened = try regularFileMetadata(descriptor: fd.rawValue)
+            let value = try body(fd.rawValue, opened)
+            guard let st = DarwinFS.fstatat(rootFD, path, flags: AT_SYMLINK_NOFOLLOW_ANY),
+                  DarwinFS.isRegularFile(st), DarwinFS.identity(from: st) == opened.identity
+            else { throw WorkspaceAnchoredFileSystemError.namespaceChanged }
+            return (value, DarwinFS.metadata(from: st))
+        }
     }
 
     private static func withOpenRegularFile<T>(
@@ -397,18 +420,6 @@ enum WorkspaceAnchoredFileSystem {
             )
             hooks.emit(.fileOpened)
             return try body(chain, parent, leaf, fd.rawValue)
-        }
-    }
-
-    private static func openReadOnlyNoFollowAny(
-        rootAuthority: WorkspaceFileSystemRootAuthority, relativePath: String
-    ) throws -> OwnedFD {
-        try rootAuthority.withRetainedRootDescriptor { rootFD in
-            let raw = DarwinFS.openat(rootFD, relativePath, flags: O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
-            guard let fd = OwnedFD(taking: raw) else {
-                throw DarwinFS.openError(parentFD: rootFD, path: relativePath, code: errno)
-            }
-            return fd
         }
     }
 }

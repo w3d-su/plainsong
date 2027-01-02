@@ -111,6 +111,37 @@ final class AppOverhaulRegressionTests: XCTestCase {
         XCTAssertEqual(primary.shownSession.fileURL?.lastPathComponent, "fresh.md")
     }
 
+    /// The alert must not show an error number, or call a file that may not be read badly encoded.
+    func testOpeningAForbiddenOrMissingFileSaysWhatIsWrong() throws {
+        let primary = makePrimary()
+        let url = try write("post.md", "text\n")
+        XCTAssertEqual(Darwin.chmod(url.path, 0), 0)
+
+        primary.openWorkspaceFile(url)
+        XCTAssertEqual(primary.presentedError?.title, "Could Not Open File")
+        XCTAssertEqual(
+            primary.presentedError?.message,
+            "The file could not be read. Check its permissions with Get Info in the Finder."
+        )
+
+        try FileManager.default.removeItem(at: url)
+        primary.openWorkspaceFile(url)
+        XCTAssertEqual(primary.presentedError?.message, "The file no longer exists.")
+    }
+
+    /// Every open closes this window's folder first. That must not forget that another window is blank.
+    func testCreateEmptyFileStillWorksAfterAnOpenBesideABlankWindow() throws {
+        let primary = makePrimary()
+        let second = primary.makeSiblingFacade(admitsFileOperations: true)
+        try primary.open(url: write("post.md", "text\n"), rememberAsLastOpened: false, preserveWorkspace: false)
+
+        XCTAssertNil(primary.exportHTMLOwnershipStopReason())
+        try primary.createEmptyFileAndOpen(at: directory.appendingPathComponent("fresh.md"))
+
+        XCTAssertEqual(primary.shownSession.fileURL?.lastPathComponent, "fresh.md")
+        XCTAssertNil(second.shownSession.fileURL)
+    }
+
     /// The save panel can return another spelling of an existing name. New replaces that file.
     func testCreateEmptyFileReplacesAnExistingFileUnderAnotherSpelling() throws {
         try skipOnCaseSensitiveVolume()

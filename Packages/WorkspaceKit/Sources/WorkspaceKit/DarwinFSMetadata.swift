@@ -89,7 +89,7 @@ extension DarwinFS {
         guard let buf = readFAttrList(fd, common: attrgroup_t(ATTR_CMN_FULLPATH), size: Int(MAXPATHLEN) + 32)
         else { return nil }
         return buf.withUnsafeBytes { parseAttrReference($0, refOffset: 4, headerSize: header, requireSlash: true) }
-            .map(Data.init)
+            .map { Data($0) }
     }
 
     /// Whether the Finder flags of a folder mark it as a package.

@@ -65,6 +65,26 @@ final class WorkspaceSafetyRegressionTests: XCTestCase {
         XCTAssertEqual(try store.loadAll().map(\.id), [record.id])
     }
 
+    /// The recovery alert shows this error. A full disk cannot be made here, so a file size limit refuses the write.
+    func testAFailedRecoveryRecordWriteThrowsTheSystemError() throws {
+        let store = DurablePlistStore<TestRecord>(directoryURL: directory.appendingPathComponent("Recovery"))
+        let record = TestRecord(id: UUID())
+        try store.upsert(record)
+
+        var original = rlimit()
+        XCTAssertEqual(Darwin.getrlimit(RLIMIT_FSIZE, &original), 0)
+        let previousHandler = Darwin.signal(SIGXFSZ, SIG_IGN)
+        var limited = original
+        limited.rlim_cur = 16
+        XCTAssertEqual(Darwin.setrlimit(RLIMIT_FSIZE, &limited), 0)
+        let result = Result { try store.upsert(record) }
+        XCTAssertEqual(Darwin.setrlimit(RLIMIT_FSIZE, &original), 0)
+        _ = Darwin.signal(SIGXFSZ, previousHandler)
+
+        XCTAssertThrowsError(try result.get()) { XCTAssertEqual(($0 as? POSIXError)?.code, .EFBIG) }
+        XCTAssertEqual(try store.loadAll().map(\.id), [record.id], "the record on disk stays whole")
+    }
+
     func testTheTrashReferenceOfASymbolicLinkNamesTheLink() throws {
         let link = directory.appendingPathComponent("link.md")
         try Data("text".utf8).write(to: directory.appendingPathComponent("target.md"))

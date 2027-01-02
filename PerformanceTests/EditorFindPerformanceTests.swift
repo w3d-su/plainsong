@@ -5,9 +5,8 @@ import XCTest
 
 /// F2 production-shaped performance probes over the committed 1 MiB editor fixture.
 ///
-/// Query timing drives App's real query-change entry point through `EditorFindController` to
-/// the applied App presentation. Each sample repeats the pattern of its warm-up, as an option
-/// toggle or a reopened bar does, so it starts without the 150 ms wait of a typed query. Edit timing
+/// Query timing retains the production 150 ms debounce and drives App's real query-change
+/// entry point through `EditorFindController` to the applied App presentation. Edit timing
 /// hosts the shipped `WorkspaceWindow`, editor, and find-bar view tree, then records when
 /// that root accepts the invalidated AppState snapshot. The timed receipt does not imply
 /// child layout completion, compositor presentation, or physical-keystroke evidence.
@@ -113,6 +112,8 @@ extension EditorFindPerformanceTests {
         label: String
     ) async throws -> EditorFindPerformanceSupport.TimedSession {
         let controller = appState.editorFindHost.controller
+        // A pattern that Find already has skips the debounce, and the frozen budgets include it.
+        controller.setQuery(nil)
         let baselineCompletedCount = controller.completedMatchCount
         let observation = installCompletionObservation(
             on: appState,
@@ -128,6 +129,7 @@ extension EditorFindPerformanceTests {
         await fulfillment(of: [observation.expectation], timeout: 10)
 
         let result = try XCTUnwrap(observation.result(), "\(label) did not record a session")
+        XCTAssertGreaterThanOrEqual(result.elapsedMilliseconds, 150, "\(label) skipped the debounce")
         assertSession(result, matches: scenario, label: label)
         return result
     }

@@ -259,7 +259,8 @@ extension AppState {
         var retained = registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .mutationRecovery, .fileBackedWindowDocuments,
         ]).filter { !releasedIDs.contains(ObjectIdentifier($0)) }
-        retained += registry.sessions(from: [.retired, .mutationRecovery, .fileBackedWindowDocuments])
+        // A blank document keeps its record too: without it, no window could prove that the document owns no file.
+        retained += registry.sessions(from: [.retired, .mutationRecovery, .windowDocuments])
         retained += registry.sessions(from: [.warmCache, .editorBindings, .editorInstallations, .mutationRecovery])
             .filter { registry.table[session: ObjectIdentifier($0)].hasIndeterminateMutation }
         var seen: Set<ObjectIdentifier> = []

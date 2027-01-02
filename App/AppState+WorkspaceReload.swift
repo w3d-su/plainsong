@@ -102,11 +102,8 @@ extension AppState {
                       facade.workspaceRootContext === context,
                       facade.isCurrentWorkspaceReload(root: root, generation: generation)
                 else { return }
-                if context.workspaceSnapshot == nil, let authority = context.registrationAuthority,
-                   facade.registry.workspaceRoots[authority]?.context === context
-                {
-                    facade.registry.workspaceRoots[authority] = nil
-                }
+                // The folder stays registered, so its windows never split. Opening it again scans it again.
+                if context.workspaceSnapshot == nil { context.workspaceReloadTask = nil }
                 facade.present(error, title: errorTitle)
             }
         }

@@ -122,6 +122,10 @@ private struct BulkDirectoryWalker {
     var entries: [WorkspaceFileSnapshot.Entry] = []
     private var buffer = [UInt8](repeating: 0, count: 32 * 1024)
 
+    init(root: URL, dev: UInt64, pruning: PreparedScanPruning, hook: (@Sendable (URL) -> Void)?) {
+        (self.root, self.dev, self.pruning, self.hook) = (root, dev, pruning, hook)
+    }
+
     mutating func scan(_ dirFD: Int32, parent: String, ignored: Bool) throws {
         var subdirs: [Subdir] = []
         if try enumerateBulk(dirFD, parent: parent, ignored: ignored, subdirs: &subdirs) {

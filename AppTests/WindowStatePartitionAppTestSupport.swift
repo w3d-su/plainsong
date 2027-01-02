@@ -170,13 +170,13 @@ struct WindowStatePartitionFixture {
             },
             .init(input: "externalReloadTasks") { $0.externalReloadTasks[otherID] = reload },
             .init(input: "externalDiskInspectionTasks") { $0.externalDiskInspectionTasks[otherID] = inspection },
-            // A subscript write fires `didSet` even when it stores no new value.
+            // The setters report a write even when it stores no new value.
             .init(input: "pendingExternalReloadApplications") {
-                $0.pendingExternalReloadApplications[otherID] = nil
+                $0.setPendingExternalReloadApplication(nil, for: otherID)
             },
             .init(input: "pendingExternalTexts") { $0.pendingExternalTexts[url] = "disk again" },
-            .init(input: "pendingExternalFileVersions") { $0.pendingExternalFileVersions[url] = nil },
-            .init(input: "detachedSessionURLs") { _ = $0.detachedSessionURLs.remove(url) },
+            .init(input: "pendingExternalFileVersions") { $0.setPendingExternalFileVersion(nil, for: url) },
+            .init(input: "detachedSessionURLs") { $0.setDetached(false, for: url) },
             .init(input: "indeterminateSessionWrites") { $0.indeterminateSessionWrites[otherID] = write },
             .init(input: "workspaceMutationWriteFences") { _ = $0.workspaceMutationWriteFences.insert(otherID) },
             .init(input: "indeterminateWorkspaceMutationSessions") {
@@ -215,7 +215,9 @@ struct WindowStatePartitionFixture {
             facade("deferredExternalChangeResolutions") { $0.deferredExternalChangeResolutions[url] = .reload },
             facade("externalReloadTasks") { $0.externalReloadTasks[sessionID] = reload },
             facade("externalDiskInspectionTasks") { $0.externalDiskInspectionTasks[sessionID] = inspection },
-            facade("pendingExternalReloadApplications") { $0.pendingExternalReloadApplications[sessionID] = nil },
+            facade("pendingExternalReloadApplications") {
+                $0.registry.setPendingExternalReloadApplication(nil, for: sessionID)
+            },
             facade("pendingExternalTexts") { $0.pendingExternalTexts[url] = "disk" },
             facade("pendingExternalFileVersions") { $0.pendingExternalFileVersions[url] = version },
             facade("detachedSessionURLs") { _ = $0.detachedSessionURLs.insert(url) },

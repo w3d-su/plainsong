@@ -162,28 +162,29 @@ final class WorkspaceReloadRowsAppTests: SharedRootAppTestCase {
 
     // MARK: - Registration
 
-    func testAFolderWhoseFirstScanRecoversIsSharedAgain() async throws {
+    /// Two windows with their own state for one folder could overwrite each other's files.
+    func testASecondWindowSharesAFolderWhoseFirstScanFailed() async throws {
         let root = try makeRoot("root")
         try await openWithFailedScan(root)
-        XCTAssertTrue(primary.registry.activeWorkspaceRoots.isEmpty)
 
-        await refresh()
+        try await open(second, root: root)
 
-        XCTAssertNotNil(primary.workspaceTree)
-        XCTAssertTrue(primary.registry.activeWorkspaceRoots.first === primary.workspaceRootContext)
-        try second.openWorkspace(url: root, rememberAsLastOpened: false)
         XCTAssertTrue(second.workspaceRootContext === primary.workspaceRootContext)
+        XCTAssertEqual(primary.workspaceTree?.root.children.count, 2, "the new scan serves both windows")
+        XCTAssertEqual(second.workspaceTree?.root.children.count, 2)
+        try primary.closeWorkspaceForReplacement()
+        XCTAssertTrue(primary.registry.activeWorkspaceRoots.first === second.workspaceRootContext)
     }
 
-    func testClosingAFolderThatNeverScannedKeepsTheOtherWindowsRegistration() async throws {
+    func testOpeningAFolderAgainAfterItsFirstScanFailedScansItAgain() async throws {
         let root = try makeRoot("root")
         try await openWithFailedScan(root)
-        try await open(second, root: root)
-        XCTAssertFalse(second.workspaceRootContext === primary.workspaceRootContext)
 
-        try primary.closeWorkspaceForReplacement()
+        try await open(primary, root: root)
 
-        XCTAssertTrue(primary.registry.activeWorkspaceRoots.first === second.workspaceRootContext)
+        XCTAssertEqual(primary.workspaceTree?.root.children.count, 2)
+        XCTAssertEqual(scanner.count(root), 2)
+        XCTAssertEqual(primary.shownSession.text, "alpha text")
     }
 
     // MARK: - Hard links

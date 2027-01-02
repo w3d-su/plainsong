@@ -86,6 +86,55 @@ final class WorkspaceSearchAnchoredRaceTests: XCTestCase {
         }
     }
 
+    /// Production search opens the whole path in one call. A folder swapped while the bytes are read must not put
+    /// the old file's text under the new path.
+    func testWholePathReadRejectsAFolderSwappedAfterTheOpen() throws {
+        typealias FileSystem = WorkspaceAnchoredFileSystem
+        let swaps: [(FileSystem.Event, Bool)] = [(.fileOpened, false), (.bytesRead, false), (.bytesRead, true)]
+        for (moment, linksToMoved) in swaps {
+            for readsBytes in [true, false] where readsBytes || moment == .fileOpened {
+                let parent = try makeTemporaryDirectory()
+                defer { try? FileManager.default.removeItem(at: parent) }
+                let nested = parent.appendingPathComponent("workspace/nested", isDirectory: true)
+                let post = nested.appendingPathComponent("post.md")
+                try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+                try "old text".write(to: post, atomically: true, encoding: .utf8)
+                let authority = try WorkspaceFileSystemRootAuthority(rootURL: nested.deletingLastPathComponent())
+                func outcome(_ hooks: FileSystem.Hooks) -> Result<Data?, Error> {
+                    Result {
+                        if readsBytes {
+                            return try FileSystem.fastReadOnly(
+                                rootAuthority: authority, relativePath: "nested/post.md", maximumByteCount: 100,
+                                hooks: hooks
+                            ).data
+                        }
+                        _ = try FileSystem.fastValidateReadOnly(
+                            rootAuthority: authority, relativePath: "nested/post.md", hooks: hooks
+                        )
+                        return nil
+                    }
+                }
+                XCTAssertEqual(try outcome(.production).get(), readsBytes ? Data("old text".utf8) : nil)
+
+                let mutation = AnchoredSearchRaceMutation {
+                    let moved = parent.appendingPathComponent("moved", isDirectory: true)
+                    try FileManager.default.moveItem(at: nested, to: moved)
+                    if linksToMoved {
+                        try FileManager.default.createSymbolicLink(at: nested, withDestinationURL: moved)
+                    } else {
+                        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+                        try "new text".write(to: post, atomically: true, encoding: .utf8)
+                    }
+                }
+                let swapped = outcome(.init(eventHandler: { if $0 == moment { mutation.run() } }))
+                try mutation.rethrowIfFailed()
+                XCTAssertThrowsError(try swapped.get(), "\(moment) bytes: \(readsBytes) link: \(linksToMoved)") {
+                    XCTAssertEqual($0 as? WorkspaceAnchoredFileSystemError, .namespaceChanged)
+                }
+            }
+        }
+    }
+
     func testProductionOverlayValidationRejectsIntermediateSubstitutionInsideAndOutsideRoot() async throws {
         for targetIsInsideRoot in [true, false] {
             let parent = try makeTemporaryDirectory()

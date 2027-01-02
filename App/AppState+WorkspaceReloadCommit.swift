@@ -78,7 +78,6 @@ extension AppState {
         workspaceRootContext.workspaceInstalledCaptureGeneration = generation
         refreshEditorImageThumbnails(previousSnapshot: previousSnapshot, currentSnapshot: snapshot)
         workspaceTree = tree
-        registerWorkspaceRootAfterFailedScan()
         // Only opening the folder reports the file: a refresh would repeat it on every change.
         if selectFirstIfNeeded, let unreadableFileError {
             present(unreadableFileError, title: "Could Not Open File")
@@ -100,14 +99,6 @@ extension AppState {
         default:
             false
         }
-    }
-
-    /// A first scan that fails gives up the folder's registration; the scan that recovers takes it back.
-    private func registerWorkspaceRootAfterFailedScan() {
-        guard let authority = workspaceRootContext.registrationAuthority,
-              registry.workspaceRoots[authority]?.context == nil
-        else { return }
-        registry.workspaceRoots[authority] = WorkspaceRootReference(context: workspaceRootContext)
     }
 
     private func applyReloadSelection(

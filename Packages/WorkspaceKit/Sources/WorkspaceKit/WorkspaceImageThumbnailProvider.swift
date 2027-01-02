@@ -153,6 +153,8 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
     /// Test seams for the off-actor read and decode.
     struct Hooks: Sendable {
         static let production = Hooks()
+        /// Runs immediately before the path is resolved and its file inspected.
+        var willCheckPath: (@Sendable () -> Void)?
         /// Runs after the containment and policy checks, immediately before the anchored read.
         var willReadSource: (@Sendable () -> Void)?
         var decode: @Sendable (Data, Int) throws -> WorkspaceImageThumbnailDecodeResult = {
@@ -199,11 +201,19 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
         }
     }
 
+    /// One path check at a time, because it blocks its thread on a slow volume too. It is apart from the reads, so
+    /// a cached image does not wait for one.
+    private actor PathChecker {
+        func run(_ check: @Sendable () -> Preflight) -> Preflight {
+            check()
+        }
+    }
+
     private let defaultMaxPixelSize: Int
     private var cache: WorkspaceImageThumbnailCache
     private var inFlight: [WorkspaceImageThumbnailCache.Key: InFlight] = [:]
     private let hooks: Hooks
-    private let sourceReader = SourceReader()
+    private let pathChecker = PathChecker(), sourceReader = SourceReader()
 
     public init(defaultMaxPixelSize: Int = defaultMaxPixelSize, cacheByteBudget: Int = defaultCacheByteBudget) {
         self.init(defaultMaxPixelSize: defaultMaxPixelSize, cacheByteBudget: cacheByteBudget, hooks: .production)
@@ -249,10 +259,14 @@ public actor WorkspaceImageThumbnailProvider: WorkspaceImageThumbnailLoading {
         // workspace included, is the answer.
         var outcome = WorkspaceImageThumbnailOutcome.failed(.missingFile)
         for path in MarkdownImageSourcePath.candidates(for: trimmed) where outcome == .failed(.missingFile) {
-            switch Self.preflight(
-                rootURL, docDir: documentDirectoryRelativePath, source: trimmed, path: path,
-                maxPixels: maxPixelSize > 0 ? maxPixelSize : defaultMaxPixelSize
-            ) {
+            let checked = await pathChecker.run {
+                hooks.willCheckPath?()
+                return Self.preflight(
+                    rootURL, docDir: documentDirectoryRelativePath, source: trimmed, path: path,
+                    maxPixels: maxPixelSize > 0 ? maxPixelSize : defaultMaxPixelSize
+                )
+            }
+            switch checked {
             case let .early(result): outcome = result
             case let .eligible(req, key): outcome = await loadCoalesced(req, key: key)
             }

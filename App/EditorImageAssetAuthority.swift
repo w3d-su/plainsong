@@ -131,7 +131,16 @@ final class EditorImageAssetDocumentAuthority: @unchecked Sendable {
         let leafIdentity = try EditorImageDirectoryLineage.withTransientDirectoryChain(
             rootAuthority: location.rootAuthority, components: parentComponents,
             onStep: { _, identity in identities.append(identity) },
-            body: { try EditorImageDirectoryLineage.regularFileIdentity(parentDescriptor: $0, leafName: leafName) }
+            body: { directory in
+                let identity = try EditorImageDirectoryLineage.regularFileIdentity(
+                    parentDescriptor: directory, leafName: leafName
+                )
+                // The reader would report a file that may not be opened as text that is not UTF-8.
+                let raw = openEditorImageAssetLeaf(directoryDescriptor: directory, leafName: leafName)
+                guard raw >= 0 else { throw WorkspaceAnchoredFileSystemError.unreadable }
+                Darwin.close(raw)
+                return identity
+            }
         )
         if let expectedIdentity, leafIdentity != expectedIdentity {
             throw WorkspaceAnchoredFileSystemError.namespaceChanged
@@ -184,8 +193,8 @@ final class EditorImageAssetDocumentAuthority: @unchecked Sendable {
         parentLineage.hasSameLineage(as: other.parentLineage)
     }
 
-    /// Rebinds an atomic-save replacement only through the already-retained parent descriptor.
-    /// No URL component is resolved again, so a replacement parent cannot acquire authority.
+    /// Rebinds an atomic-save replacement. The path is walked again from the root, and every folder on it must
+    /// still have the recorded identity, so a replacement parent cannot acquire authority.
     func rebindDocument(expectedIdentity: WorkspaceFileSystemIdentity) throws -> EditorImageAssetDocumentAuthority {
         let rebound = try EditorImageAssetDocumentAuthority(location: location, expectedIdentity: expectedIdentity)
         guard hasSameRetainedParentLineage(as: rebound) else {
@@ -240,7 +249,8 @@ struct PreparedEditorImageAssetDocumentRead: @unchecked Sendable {
 }
 
 /// A destination parent captured before a Save Copy writer enters the mutable namespace.
-/// A durable result can acquire its new leaf only through this retained directory chain.
+/// No descriptor stays open. A durable result can acquire its new leaf only while every folder on the path still
+/// has the identity recorded here.
 struct PreparedImageAssetDestinationAuthority: @unchecked Sendable {
     let location: WorkspaceFileSystemLocation
     private let parentLineage: EditorImageDirectoryLineage
@@ -304,8 +314,8 @@ func prepareEditorImageAssetDocumentAuthority(
     }
 }
 
-/// Captures the parent/leaf descriptor chain before loading, requires the coherent load to use
-/// the captured leaf identity, and finally proves that the namespace still names that chain.
+/// Records the identities of the parent folders and the file before loading, requires the coherent load to use
+/// the recorded file, and finally proves that the path still names the same folders and file.
 func prepareEditorImageAssetDocumentRead(
     fileStore: MarkdownFileStore, at location: WorkspaceFileSystemLocation,
     expecting expectedIdentity: WorkspaceFileSystemIdentity? = nil

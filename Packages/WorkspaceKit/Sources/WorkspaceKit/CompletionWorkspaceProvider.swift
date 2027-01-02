@@ -145,6 +145,11 @@ public struct CompletionWorkspaceProvider: Sendable {
                     keys.append(key)
                 }
             }
+            // The reads use the retained root descriptor, which still works after the folder moved away.
+            if (try? root.validateCanonicalBinding()) == nil {
+                try Task.checkCancellation()
+                keys = []
+            }
         }
         return keys
     }

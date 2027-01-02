@@ -76,8 +76,9 @@ public final class DurablePlistStore<Record: DurablePlistRecord>: @unchecked Sen
         )) else { throw DarwinFS.posixError() }
         var shouldUnlink = true
         defer { if shouldUnlink { _ = DarwinFS.unlinkat(dirFD.rawValue, tempName) } }
-        // A recovery record must reach the disk even when the task that asked for it is cancelled.
-        try DarwinFS.writeAllBytes(data, descriptor: tempFD.rawValue, checkCancellation: false)
+        // A recovery record must reach the disk even when the task that asked for it is cancelled, and the
+        // alert for a failed write shows the system's reason, such as a full disk.
+        guard DarwinFS.writeAllBytesRaw(data, descriptor: tempFD.rawValue) == 0 else { throw DarwinFS.posixError() }
         guard descriptorSynchronizer(tempFD.rawValue) == 0 else { throw DarwinFS.posixError() }
         let renamed = tempName.withCStringPreservingErrno { src in
             filename.withCStringPreservingErrno { dst in Darwin.renameat(dirFD.rawValue, src, dirFD.rawValue, dst) }
