@@ -134,8 +134,9 @@ final class IOSFrontmatterPanelTests: XCTestCase {
             field = Self.textField(in: host.view)
         }
         let tags = try XCTUnwrap(field)
+        // The panel takes a capture when it appears. Without it, the next one proves that SwiftUI saw the focus.
+        harness.controller.frontmatter.capture = nil
         XCTAssertTrue(tags.becomeFirstResponder())
-        // The capture proves that SwiftUI saw the focus.
         for _ in 0 ..< 200 where harness.controller.frontmatter.capture == nil {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
