@@ -397,7 +397,9 @@ removing its name for publication. An inherited `delete` grant on the child can 
 when the root denies `delete_child`. A cloned folder must also permit listing for the first
 read-only open and the emptiness check. These checks use the root's ordered ACL entries for
 the current user and groups, including inherit-only entries for the requested kind. An entry whose
-account no longer exists applies to nobody, as in the kernel. Moving the item into a subfolder
+account no longer exists applies to nobody, as in the kernel. The special owner entry refers
+to the creator. The special group entry uses the group the child inherits from the staging
+root, even when the destination is nested. Moving the item into a subfolder
 does not apply that subfolder's inheritance rules. App refuses before the recovery intent, and
 WorkspaceKit rechecks staging access and path length before creation. Changes after these checks
 still use the existing recovery protocol.

@@ -102,6 +102,45 @@ final class WorkspaceItemCreationRefusalTests: XCTestCase {
         XCTAssertEqual(refusal(of: .directory, at: location), .writeNotPermitted)
     }
 
+    func testInheritingAGroupListDenialUsesTheStagingRootsGroup() throws {
+        let location = try makeLocation()
+        let root = location.rootURL
+        XCTAssertEqual(chown(root.path, uid_t.max, getegid()), 0)
+        try setAccessList(["group::group::deny,directory_inherit,only_inherit:read"], on: root)
+        defer { _ = try? chmod(["-R", "-N"], root) }
+
+        XCTAssertEqual(refusal(of: .directory, at: location), .writeNotPermitted)
+        try assertNotStaged(.directory, at: location, reason: .unreadable)
+        try assertPublished(.regularFile, at: location)
+    }
+
+    func testAnInheritedGroupGrantCanPermitStagingRemoval() throws {
+        let location = try makeLocation()
+        let root = location.rootURL
+        XCTAssertEqual(chown(root.path, uid_t.max, getegid()), 0)
+        try setAccessList([
+            "group::everyone::deny:delete_child",
+            "group::group::allow,file_inherit,only_inherit:delete",
+        ], on: root)
+        defer { _ = try? chmod(["-R", "-N"], root) }
+
+        XCTAssertNil(refusal(of: .regularFile, at: location))
+        try assertPublished(.regularFile, at: location)
+    }
+
+    func testTheStagingGroupRuleDoesNotApplyToANonmember() throws {
+        let location = try makeLocation(in: URL(fileURLWithPath: "/private/tmp", isDirectory: true))
+        let root = location.rootURL
+        try setAccessList(["group::group::deny,directory_inherit,only_inherit:read"], on: root)
+        defer { _ = try? chmod(["-R", "-N"], root) }
+        // Use the kernel as the control. Some runners belong to the group of /private/tmp.
+        let control = root.appendingPathComponent("control")
+        try FileManager.default.createDirectory(at: control, withIntermediateDirectories: false)
+        try XCTSkipUnless(access(control.path, R_OK) == 0, "No nonmember staging root on this host")
+        XCTAssertNil(refusal(of: .directory, at: location))
+        try assertPublished(.directory, at: location)
+    }
+
     func testCloneIgnoresRemovalAndInheritanceRulesOnTheDestinationOnly() throws {
         let location = try makeLocation()
         let parent = location.fileURL.deletingLastPathComponent()
@@ -265,8 +304,10 @@ final class WorkspaceItemCreationRefusalTests: XCTestCase {
         return process.terminationStatus
     }
 
-    private func makeLocation() throws -> WorkspaceFileSystemLocation {
-        let root = FileManager.default.temporaryDirectory
+    private func makeLocation(
+        in directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> WorkspaceFileSystemLocation {
+        let root = directory
             .appendingPathComponent("WorkspaceItemCreationRefusalTests-\(UUID().uuidString)", isDirectory: true)
         let folder = root.appendingPathComponent("notes", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

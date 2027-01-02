@@ -313,7 +313,8 @@ revision.
 - File tree operations: create/rename/delete/move file & folder (Finder-style, with
   trash not hard delete). Before journaling New File or New Folder, check that the
   workspace root can stage and release the item, a cloned folder can be reopened and
-  listed, and the whole root-relative destination fits the rename call (at most
+  listed under its inherited access rules (including the staging root’s group),
+  and the whole root-relative destination fits the rename call (at most
   1,023 UTF-8 bytes). See [workspace item creation](docs/workspace-filesystem-contract.md#workspace-item-creation).
   Move to Trash stages the item under its own name inside a hidden
   root-level `.plainsong-trash-<uuid>` folder, removed afterwards, so the item reaches the
