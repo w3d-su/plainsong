@@ -26,8 +26,7 @@ extension AppState {
         if let recovery = nextWorkspaceMutationRecoveryBlockingClosure() {
             throw WorkspaceMutationError.indeterminateSession(recovery.sourceURL)
         }
-        let detachesSharedRoot = workspaceRootURL != nil
-            && workspaceRootContext.facades.contains(where: { $0 !== self })
+        let detachesSharedRoot = sharesWorkspaceRootWithAnotherWindow
         // D1b: preflight and release only this root. Another root's fence, quarantine,
         // or conflict must not block, and must not be swept up with this close.
         let rootSessions = workspaceSessionsForRootPreflight(detachingSharedRoot: detachesSharedRoot)
@@ -47,7 +46,7 @@ extension AppState {
                     ?? URL(fileURLWithPath: "/")
             )
         }
-        let retirementPlans = workspaceRetirementPlans(for: sessionsToClose)
+        let retirementPlans = try workspaceRetirementPlans(for: sessionsToClose)
         var retiringSessionIdentities = Set(retirementPlans.map {
             ObjectIdentifier($0.session)
         })
@@ -105,6 +104,14 @@ extension AppState {
         )
     }
 
+    /// Whether closing this workspace leaves the session in the warm cache.
+    func remainsWarmAfterWorkspaceReplacement(_ session: DocumentSession) -> Bool {
+        isPreservedForAnotherWindow(session)
+            || !workspaceSessionsForRootPreflight(
+                detachingSharedRoot: sharesWorkspaceRootWithAnotherWindow
+            ).contains { $0 === session }
+    }
+
     /// The closing window's own document still releases with its root. Another window's
     /// shown session, or a live installation that window holds, stays out of the set.
     func isPreservedForAnotherWindow(_ session: DocumentSession) -> Bool {
@@ -125,6 +132,10 @@ extension AppState {
 
 @MainActor
 private extension AppState {
+    var sharesWorkspaceRootWithAnotherWindow: Bool {
+        workspaceRootURL != nil && workspaceRootContext.facades.contains { $0 !== self }
+    }
+
     /// Root closure covers the closing window's own document and installations and the
     /// root's sessions, preserved ones included (`isCoveredByWorkspaceClosure`). Without a
     /// root, replacement retires only this window's shown and installed documents. A
@@ -149,9 +160,10 @@ private extension AppState {
 
     func workspaceRetirementPlans(
         for sessions: [DocumentSession]
-    ) -> [EditorDocumentRetirementPlan] {
+    ) throws -> [EditorDocumentRetirementPlan] {
         let workspaceAuthority = workspaceSearchRootAuthority
-        return sessions.compactMap { session in
+        var owners = retiredEditorDocumentSessions.mapValues(\.session)
+        return try sessions.compactMap { session in
             let sessionIdentity = ObjectIdentifier(session)
             guard let canonicalURL = sessionStateURL(for: session),
                   let retainedLocation = retainedManagedSessionLocation(for: session)
@@ -172,6 +184,11 @@ private extension AppState {
                 result.insert(installation)
             }
             guard !installations.isEmpty else { return nil }
+            // A second switch can arrive before the previous editor has let go. Refuse
+            // before transferring any scope or trying to retire two sessions at one URL.
+            if let owner = owners.updateValue(session, forKey: canonicalURL), owner !== session {
+                throw AppStateError.duplicateSessionOwnership(canonicalURL)
+            }
             let requiresWorkspaceAuthority: Bool = if retainedLocation.rootAuthority == workspaceAuthority {
                 true
             } else if case let .proven(proof)? =

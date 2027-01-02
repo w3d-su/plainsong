@@ -216,7 +216,8 @@ extension AppState {
     func hasStatefulRetainedAuthorityCollision(
         at canonicalURL: URL,
         candidateLocation: WorkspaceFileSystemLocation,
-        excludingRecoveryID: UUID? = nil
+        excludingRecoveryID: UUID? = nil,
+        retaining: (DocumentSession) -> Bool = { _ in true }
     ) -> Bool {
         if isWorkspaceMutationRecoveryCandidate(
             candidateLocation,
@@ -246,7 +247,9 @@ extension AppState {
                 || indeterminateSessionWrites[sessionIdentity] != nil
                 || indeterminateSessionWriteContexts[sessionIdentity] != nil
                 || indeterminateWorkspaceMutationSessions.contains(sessionIdentity)
-            guard hasSessionState else { continue }
+            // A closing root prunes the state of a released owner. Count that owner above
+            // so we still distinguish it from a fence with no provable owner at all.
+            guard hasSessionState, retaining(session) else { continue }
 
             if indeterminateWorkspaceMutationSessions.contains(sessionIdentity) {
                 return true
@@ -286,21 +289,53 @@ extension AppState {
         _ expectedIdentity: WorkspaceFileSystemIdentity,
         excluding candidateSession: DocumentSession
     ) -> Bool {
-        let sessions = registry.sessions(from: [
+        fileOwnershipCandidates.contains {
+            $0 !== candidateSession && owns($0, identity: expectedIdentity)
+        }
+    }
+
+    /// Sessions with unsaved text for a file that is about to be opened as `location`, through
+    /// another folder than theirs. Their editors can still be live.
+    func unsavedSessions(
+        ofFileAt location: WorkspaceFileSystemLocation,
+        identity: WorkspaceFileSystemIdentity
+    ) -> [DocumentSession] {
+        fileOwnershipCandidates.filter { session in
+            guard session.isDirty || hasPendingEditorSource(for: session),
+                  retainedManagedSessionLocation(for: session) != location
+            else { return false }
+            // The path as well: another app may have replaced the file since it was read.
+            return owns(session, identity: identity)
+                || sessionStateURL(for: session).map {
+                    exactFileURLSpellingMatches($0, location.fileURL)
+                } == true
+        }
+    }
+
+    /// Retirements that hold the file at `location`, by path or by identity. The identity finds
+    /// one under another spelling of the name or through a hard link.
+    func retirementURLs(
+        ofFileAt location: WorkspaceFileSystemLocation,
+        identity: WorkspaceFileSystemIdentity
+    ) -> [URL] {
+        retiredEditorDocumentSessions.compactMap { url, retirement in
+            exactFileURLSpellingMatches(url, location.fileURL) || owns(retirement.session, identity: identity)
+                ? url
+                : nil
+        }
+    }
+
+    private var fileOwnershipCandidates: [DocumentSession] {
+        registry.sessions(from: [
             .warmCache, .retired, .editorBindings, .editorInstallations, .fileBackedWindowDocuments,
         ])
+    }
 
-        for session in sessions where session !== candidateSession {
-            let sessionIdentity = ObjectIdentifier(session)
-            if anchoredSessionFileBindings[sessionIdentity]?.identity == expectedIdentity {
-                return true
-            }
-            if case let .proven(proof)? =
-                unanchoredManagedSessionOwnershipProofs[sessionIdentity],
-               proof.identity == expectedIdentity
-            {
-                return true
-            }
+    private func owns(_ session: DocumentSession, identity: WorkspaceFileSystemIdentity) -> Bool {
+        let sessionIdentity = ObjectIdentifier(session)
+        if anchoredSessionFileBindings[sessionIdentity]?.identity == identity { return true }
+        if case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[sessionIdentity] {
+            return proof.identity == identity
         }
         return false
     }

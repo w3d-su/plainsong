@@ -1,4 +1,6 @@
+import EditorKit
 import Foundation
+import MarkdownCore
 @testable import Plainsong
 import XCTest
 
@@ -198,6 +200,55 @@ final class PreviewLinkOpeningTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: fileA, encoding: .utf8), "# A again")
     }
 
+    /// The editor saves its text when it lets go, which is after the file is open again.
+    func testReopeningAnUnsavedFileOfASubfolderKeepsItsText() async throws {
+        let root = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileA = try makeFileInASubfolder(of: root)
+        let appState = try await openWorkspace(root, showing: fileA)
+        let sessionA = appState.shownSession
+        let release = installEditor(for: sessionA, in: appState)
+        appState.replaceDocumentText("# A unsaved", in: sessionA)
+        appState.cancelAutosave(for: sessionA)
+
+        try appState.open(url: fileA, rememberAsLastOpened: false, preserveWorkspace: false)
+        XCTAssertEqual(appState.shownSession.text, "# A unsaved")
+        release()
+
+        XCTAssertNil(appState.presentedError)
+        XCTAssertEqual(try String(contentsOf: fileA, encoding: .utf8), "# A unsaved")
+    }
+
+    /// The file changed on disk, noticed by now (and waiting for a decision) or not yet.
+    func testReopeningAFileThatChangedOnDiskKeepsTheWorkspace() async throws {
+        for isNoticed in [false, true] {
+            let root = try makeDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fileA = try makeFileInASubfolder(of: root)
+            let appState = try await openWorkspace(root, showing: fileA)
+            let sessionA = appState.shownSession
+            let release = installEditor(for: sessionA, in: appState)
+            defer { release() }
+            if isNoticed {
+                try appState.pendingExternalTexts[XCTUnwrap(appState.sessionStateURL(for: sessionA))] = "# Other"
+            } else {
+                appState.replaceDocumentText("# A unsaved", in: sessionA)
+                appState.cancelAutosave(for: sessionA)
+            }
+            let text = sessionA.text
+            try "# Other".write(to: fileA, atomically: true, encoding: .utf8)
+
+            XCTAssertThrowsError(
+                try appState.open(url: fileA, rememberAsLastOpened: false, preserveWorkspace: false)
+            )
+
+            XCTAssertNotNil(appState.workspaceRootURL)
+            XCTAssertTrue(appState.shownSession === sessionA)
+            XCTAssertEqual(sessionA.text, text)
+            XCTAssertEqual(try String(contentsOf: fileA, encoding: .utf8), "# Other")
+        }
+    }
+
     func testReopeningTheShownFileWhenItsDiskCopyIsUnreadableKeepsTheWorkspace() async throws {
         let root = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -245,5 +296,25 @@ final class PreviewLinkOpeningTests: XCTestCase {
         appState.openWorkspaceFile(file.standardizedFileURL)
         XCTAssertEqual(appState.shownSession.fileURL?.lastPathComponent, file.lastPathComponent)
         return appState
+    }
+}
+
+private extension PreviewLinkOpeningTests {
+    func makeFileInASubfolder(of root: URL) throws -> URL {
+        let folder = root.appendingPathComponent("posts", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("a.md")
+        try "# A".write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+
+    /// Registers a live editor for `session`. The result releases it, as closing its view does.
+    func installEditor(for session: DocumentSession, in appState: AppState) -> () -> Void {
+        let binding = appState.editorDocumentBinding(for: session)
+        let installation = EditorDocumentBindingInstallation(
+            bindingID: binding.id, installationID: EditorDocumentBindingInstallationID()
+        )
+        binding.onLifecycle(.installed(installation))
+        return { binding.onLifecycle(.revoked(installation)) }
     }
 }
