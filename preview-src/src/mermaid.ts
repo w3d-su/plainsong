@@ -1,5 +1,3 @@
-import { sanitizeMermaidSVGString } from "./mermaid-sanitize";
-
 export const MERMAID_RENDER_CACHE_CAPACITY = 64,
   MERMAID_SCRIPT_SOURCE = "mermaid.js";
 const CANONICAL_RENDER_ID = "plainsong-m-tpl";
@@ -214,18 +212,18 @@ export class MermaidRenderCoordinator {
       promise = this.renderFn(
         canonical ? CANONICAL_RENDER_ID : `mermaid-${d.themeGeneration}-${this.nextSeq++}`,
         d.source,
-      ).then((r) => sanitizeMermaidSVGString(r.svg));
+      ).then((r) => r.svg);
       evictToCap(this.inFlight, this.inFlightCap - 1);
       this.inFlight.set(key, promise);
     }
     try {
-      const sanitized = await promise;
+      const svg = await promise;
       if (!this.isCurrent(d)) return { kind: "stale" };
       if (canonical) {
-        this.memo.set(d.source, sanitized);
-        return { kind: "success", svg: instantiateSVG(sanitized, d), fromCache: false };
+        this.memo.set(d.source, svg);
+        return { kind: "success", svg: instantiateSVG(svg, d), fromCache: false };
       }
-      return { kind: "success", svg: sanitized, fromCache: false };
+      return { kind: "success", svg, fromCache: false };
     } catch (error) {
       return this.isCurrent(d)
         ? { kind: "error", message: error instanceof Error ? error.message : String(error) }

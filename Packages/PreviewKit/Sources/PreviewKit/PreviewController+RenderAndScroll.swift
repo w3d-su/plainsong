@@ -306,6 +306,11 @@ struct PreviewScrollDeliveryState {
     var pendingDelivery: Delivery?
     private var requestedRenderID = -1, requestedDocID: String?, completedID = -1
 
+    /// Swift 6.1 makes the implicit initializer private, because some properties are.
+    init(viewportGeneration: UInt64 = 0) {
+        self.viewportGeneration = viewportGeneration
+    }
+
     /// One shared barrier for export and scroll; a newer submitted render invalidates it.
     var completedRenderID: Int? {
         requestedRenderID >= 0 && completedID == requestedRenderID ? completedID : nil

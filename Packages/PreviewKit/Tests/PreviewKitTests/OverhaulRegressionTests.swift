@@ -35,6 +35,32 @@ final class OverhaulRegressionTests: XCTestCase {
         XCTAssertEqual(loaded.data, PreviewAssetTestSupport.onePixelPNG)
     }
 
+    func testLinksInsideTheRootResolveAsTheFileSystemDoes() throws {
+        let root = try PreviewAssetTestSupport.directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("deep/dir", isDirectory: true), withIntermediateDirectories: true
+        )
+        try PreviewAssetTestSupport.onePixelPNG.write(to: root.appendingPathComponent("deep/a.png"))
+        // `folder/..` is `deep`, the parent of the folder that the link names, and not the root.
+        var links = ["folder": "deep/dir", "parent.png": "folder/../a.png", "chain0.png": "deep/a.png"]
+        for index in 1 ... 20 {
+            links["chain\(index).png"] = "chain\(index - 1).png"
+        }
+        for (name, target) in links {
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent(name).path, withDestinationPath: target
+            )
+        }
+        let resolver = AssetURLResolver(allowedRoot: root)
+        for name in ["parent.png", "chain20.png"] {
+            let resolved = try resolver.resolve(XCTUnwrap(URL(string: "asset://\(name)")))
+            XCTAssertEqual(resolved.pathComponents.suffix(2), ["deep", "a.png"], name)
+            let loaded = try AssetURLPolicy.loadAsset(at: resolved, inside: root)
+            XCTAssertEqual(loaded.data, PreviewAssetTestSupport.onePixelPNG, name)
+        }
+    }
+
     func testImageInAFolderThatCannotBeListedStillLoads() throws {
         let root = try PreviewAssetTestSupport.directory()
         defer { try? FileManager.default.removeItem(at: root) }

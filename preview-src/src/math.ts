@@ -1,6 +1,6 @@
 import katex from "katex";
 import type { VFile } from "vfile";
-import { escapeHtml, extractText, type TreeNode } from "./mdx";
+import { escapeHtml, extractText, mathClasses, type TreeNode } from "./mdx";
 import type { LinkDefinition } from "./document-labels";
 import type { FootnoteSource } from "./footnotes";
 
@@ -36,6 +36,8 @@ declare module "vfile" {
     nextSegmentLine?: number;
     hasBlocks?: boolean;
     rootNodeCount?: number;
+    /** MDX: the segment has an HTML element that its author wrote. */
+    hasAuthoredHTML?: boolean;
     mermaidCount?: number;
     hasEsm?: boolean;
     importsBindings?: boolean;
@@ -160,7 +162,8 @@ export const expandMath = (html: string, fragments: readonly string[], slots?: P
 // `pre > code.{language-math, math-display}` gets a `div.plainsong-math-block`
 // (data-line/data-line-end kept from the source position) and inline
 // `code.math-inline` gets a `span.plainsong-math-inline`. Each wrapper carries
-// its formula's document order in `data-math-index`.
+// its formula's document order in `data-math-index`. Other elements with a math class
+// come from an MDX author. Their whole text is one formula.
 export function rehypeMathBlocks(options?: SegmentHoleOptions) {
   const holes = options?.holes ?? false;
   return (tree: TreeNode, file: VFile) => {
@@ -173,9 +176,10 @@ export function rehypeMathBlocks(options?: SegmentHoleOptions) {
           display = displayMathCode(child);
         if (display)
           parent.children[i] = makeMathWrapper(child, extractText(display), true, count++, holes, table);
-        else if (isInlineMathCode(child))
-          parent.children[i] = makeMathWrapper(child, extractText(child), false, count++, holes, table);
-        else visit(child);
+        else if (classNames(child).some((n) => mathClasses.has(n))) {
+          const inDisplayMode = classNames(child).includes("math-display");
+          parent.children[i] = makeMathWrapper(child, extractText(child), inDisplayMode, count++, holes, table);
+        } else visit(child);
       }
     };
     visit(tree);
@@ -192,17 +196,18 @@ function makeMathWrapper(
   holes: boolean,
   table: MathFragmentTable,
 ): TreeNode {
-  const line = (v: number) => (holes ? holeMarker("L", v) : String(v));
+  const line = (v: number) => (holes ? holeMarker("L", v) : String(v)),
+    isBlock = node.tagName === "pre";
   const properties: Record<string, unknown> = {
-    className: [display ? "plainsong-math-block" : "plainsong-math-inline"],
+    className: [isBlock ? "plainsong-math-block" : "plainsong-math-inline"],
     dataMathIndex: holes ? holeMarker("M", ordinal) : String(ordinal),
   };
   if (node.position?.start?.line !== undefined) properties.dataLine = line(node.position.start.line);
-  if (display && node.position?.end?.line !== undefined)
+  if (isBlock && node.position?.end?.line !== undefined)
     properties.dataLineEnd = line(node.position.end.line);
   return {
     type: "element",
-    tagName: display ? "div" : "span",
+    tagName: isBlock ? "div" : "span",
     properties,
     position: node.position,
     children: [
@@ -219,19 +224,13 @@ function makeMathWrapper(
 function displayMathCode(node: TreeNode): TreeNode | undefined {
   if (node.type !== "element" || node.tagName !== "pre") return undefined;
   const content = (node.children ?? []).filter((c) => c.type !== "text" || (c.value ?? "").trim() !== "");
-  const code = content.length === 1 ? content[0] : undefined;
-  const cls =
-    code?.type === "element" && code.tagName === "code" && Array.isArray(code.properties?.className)
-      ? code.properties.className
-      : [];
-  return cls.includes("language-math") || cls.includes("math-display") ? code : undefined;
+  const code = content.length === 1 ? content[0] : undefined,
+    names = code?.tagName === "code" ? classNames(code) : [];
+  return names.includes("language-math") || names.includes("math-display") ? code : undefined;
 }
 
-const isInlineMathCode = (node: TreeNode): boolean =>
-  node.type === "element" &&
-  node.tagName === "code" &&
-  Array.isArray(node.properties?.className) &&
-  node.properties.className.includes("math-inline");
+const classNames = (node: TreeNode): unknown[] =>
+  node.type === "element" && Array.isArray(node.properties?.className) ? node.properties.className : [];
 const liveMath = new WeakMap<Element, string>();
 
 function applyMathTemplates(entries: Iterable<[Element, string]>): void {

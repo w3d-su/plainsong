@@ -123,6 +123,17 @@ describe("math preview", () => {
     }
   });
 
+  it.each([
+    ['<code className="math-inline">x^2</code>', "x^2", false],
+    ['<div className="math-inline">$x$ tail</div>', "x tail", false],
+    ['a <span class="note language-math">x^2</span> b', "x^2", false],
+    ['<div className="math-display">\n\nE=mc^2\n\n</div>', "E=mc^2", true],
+  ])("typesets the MDX element %j", async (text, source, isDisplay) => {
+    const html = await renderMdx(text);
+    expect(html).toContain(`<annotation encoding="application/x-tex">${source}</annotation>`);
+    expect(html.includes("katex-display")).toBe(isDisplay);
+  });
+
   it("keeps math diagnostics local to the failing formula", async () => {
     const html = await renderMarkdown("$$\n\\frac{1\n$$\n\nGood $a^2$ text.\n");
 

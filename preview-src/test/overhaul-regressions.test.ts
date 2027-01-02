@@ -78,8 +78,7 @@ describe("overhaul JS bug regressions", () => {
 
   it("BUG-04 & BUG-13: strips authored internal classes, keeps authored MathML inert, and requires ESTree Literal for JSX string expressions", async () => {
     const html = await renderMdx(
-      '<code className="math-inline">x^2</code>\n\n' +
-        '<div className="katex export-image-placeholder">plain</div>\n\n' +
+      '<div className="katex export-image-placeholder">plain</div>\n\n' +
         '<a href={"https://a.example" + "/b"}>concat</a>\n\n' +
         '<a href={"https://ok.example"}>literal</a>\n\n' +
         '<math altimg="https://evil.example/a.png"><mi>x</mi></math>',

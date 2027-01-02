@@ -71,24 +71,28 @@ enum AssetContainment {
         return rel.isEmpty ? nil : rel
     }
 
-    static func canonical(_ path: String, depth: Int = 0) throws -> String {
-        guard depth <= 16 else { throw AssetURLResolverError.pathEscapesRoot }
-        var stack: [Substring] = []
-        for part in path.split(separator: "/") where part != "." && !part.isEmpty {
-            if part == ".." { _ = stack.popLast() } else { stack.append(part) }
-        }
-        let parts = stack.map(String.init)
-        var current = ""
-        for idx in parts.indices {
-            let next = current + "/" + parts[idx]
-            if let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: next) {
-                let base = dest.hasPrefix("/") ? dest : (current.isEmpty ? "/\(dest)" : "\(current)/\(dest)")
-                let rest = parts[(idx + 1)...].joined(separator: "/")
-                return try canonical(rest.isEmpty ? base : "\(base)/\(rest)", depth: depth + 1)
+    /// The path with every link followed, also one whose target does not exist. A `..` in a link's target
+    /// leaves the folder that the part before it resolves to, so it is not removed from the text first.
+    static func canonical(_ path: String) throws -> String {
+        var pending = Array(path.split(separator: "/").map(String.init).reversed())
+        var resolved: [String] = [], followedLinks = 0
+        while let part = pending.popLast() {
+            if part == "." { continue }
+            if part == ".." {
+                _ = resolved.popLast()
+                continue
             }
-            current = next
+            let next = "/" + (resolved + [part]).joined(separator: "/")
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: next) else {
+                resolved.append(part)
+                continue
+            }
+            followedLinks += 1
+            guard followedLinks <= MAXSYMLINKS else { throw AssetURLResolverError.pathEscapesRoot }
+            if target.hasPrefix("/") { resolved = [] }
+            pending += target.split(separator: "/").map(String.init).reversed()
         }
-        return current.isEmpty ? "/" : current
+        return "/" + resolved.joined(separator: "/")
     }
 }
 

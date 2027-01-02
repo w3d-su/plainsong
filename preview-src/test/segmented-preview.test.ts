@@ -273,6 +273,31 @@ describe("segmented preview rendering through the bridge", () => {
     },
   );
 
+  it("keeps every block of an MDX document whose authored HTML parses into other nodes", async () => {
+    // The parser makes three nodes of the paragraph around the `<div>`. Each dropped `<iframe>` leaves
+    // two newlines, which it reads as one node. The total is the same as in the tree.
+    const paragraphs = Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}. ${"Words. ".repeat(90)}`);
+    const source = [
+      "<div>One line</div>",
+      ...paragraphs.slice(0, 20),
+      '<iframe src="https://example.com/a" />',
+      ...paragraphs.slice(20, 25),
+      '<iframe src="https://example.com/b" />',
+      ...paragraphs.slice(25),
+      "- [ ] Last task\n",
+    ].join("\n\n");
+    const edited = source.replace("Paragraph 14.", "Inserted.\n\nParagraph 14, edited.");
+    await render(1, source, "mdx");
+    const last = document.getElementById("preview-root")!.lastElementChild;
+    await render(2, edited, "mdx");
+    const expected = document.createElement("main");
+    expected.innerHTML = await renderMdx(edited);
+    expect(previewHTML()).toBe(expected.innerHTML);
+    expect(document.getElementById("preview-root")!.lastElementChild).toBe(last);
+    document.querySelector<HTMLInputElement>("input")!.click();
+    expect(messages.at(-1)?.payload).toMatchObject({ line: edited.split("\n").indexOf("- [ ] Last task") + 1 });
+  });
+
   it("switches between ordinary segments and a nested diagram with a global ordinal", async () => {
     const diagram = "> ```mermaid\n> flowchart TD\n> A --> B\n> ```";
     window.PlainsongMermaid = {

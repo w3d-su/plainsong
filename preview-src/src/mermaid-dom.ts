@@ -5,7 +5,7 @@ import type {
   MermaidRenderCoordinator,
   PreparedMermaidBlocks,
 } from "./mermaid";
-import { sanitizeMermaidSVGString } from "./mermaid-sanitize";
+import { sanitizedMermaidNodes } from "./mermaid-sanitize";
 
 const matchesDescriptor = (el: HTMLElement, d: MermaidBlockDescriptor): boolean =>
   el.dataset.mermaidSource === d.source &&
@@ -56,7 +56,6 @@ export function applyMermaidBlockOutcome(
   wrapper: HTMLElement,
   d: MermaidBlockDescriptor,
   outcome: MermaidBlockOutcome,
-  alreadySanitized = false,
 ): boolean {
   if (
     outcome.kind === "stale" ||
@@ -65,11 +64,8 @@ export function applyMermaidBlockOutcome(
   )
     return false;
   wrapper.classList.remove("mermaid-pending", "mermaid-error");
-  if (outcome.kind === "success") {
-    const tpl = (wrapper.ownerDocument ?? document).createElement("template");
-    tpl.innerHTML = alreadySanitized ? outcome.svg : sanitizeMermaidSVGString(outcome.svg);
-    wrapper.replaceChildren(tpl.content);
-  } else {
+  if (outcome.kind === "success") wrapper.replaceChildren(...sanitizedMermaidNodes(outcome.svg));
+  else {
     wrapper.classList.add("mermaid-error");
     wrapper.textContent = outcome.message;
   }
@@ -89,7 +85,7 @@ export async function renderPendingMermaidBlocks(
     if (!Number.isSafeInteger(ordinal) || !d || !matchesDescriptor(wrapper, d)) continue;
     const cached = coord.cachedOutcome(d);
     if (cached) {
-      if (liveRoot.contains(wrapper)) applyMermaidBlockOutcome(wrapper, d, cached, true);
+      if (liveRoot.contains(wrapper)) applyMermaidBlockOutcome(wrapper, d, cached);
     } else misses.push({ d, wrapper });
   }
   misses.sort((a, b) => a.d.ordinal - b.d.ordinal);
@@ -97,7 +93,7 @@ export async function renderPendingMermaidBlocks(
     // The next document may have removed this wrapper or reused it for its own diagram.
     if (!liveRoot.contains(wrapper) || !matchesDescriptor(wrapper, d)) continue;
     const outcome = await coord.render(d);
-    if (liveRoot.contains(wrapper)) applyMermaidBlockOutcome(wrapper, d, outcome, true);
+    if (liveRoot.contains(wrapper)) applyMermaidBlockOutcome(wrapper, d, outcome);
   }
 }
 

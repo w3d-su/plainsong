@@ -10,6 +10,7 @@ import type {
   MdxjsEsm,
 } from "mdast-util-mdx";
 import type { Position } from "unist";
+import type { VFile } from "vfile";
 
 export interface TreeNode {
   type: string;
@@ -38,9 +39,6 @@ const reservedAuthoredClasses = new Set([
   "mdx-error-banner",
   "preview-stale",
   "export-image-placeholder",
-  "math-inline",
-  "math-display",
-  "language-math",
   "katex",
   "katex-display",
   "katex-error",
@@ -48,6 +46,8 @@ const reservedAuthoredClasses = new Set([
   "plainsong-math-block",
   "plainsong-math-inline",
 ]);
+/** `<div className="math-display">` is typeset (`rehypeMathBlocks`). A class in an expression is not. */
+export const mathClasses: ReadonlySet<unknown> = new Set(["math-inline", "math-display", "language-math"]);
 const safeClassNameRule: [string, RegExp] = [
   "className",
   /^(?!(?:mermaid-(?:rendered|pending|error)|mdx-error-banner|preview-stale|export-image-placeholder|task-list-item|contains-task-list|katex(?:-(?:display|error))?|math-error-hint|plainsong-math-(?:block|inline))$)[A-Za-z0-9_-]+$/,
@@ -104,18 +104,19 @@ export const mdxSanitizeSchema: SanitizeSchema = {
   tagNames: [...(defaultSchema.tagNames ?? []), ...Object.keys(mathMLAttributes)],
 };
 
-export const remarkMdxPlaceholders = () => (tree: TreeNode) => {
-  rewriteChildren(tree);
+export const remarkMdxPlaceholders = () => (tree: TreeNode, file: VFile) => {
+  rewriteChildren(tree, file);
 };
 export const extractText = (node: TreeNode): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(extractText).join("");
 
-function rewriteChildren(parent: TreeNode): void {
+function rewriteChildren(parent: TreeNode, file: VFile): void {
   if (!parent.children) return;
   for (let i = 0; i < parent.children.length; i += 1) {
     const child = parent.children[i]!;
-    rewriteChildren(child);
+    rewriteChildren(child, file);
     const replacement = rewriteNode(child);
+    if (replacement?.type === "mdxLowercaseElement") file.data.hasAuthoredHTML = true;
     if (replacement) parent.children[i] = replacement;
   }
 }
@@ -267,10 +268,12 @@ function lowercaseHtmlProperties(
         : typeof attr.value === "string"
           ? attr.value
           : literalStringFromExpression(attr.value);
+    const isReserved = (n: string): boolean =>
+      reservedAuthoredClasses.has(n) || (typeof attr.value !== "string" && mathClasses.has(n));
     if (raw !== undefined)
       properties[name] =
         name === "className" && typeof raw === "string"
-          ? raw.split(/\s+/u).filter((n) => n && !reservedAuthoredClasses.has(n))
+          ? raw.split(/\s+/u).filter((n) => n && !isReserved(n))
           : raw;
   }
   return properties;

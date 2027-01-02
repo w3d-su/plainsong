@@ -87,4 +87,14 @@ describe("Mermaid output sanitizing", () => {
     expect(wrapper.querySelector("img")).toBeNull();
     expect(wrapper.querySelector("svg p")?.textContent).toBe("label");
   });
+
+  it("inserts the checked nodes and not a second parse of them", () => {
+    const wrapper = document.createElement("div");
+    const descriptor = { source: "flowchart TD", ordinal: 0, themeGeneration: 1 };
+    markMermaidWrapperPending(wrapper, descriptor);
+    // Each parse drops one newline at the start of a `<pre>`.
+    const svg = "<svg><foreignObject><pre>\n\nlabel</pre></foreignObject></svg>";
+    applyMermaidBlockOutcome(wrapper, descriptor, { kind: "success", fromCache: false, svg });
+    expect(wrapper.querySelector("pre")?.textContent).toBe("\nlabel");
+  });
 });

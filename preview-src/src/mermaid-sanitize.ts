@@ -39,24 +39,19 @@ const internalAttrs = new Set([
   "lowsrc",
 ]);
 const mermaidCSSOptions = { dropFontFace: true, blockedReplacement: "none", quoteFragments: false } as const;
-const parseInert = (html: string): HTMLElement => {
-  const doc = document.implementation.createHTMLDocument("");
-  doc.body.innerHTML = html;
-  return doc.body;
-};
 
 /** Drops every CSS construct that loads a resource. `url(#marker)` stays: Mermaid's arrow
  * heads and gradients use it. Names are read with escapes decoded, so `\75rl(` counts as `url(`. */
 export const sanitizedMermaidCSS = (css: string): string =>
   sanitizeStyleText(css, undefined, mermaidCSSOptions);
-/** Parses Mermaid's SVG in an inert document and returns the nodes that may be inserted. */
-export const sanitizedMermaidNodes = (svg: string): Node[] =>
-  Array.from(parseInert(sanitizeMermaidSVGString(svg)).childNodes);
 
-export function sanitizeMermaidSVGString(svg: string): string {
-  const body = parseInert(svg),
+/** Parses Mermaid's SVG in an inert document and returns the nodes that may be inserted. They are not
+ * serialized again: a second parse can make other nodes than the ones checked here. */
+export function sanitizedMermaidNodes(svg: string): Node[] {
+  const { body } = document.implementation.createHTMLDocument(""),
     localIDs = new Set<string>(),
     useGraph = new Map<string, string>();
+  body.innerHTML = svg;
   for (const el of body.querySelectorAll(removedElements)) el.remove();
   for (const el of body.querySelectorAll("[id]")) if (el.id) localIDs.add(el.id);
   for (const el of body.querySelectorAll("*")) {
@@ -83,7 +78,7 @@ export function sanitizeMermaidSVGString(svg: string): string {
       else if (cleaned !== value) el.setAttribute(name, cleaned);
     }
   }
-  return body.innerHTML;
+  return Array.from(body.childNodes);
 }
 
 function isAllowedMermaidLink(

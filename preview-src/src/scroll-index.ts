@@ -156,7 +156,7 @@ export class PreviewScrollIndex {
       this.pendingTopInsertions = [];
     }
     let index = placed === undefined ? 0 : bisect(placed, top, (a) => a.top, true);
-    if (placed === undefined || !boundsAreCurrent(placed, index, anchors.length)) {
+    if (placed === undefined || !boundsAreCurrent(placed, index, anchors)) {
       placed = [];
       for (const a of anchors) {
         const t = documentTop(a.element);
@@ -172,14 +172,22 @@ export class PreviewScrollIndex {
 }
 
 /** BUG-05 fix: empty `placed` is only current when zero anchors exist. */
-function boundsAreCurrent(placed: PlacedAnchor[], index: number, totalAnchors: number): boolean {
-  if (placed.length === 0) return totalAnchors === 0;
+function boundsAreCurrent(placed: PlacedAnchor[], index: number, anchors: Anchor[]): boolean {
+  if (placed.length === 0) return anchors.length === 0;
   const prev = placed[index - 1],
     next = placed[index];
-  return (
-    (prev === undefined || documentTop(prev.element) === prev.top) &&
-    (next === undefined || documentTop(next.element) === next.top)
-  );
+  if (
+    (prev !== undefined && documentTop(prev.element) !== prev.top) ||
+    (next !== undefined && documentTop(next.element) !== next.top)
+  )
+    return false;
+  if (prev === undefined) return true;
+  // An anchor that an edit moved keeps its old place in the list, so the one that comes after `prev`
+  // in the source can belong here and be missing.
+  const following = bisect(anchors, prev.line, (a) => a.line, true);
+  if (anchors[following]?.element === next?.element) return true;
+  const top = renderedAnchor(anchors, following, 1)?.top;
+  return top === undefined || top <= prev.top || (next !== undefined && top >= next.top);
 }
 
 function pushAnchor(el: HTMLElement, out: Anchor[]): void {

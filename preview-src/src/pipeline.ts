@@ -194,7 +194,7 @@ function renderedSegment(file: VFile): RenderedSegment {
     footnoteRefs: file.data.footnoteRefs,
     pieces: splitHoles(String(file)),
     hasBlocks: file.data.hasBlocks ?? false,
-    rootNodeCount: file.data.rootNodeCount,
+    rootNodeCount: file.data.hasAuthoredHTML ? parsedRootNodeCount(String(file)) : file.data.rootNodeCount,
     headingSlugs: file.data.headingSlugs ?? [],
     mathCount: file.data.mathCount ?? 0,
     mathHTML: file.data.mathHTML ?? [],
@@ -202,6 +202,15 @@ function renderedSegment(file: VFile): RenderedSegment {
     hasEsm: file.data.hasEsm ?? false,
     importsBindings: file.data.importsBindings ?? false,
   };
+}
+
+/** Authored HTML can parse into other nodes than the tree has: a `<div>` ends the `<p>` around it, and the
+ * newlines beside a dropped element join. Undefined when a neighbor's newline would join them too. */
+function parsedRootNodeCount(html: string): number | undefined {
+  const { body } = document.implementation.createHTMLDocument("");
+  body.innerHTML = html;
+  const ends = [body.firstChild, body.lastChild];
+  return ends.every((node) => node === null || node instanceof Element) ? body.childNodes.length : undefined;
 }
 
 type Proc = ReturnType<typeof createProcessor>;
