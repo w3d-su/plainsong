@@ -398,6 +398,8 @@ enum WorkspaceAnchoredFileSystem {
         static let production = Hooks()
 
         let eventHandler: (@Sendable (Event) -> Void)?
+        /// Allows a race between the failed open and its classification without losing errno.
+        var afterWholePathOpenFailure: (@Sendable () -> Void)?
         let injectedFailure: (@Sendable (InjectedCall) -> WorkspaceAnchoredFileSystemError?)?
         let itemReplacementDirectoryProvider: (@Sendable (URL) throws -> URL)?
         /// Replaces the capabilities read from the destination parent's descriptor.

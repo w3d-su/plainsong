@@ -104,7 +104,7 @@ actor ActiveSearchRefreshScanner: WorkspaceDirectoryScanning {
 
 @MainActor
 func makeActiveSearchRefreshFixture(
-    provider: ActiveSearchRefreshProvider,
+    provider: any WorkspaceSearchStreamProviding,
     scanner: any WorkspaceDirectoryScanning,
     files: [String: String],
     currentPath: String? = nil,

@@ -42,10 +42,9 @@ struct TextSearchScanner {
     let limit: Int
     let contextGraphemes: Int
 
-    private let storage: NSString
+    private let source: TextSearchSource
     private let instrumentation: TextSearchInstrumentation?
     private var lineCursor: TextSearchLineCursor?
-    private var composedSequences: TextSearchComposedSequenceCache
     private var literalMatches: TextSearchLiteralCursor
 
     init(
@@ -55,21 +54,15 @@ struct TextSearchScanner {
         previewContextGraphemes: Int,
         instrumentation: TextSearchInstrumentation?
     ) {
-        let storage = text as NSString
+        let source = TextSearchSource(text)
         self.query = query
         self.limit = limit
         contextGraphemes = max(0, previewContextGraphemes)
-        self.storage = storage
+        self.source = source
         self.instrumentation = instrumentation
-        lineCursor = nil
         let caseSensitive = Self.resolvesCaseSensitive(query)
-        composedSequences = TextSearchComposedSequenceCache(
-            storage: storage,
-            instrumentation: instrumentation
-        )
         literalMatches = TextSearchLiteralCursor(
-            text: text,
-            storage: storage,
+            source: source,
             pattern: query.pattern,
             caseSensitive: caseSensitive,
             wholeWord: query.wholeWord,
@@ -78,26 +71,32 @@ struct TextSearchScanner {
     }
 
     mutating func matches() -> [TextSearchMatch] {
+        guard var found = literalMatches.next(minimumLocation: 0) else { return [] }
+        // Reading by offset starts here: a text without any literal hit never needs `source.storage`.
+        var composedSequences = TextSearchComposedSequenceCache(
+            storage: source.storage,
+            instrumentation: instrumentation
+        )
+        let length = source.storage.length
         var results: [TextSearchMatch] = []
         results.reserveCapacity(min(limit, 64))
-        var minimumLocation = 0
 
-        while results.count < limit, minimumLocation < storage.length {
-            guard let found = literalMatches.next(minimumLocation: minimumLocation) else { break }
+        while true {
             instrumentation?.recordCandidate()
-
-            if query.wholeWord {
-                if !isWholeWord(found) {
-                    minimumLocation = nextWholeWordSearchLocation(after: found)
-                    continue
-                }
+            let minimumLocation: Int
+            if query.wholeWord, !isWholeWord(found, in: &composedSequences) {
+                minimumLocation = nextWholeWordSearchLocation(after: found, in: &composedSequences)
+            } else {
+                results.append(makeMatch(found, in: &composedSequences))
+                minimumLocation = found.location + max(found.length, 1)
             }
 
-            results.append(makeMatch(found))
-            minimumLocation = found.location + max(found.length, 1)
+            guard results.count < limit,
+                  minimumLocation < length,
+                  let next = literalMatches.next(minimumLocation: minimumLocation)
+            else { return results }
+            found = next
         }
-
-        return results
     }
 
     private static func resolvesCaseSensitive(_ query: TextSearchQuery) -> Bool {
@@ -114,15 +113,22 @@ struct TextSearchScanner {
         }
     }
 
-    private mutating func isWholeWord(_ range: NSRange) -> Bool {
+    private func isWholeWord(
+        _ range: NSRange,
+        in composedSequences: inout TextSearchComposedSequenceCache
+    ) -> Bool {
         TextSearchWordBoundary.isWholeWordMatch(
             range,
-            storage: storage,
+            storage: source.storage,
             composedSequences: &composedSequences
         )
     }
 
-    private mutating func nextWholeWordSearchLocation(after rejected: NSRange) -> Int {
+    private func nextWholeWordSearchLocation(
+        after rejected: NSRange,
+        in composedSequences: inout TextSearchComposedSequenceCache
+    ) -> Int {
+        let storage = source.storage
         let nextLocation = rejected.location + 1
         guard nextLocation < storage.length else { return storage.length }
 
@@ -135,10 +141,14 @@ struct TextSearchScanner {
         // non-word predecessor, or where word segmentation may break a script written
         // without spaces. Restarting there also keeps Foundation from preferring a later
         // collation-equivalent hit over an earlier valid one.
-        return findNextEligibleWholeWordStart(from: nextLocation)
+        return findNextEligibleWholeWordStart(from: nextLocation, in: &composedSequences)
     }
 
-    private mutating func findNextEligibleWholeWordStart(from start: Int) -> Int {
+    private func findNextEligibleWholeWordStart(
+        from start: Int,
+        in composedSequences: inout TextSearchComposedSequenceCache
+    ) -> Int {
+        let storage = source.storage
         var location = start
         while location < storage.length {
             while location < storage.length,
@@ -172,7 +182,11 @@ struct TextSearchScanner {
             || unit == 95
     }
 
-    private mutating func makeMatch(_ range: NSRange) -> TextSearchMatch {
+    private mutating func makeMatch(
+        _ range: NSRange,
+        in composedSequences: inout TextSearchComposedSequenceCache
+    ) -> TextSearchMatch {
+        let storage = source.storage
         if lineCursor == nil {
             lineCursor = TextSearchLineCursor(storage: storage, instrumentation: instrumentation)
         }
@@ -201,7 +215,7 @@ struct TextSearchScanner {
 }
 
 struct TextSearchLineCursor {
-    let storage: NSString
+    private var units: TextSearchUnitReader
     let instrumentation: TextSearchInstrumentation?
     private(set) var lineNumber = 1
     private(set) var contentStart = 0
@@ -209,52 +223,44 @@ struct TextSearchLineCursor {
     private var nextLineStart = 0
 
     init(storage: NSString, instrumentation: TextSearchInstrumentation?) {
-        self.storage = storage
+        units = TextSearchUnitReader(storage)
         self.instrumentation = instrumentation
-        let bounds = Self.lineBounds(from: 0, storage: storage, instrumentation: instrumentation)
+        let bounds = lineBounds(from: 0)
         contentEnd = bounds.contentEnd
         nextLineStart = bounds.nextLineStart
     }
 
     mutating func advance(toMatchLocation location: Int) {
-        while location >= nextLineStart, nextLineStart < storage.length {
+        while location >= nextLineStart, nextLineStart < units.length {
             lineNumber += 1
             contentStart = nextLineStart
-            let bounds = Self.lineBounds(
-                from: contentStart,
-                storage: storage,
-                instrumentation: instrumentation
-            )
+            let bounds = lineBounds(from: contentStart)
             contentEnd = bounds.contentEnd
             nextLineStart = bounds.nextLineStart
         }
     }
 
-    private static func lineBounds(
-        from start: Int,
-        storage: NSString,
-        instrumentation: TextSearchInstrumentation?
-    ) -> (contentEnd: Int, nextLineStart: Int) {
-        guard start < storage.length else { return (storage.length, storage.length) }
+    private mutating func lineBounds(from start: Int) -> (contentEnd: Int, nextLineStart: Int) {
+        guard start < units.length else { return (units.length, units.length) }
 
         var contentEnd = start
-        while contentEnd < storage.length {
-            let unit = storage.character(at: contentEnd)
+        while contentEnd < units.length {
+            let unit = units.unit(at: contentEnd)
             if unit == 10 || unit == 13 { break }
             contentEnd += 1
         }
 
-        let nextLineStart = lineTerminatorEnd(from: contentEnd, storage: storage)
+        let nextLineStart = lineTerminatorEnd(from: contentEnd)
         instrumentation?.recordLineVisit(length: nextLineStart - start)
         return (contentEnd, nextLineStart)
     }
 
-    private static func lineTerminatorEnd(from contentEnd: Int, storage: NSString) -> Int {
-        guard contentEnd < storage.length else { return contentEnd }
-        guard storage.character(at: contentEnd) == 13 else { return contentEnd + 1 }
+    private mutating func lineTerminatorEnd(from contentEnd: Int) -> Int {
+        guard contentEnd < units.length else { return contentEnd }
+        guard units.unit(at: contentEnd) == 13 else { return contentEnd + 1 }
 
         let afterCarriageReturn = contentEnd + 1
-        if afterCarriageReturn < storage.length, storage.character(at: afterCarriageReturn) == 10 {
+        if afterCarriageReturn < units.length, units.unit(at: afterCarriageReturn) == 10 {
             return afterCarriageReturn + 1
         }
         return afterCarriageReturn

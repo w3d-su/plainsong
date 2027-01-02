@@ -348,7 +348,7 @@ extension WorkspaceAnchoredFileSystem {
         return descriptor
     }
 
-    static func errorForFailedOpen(
+    private static func errorForFailedOpen(
         parentDescriptor: Int32,
         component: String
     ) -> WorkspaceAnchoredFileSystemError {
@@ -360,7 +360,11 @@ extension WorkspaceAnchoredFileSystem {
         if result == 0, (status.st_mode & S_IFMT) == S_IFLNK {
             return .symbolicLink
         }
-        return switch openError {
+        return errorForOpenErrno(openError)
+    }
+
+    static func errorForOpenErrno(_ openError: Int32) -> WorkspaceAnchoredFileSystemError {
+        switch openError {
         case ENOENT, ENOTDIR: .missing
         case ELOOP: .symbolicLink
         // Sandbox denial (EPERM) and discretionary ACL denial (EACCES) both surface as

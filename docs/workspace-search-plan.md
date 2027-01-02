@@ -252,9 +252,10 @@ during that suspension cancels publication, and cached/retired activation source
 repeated after the final proof before the uninterrupted commit. An external namespace mutation can still
 race after that last proof, so this is not claimed to be identity-atomic; retained authority and
 later fail-closed validation keep such a race from redirecting a consumer to root B. Main-actor
-search-request construction remains filesystem-free. Production reads walk lexical
-root-relative paths through a retained no-follow descriptor chain and validate the root, every
-ancestor, the final parent, and the leaf before publishing bytes.
+search-request construction remains filesystem-free. Production reads open the lexical
+root-relative path from the retained root with no symlink allowed in any component. Before
+publishing bytes they prove that the root spelling still names the captured root and that the
+path still names the file that was read, unchanged.
 
 Each production disk result, and each overlay result whose physical destination was validated,
 carries `WorkspaceSearchFileAuthority`: the same retained location plus identity sampled from
@@ -309,8 +310,14 @@ resolved and containment-checked during candidate planning, then expressed as on
 lexical root-relative path; aliases to the same target collapse to that candidate, and an
 outside-root target remains a typed `symlinkEscape`. Once the canonical path is bound to the
 request's captured root authority, production reads never resolve the alias or another mutable
-URL again. Every component is opened no-follow through retained descriptors, so a symlink,
-rename, or replacement introduced after planning fails closed. Dirty overlays use the same
+URL again. Every component is resolved no-follow from the retained root, so a symlink,
+rename, or replacement introduced after planning fails closed. When a case-insensitive volume still
+resolves the old and current root spellings to the retained directory without links, planning
+uses its current spelling to resolve aliases. Reads retain the original authority
+(`docs/decisions/2026-12-30-search-proves-a-whole-path-once.md`). A path the kernel already reports
+in that exact spelling needs no alias resolution. Planning does not ask whether such a file is
+readable: the read decides that, so an ignored file is counted as ignored even if it could not
+have been opened. Dirty overlays use the same
 byte-exact normalized candidate key and are accepted only after the exact physical leaf is validated.
 Candidate, skipped, progress, and terminal counts remain internally consistent.
 
@@ -374,9 +381,9 @@ read and at most 1024 ignore-file paths are probed, counting the ones that do no
 each read is capped at 64 KiB plus one detection byte. Unavailable, invalid UTF-8,
 oversized, or escaped ignore files contribute no rules.
 
-Candidate paths are containment-checked during planning and revalidated immediately before a
-disk open. Empty, absolute, traversing, or escaping paths are reported as typed skipped files
-rather than being read.
+Candidate paths are containment-checked during planning, opened without following any symlink, and
+proven again after the read. Empty, absolute, traversing, or escaping paths are reported as typed
+skipped files rather than being read.
 
 Rules support blank lines, `#` comments, leading `/` rooted patterns, trailing `/`
 directory-only patterns, `*`, `?`, `**`, `!` negation, nested base directories, and

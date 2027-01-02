@@ -2,10 +2,32 @@ internal import SourceTextBuffers
 import Foundation
 
 enum TextSearchASCIIFastPath {
-    static func supportsMixedText(_ text: String, caseSensitive: Bool) -> Bool {
-        text.unicodeScalars.allSatisfy { scalar in
-            scalar.value < 0x80 || isTransparentSymbol(scalar, caseSensitive: caseSensitive)
+    /// Whether Foundation can never find `pattern` in pure ASCII text, whatever the options. One
+    /// scalar without an ASCII equivalent is enough. Only ranges that a test checks one by one
+    /// belong here: Foundation does find some other scalars in ASCII text, such as `ſ`, the Kelvin
+    /// sign and the Greek question mark.
+    static func neverMatchesASCII(_ pattern: String) -> Bool {
+        pattern.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x3041 ... 0x3096, // Hiragana
+                 0x30A1 ... 0x30FA, // Katakana
+                 0x3400 ... 0x4DBF, 0x4E00 ... 0x9FFF, // Han
+                 0xAC00 ... 0xD7A3: // Hangul syllables
+                true
+            default:
+                false
+            }
         }
+    }
+
+    static func supportsMixedText(_ text: String, caseSensitive: Bool) -> Bool {
+        // Classifying a symbol normalizes it, so each distinct one is classified only once.
+        var transparentSymbols: Set<Unicode.Scalar> = []
+        for scalar in text.unicodeScalars where scalar.value >= 0x80 && !transparentSymbols.contains(scalar) {
+            guard isTransparentSymbol(scalar, caseSensitive: caseSensitive) else { return false }
+            transparentSymbols.insert(scalar)
+        }
+        return true
     }
 
     private static func isTransparentSymbol(
@@ -32,41 +54,42 @@ enum TextSearchASCIIFastPath {
 
 struct TextSearchLiteralCursor {
     private enum Backend {
+        case nothing
         case foundation
         case ascii(TextSearchASCIILiteralCursor)
     }
 
-    private let storage: NSString
+    private let text: NSString
     private let pattern: String
     private let options: NSString.CompareOptions
     private var backend: Backend
 
     init(
-        text: String,
-        storage: NSString,
+        source: TextSearchSource,
         pattern: String,
         caseSensitive: Bool,
         wholeWord: Bool,
         instrumentation: TextSearchInstrumentation?
     ) {
-        self.storage = storage
+        text = source.bridged
         self.pattern = pattern
         options = caseSensitive ? [] : [.caseInsensitive]
         let asciiPattern = pattern.utf8.allSatisfy { $0 < 0x80 }
-        let isASCII = asciiPattern && text.utf8.withContiguousStorageIfAvailable {
-            plainsong_is_ascii($0.baseAddress, $0.count)
-        } == true
-        if asciiPattern, isASCII || TextSearchASCIIFastPath.supportsMixedText(text, caseSensitive: caseSensitive) {
+        if asciiPattern,
+           source.isASCII || TextSearchASCIIFastPath.supportsMixedText(source.text, caseSensitive: caseSensitive)
+        {
             backend = .ascii(
                 TextSearchASCIILiteralCursor(
-                    asciiSource: isASCII ? text : nil,
-                    storage: storage,
+                    asciiSource: source.isASCII ? source.text : nil,
+                    storage: source.storage,
                     pattern: pattern,
                     caseSensitive: caseSensitive,
                     wholeWord: wholeWord,
                     instrumentation: instrumentation
                 )
             )
+        } else if source.isASCII, TextSearchASCIIFastPath.neverMatchesASCII(pattern) {
+            backend = .nothing
         } else {
             backend = .foundation
         }
@@ -74,6 +97,8 @@ struct TextSearchLiteralCursor {
 
     mutating func next(minimumLocation: Int) -> NSRange? {
         switch backend {
+        case .nothing:
+            return nil
         case .foundation:
             return nextFoundationMatch(from: minimumLocation)
         case var .ascii(cursor):
@@ -84,21 +109,21 @@ struct TextSearchLiteralCursor {
     }
 
     private func nextFoundationMatch(from location: Int) -> NSRange? {
-        let searchRange = NSRange(location: location, length: storage.length - location)
-        let found = storage.range(of: pattern, options: options, range: searchRange)
+        let searchRange = NSRange(location: location, length: text.length - location)
+        let found = text.range(of: pattern, options: options, range: searchRange)
         return found.location == NSNotFound ? nil : found
     }
 }
 
 private struct TextSearchASCIILiteralCursor {
     let asciiSource: String?
-    let storage: NSString
     let pattern: [UInt16]
     let prefixTable: [Int]
     let caseSensitive: Bool
     let wholeWord: Bool
     let instrumentation: TextSearchInstrumentation?
 
+    private var units: TextSearchUnitReader
     private var sourceLocation = 0
     private var matchedLength = 0
 
@@ -111,13 +136,13 @@ private struct TextSearchASCIILiteralCursor {
         instrumentation: TextSearchInstrumentation?
     ) {
         self.asciiSource = asciiSource
-        self.storage = storage
+        units = TextSearchUnitReader(storage)
         self.caseSensitive = caseSensitive
         self.wholeWord = wholeWord
         self.instrumentation = instrumentation
-        let units = pattern.utf16.map { Self.fold($0, caseSensitive: caseSensitive) }
-        self.pattern = units
-        prefixTable = Self.makePrefixTable(for: units)
+        let foldedPattern = pattern.utf16.map { Self.fold($0, caseSensitive: caseSensitive) }
+        self.pattern = foldedPattern
+        prefixTable = Self.makePrefixTable(for: foldedPattern)
     }
 
     mutating func next(minimumLocation: Int) -> NSRange? {
@@ -129,11 +154,8 @@ private struct TextSearchASCIILiteralCursor {
             return result
         }
         var unitsVisited = 0
-        while sourceLocation < storage.length {
-            let sourceUnit = Self.fold(
-                storage.character(at: sourceLocation),
-                caseSensitive: caseSensitive
-            )
+        while sourceLocation < units.length {
+            let sourceUnit = Self.fold(units.unit(at: sourceLocation), caseSensitive: caseSensitive)
             while matchedLength > 0, sourceUnit != pattern[matchedLength] {
                 matchedLength = prefixTable[matchedLength - 1]
             }
@@ -183,12 +205,12 @@ private struct TextSearchASCIILiteralCursor {
         return nil
     }
 
-    private func isEligible(_ range: NSRange) -> Bool {
+    private mutating func isEligible(_ range: NSRange) -> Bool {
         guard wholeWord else { return true }
         let before = range.location - 1
         let after = NSMaxRange(range)
-        return (before < 0 || !Self.isASCIIWord(storage.character(at: before)))
-            && (after >= storage.length || !Self.isASCIIWord(storage.character(at: after)))
+        return (before < 0 || !Self.isASCIIWord(units.unit(at: before)))
+            && (after >= units.length || !Self.isASCIIWord(units.unit(at: after)))
     }
 
     private static func makePrefixTable(for pattern: [UInt16]) -> [Int] {

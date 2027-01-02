@@ -61,12 +61,6 @@ struct WorkspaceSearchState: Equatable {
     }
 }
 
-private struct WorkspaceSearchDirtyOverlayInput: Sendable {
-    let fileURL: URL
-    let fileKind: FileKind
-    let text: String
-}
-
 @MainActor
 extension AppState {
     /// Refreshes completion metadata. Paths and sibling frontmatter keys are read once per
@@ -179,71 +173,37 @@ extension AppState {
             .map(\.session)
         let candidateSessions = registry.sessions(from: [.windowDocuments]) + cachedSessions
         var seenSessions: Set<ObjectIdentifier> = []
-        var inputs: [WorkspaceSearchDirtyOverlayInput] = []
+        var seenPaths: Set<WorkspaceFileSystemLocation> = []
+        var overlays: [WorkspaceSearchOverlay] = []
 
         for session in candidateSessions where session.isDirty {
+            try Task.checkCancellation()
             let sessionIdentity = ObjectIdentifier(session)
-            let anchoredBinding = anchoredSessionFileBinding(for: session)
-            let unanchoredWorkspaceLocation: WorkspaceFileSystemLocation? =
-                if case let .proven(proof)? =
-                unanchoredManagedSessionOwnershipProofs[sessionIdentity] {
-                    proof.installedWorkspaceLocation
-                } else {
-                    nil
-                }
-            let retainedLocation = anchoredBinding?.location ?? unanchoredWorkspaceLocation
-            guard seenSessions.insert(sessionIdentity).inserted,
-                  retainedLocation?.rootAuthority == rootAuthority,
-                  let fileURL = retainedLocation?.fileURL,
-                  !detachedSessionURLs.contains(fileURL),
-                  let inferredKind = FileKind(url: fileURL),
-                  inferredKind == session.fileKind
-            else {
+            guard seenSessions.insert(sessionIdentity).inserted else { continue }
+
+            let retained: WorkspaceSearchFileAuthority
+            if let binding = anchoredSessionFileBinding(for: session) {
+                retained = WorkspaceSearchFileAuthority(location: binding.location, identity: binding.identity)
+            } else if case let .proven(proof)? = unanchoredManagedSessionOwnershipProofs[sessionIdentity],
+                      let location = proof.installedWorkspaceLocation
+            {
+                retained = WorkspaceSearchFileAuthority(location: location, identity: proof.identity)
+            } else {
                 continue
             }
+            let location = retained.location
+            guard location.rootAuthority == rootAuthority,
+                  !detachedSessionURLs.contains(location.fileURL),
+                  let inferredKind = FileKind(url: location.fileURL),
+                  inferredKind == session.fileKind,
+                  seenPaths.insert(location).inserted
+            else { continue }
 
-            inputs.append(WorkspaceSearchDirtyOverlayInput(
-                fileURL: fileURL,
-                fileKind: session.fileKind,
-                text: session.text
-            ))
+            // Keep the retained binding even if a fresh directory walk would fail. The search
+            // planner resolves it under the same root as the candidates, off the main actor.
+            overlays.append(WorkspaceSearchOverlay(retaining: retained, text: session.text))
         }
-
-        return try await withThrowingTaskGroup(
-            of: WorkspaceSearchOverlayCollection.self
-        ) { group in
-            group.addTask(priority: .utility) { [inputs] in
-                var seenRelativePaths: [String] = []
-                var overlays: [WorkspaceSearchOverlay] = []
-
-                for input in inputs {
-                    try Task.checkCancellation()
-                    guard let location = try? rootAuthority.canonicalizedLocation(
-                              forFileURL: input.fileURL
-                          ),
-                          FileKind(url: location.fileURL) == input.fileKind,
-                          !seenRelativePaths.contains(where: {
-                              ExactSourceText.matches($0, location.relativePath)
-                          })
-                    else {
-                        continue
-                    }
-
-                    seenRelativePaths.append(location.relativePath)
-                    try overlays.append(WorkspaceSearchOverlay(
-                        relativePath: location.relativePath,
-                        text: input.text
-                    ))
-                }
-
-                return try WorkspaceSearchOverlayCollection(overlays)
-            }
-            defer { group.cancelAll() }
-            guard let overlays = try await group.next() else {
-                throw CancellationError()
-            }
-            return overlays
-        }
+        return try WorkspaceSearchOverlayCollection(overlays)
     }
 
     func applyWorkspaceSearchEvent(

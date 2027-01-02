@@ -145,7 +145,7 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
         try Task.checkCancellation()
         do {
             let metadata = try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
-                try WorkspaceAnchoredFileSystem.validate(
+                try WorkspaceAnchoredFileSystem.validateWholePath(
                     location,
                     hooks: .init(eventHandler: { event in
                         emit(event, attempt: 0, locationPath: location.relativePath)
@@ -181,7 +181,7 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
             return try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
                 for attempt in 0 ..< retryLimit {
                     do {
-                        let result = try WorkspaceAnchoredFileSystem.read(
+                        let result = try WorkspaceAnchoredFileSystem.readWholePath(
                             location,
                             maximumByteCount: max(0, maximumByteCount),
                             hooks: .init(eventHandler: { event in
@@ -220,7 +220,6 @@ public struct WorkspaceSearchDiskFileReader: WorkspaceSearchFileReading {
 extension WorkspaceSearchDiskFileReader {
     enum Event: Equatable {
         case rootAnchored(Int, String)
-        case componentOpened(Int, String, String)
         case parentAnchored(Int, String)
         case fileOpened(Int, String)
         /// Attempt, chunk index, bytes requested of `read(2)`, bytes returned, relative path.
@@ -237,13 +236,12 @@ extension WorkspaceSearchDiskFileReader {
         switch event {
         case .rootAnchored:
             eventHandler?(.rootAnchored(attempt, locationPath))
-        case let .componentOpened(component):
-            eventHandler?(.componentOpened(attempt, component, locationPath))
         case .parentAnchored:
             eventHandler?(.parentAnchored(attempt, locationPath))
         case .fileOpened:
             eventHandler?(.fileOpened(attempt, locationPath))
-        case .separateStagingAnchored,
+        case .componentOpened,
+             .separateStagingAnchored,
              .temporaryFileCreated,
              .temporaryFilePrepared,
              .willCommit,

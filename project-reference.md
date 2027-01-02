@@ -340,6 +340,11 @@ revision.
 - An active workspace search refreshes for document edits only after a 500 ms typing
   pause, and only while the Search navigator shows (an edit made while Files shows
   refreshes when Search shows again); typing never resets the search state.
+  On macOS, search resolves snapshot paths and unsaved sessions together. A case-only
+  rename of the same root keeps ignore rules and aliases on the current stored spelling.
+  A dirty file under a searchable but unlistable folder still uses the session text.
+  If the file no longer matches the session’s retained identity, search skips it without
+  reading its disk text.
 - An open iOS folder search reuses cached reads on root refreshes with the same tree,
   debouncing provider notices. A per-file content notice drops only that path; changed
   trees and explicit searches read again. In-flight reads cannot restore an invalidated
