@@ -1,6 +1,7 @@
+import { toText } from "hast-util-to-text";
 import katex from "katex";
 import type { VFile } from "vfile";
-import { escapeHtml, extractText, mathClasses, type TreeNode } from "./mdx";
+import { escapeHtml, mathClasses, type TreeNode } from "./mdx";
 import type { LinkDefinition } from "./document-labels";
 import type { FootnoteSource } from "./footnotes";
 
@@ -157,6 +158,10 @@ export const expandMath = (html: string, fragments: readonly string[], slots?: P
         return slots ? slots.slot(fragment) : fragment;
       });
 
+/** A `<br />` or a new block in authored math is a line break in the formula, as in rehype-katex. */
+const formulaSource = (node: TreeNode): string =>
+  toText(node as Parameters<typeof toText>[0], { whitespace: "pre" });
+
 // KaTeX markup has no source position, which scroll sync needs. So every math
 // node becomes a wrapper that holds a slot for its rendered formula:
 // `pre > code.{language-math, math-display}` gets a `div.plainsong-math-block`
@@ -175,10 +180,10 @@ export function rehypeMathBlocks(options?: SegmentHoleOptions) {
         const child = parent.children[i]!,
           display = displayMathCode(child);
         if (display)
-          parent.children[i] = makeMathWrapper(child, extractText(display), true, count++, holes, table);
+          parent.children[i] = makeMathWrapper(child, formulaSource(display), true, count++, holes, table);
         else if (classNames(child).some((n) => mathClasses.has(n))) {
           const inDisplayMode = classNames(child).includes("math-display");
-          parent.children[i] = makeMathWrapper(child, extractText(child), inDisplayMode, count++, holes, table);
+          parent.children[i] = makeMathWrapper(child, formulaSource(child), inDisplayMode, count++, holes, table);
         } else visit(child);
       }
     };

@@ -61,6 +61,41 @@ final class OverhaulRegressionTests: XCTestCase {
         }
     }
 
+    func testALinkThatSpellsTheRootInAnotherWayResolvesInsideIt() throws {
+        let top = try PreviewAssetTestSupport.directory()
+        defer { try? FileManager.default.removeItem(at: top) }
+        let root = top.appendingPathComponent("Ws", isDirectory: true), image = "img/a.png"
+        for folder in ["Ws/img", "Other"] {
+            let url = top.appendingPathComponent(folder, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try PreviewAssetTestSupport.onePixelPNG.write(to: url.appendingPathComponent("a.png"))
+        }
+        let real = try XCTUnwrap(top.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        let insideLinks = ["case": "\(real)/ws", "data": "/System/Volumes/Data\(real)/Ws"]
+            .filter { FileManager.default.fileExists(atPath: "\($0.value)/\(image)") }
+        try XCTSkipIf(insideLinks.isEmpty, "This volume has one spelling for each path")
+        let outsideLinks = [
+            "out": "\(real)/other", "up": "\(real)/ws/..", "dataOut": "/System/Volumes/Data\(real)/Other",
+        ]
+        for (name, target) in insideLinks.merging(outsideLinks, uniquingKeysWith: { first, _ in first }) {
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent(name).path, withDestinationPath: target
+            )
+        }
+        let resolver = AssetURLResolver(allowedRoot: root)
+        for name in insideLinks.keys {
+            let resolved = try resolver.resolve(XCTUnwrap(URL(string: "asset:///\(name)/\(image)")))
+            XCTAssertEqual(resolved.pathComponents.suffix(3), ["Ws", "img", "a.png"], name)
+            let loaded = try AssetURLPolicy.loadAsset(at: resolved, inside: root)
+            XCTAssertEqual(loaded.data, PreviewAssetTestSupport.onePixelPNG, name)
+        }
+        for path in ["out/a.png", "up/Other/a.png", "dataOut/a.png", "out/missing.png"] {
+            XCTAssertThrowsError(try resolver.resolve(XCTUnwrap(URL(string: "asset:///\(path)"))), path) {
+                XCTAssertEqual($0 as? AssetURLResolverError, .pathEscapesRoot, path)
+            }
+        }
+    }
+
     func testImageInAFolderThatCannotBeListedStillLoads() throws {
         let root = try PreviewAssetTestSupport.directory()
         defer { try? FileManager.default.removeItem(at: root) }

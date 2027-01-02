@@ -50,10 +50,12 @@ enum AssetContainment {
 
     /// BUG-03: componentwise symlink resolution avoids `URL.standardizedFileURL` stripping `/private`.
     static func resolveAndVerify(_ url: URL, allowedRoot: URL, canonicalRootPath: String) throws -> URL {
-        let candidate = try canonical(url.standardizedFileURL.path(percentEncoded: false))
-        guard isContained(path: candidate, within: canonicalRootPath)
-        else { throw AssetURLResolverError.pathEscapesRoot }
-        let suffix = candidate.dropFirst(canonicalRootPath == "/" ? 1 : canonicalRootPath.count)
+        var candidate = try canonical(url.standardizedFileURL.path(percentEncoded: false)), root = canonicalRootPath
+        if !isContained(path: candidate, within: root) {
+            (candidate, root) = (spelledOnDisk(candidate), spelledOnDisk(root))
+        }
+        guard isContained(path: candidate, within: root) else { throw AssetURLResolverError.pathEscapesRoot }
+        let suffix = candidate.dropFirst(root == "/" ? 1 : root.count)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return suffix.isEmpty ? allowedRoot.standardizedFileURL
             : allowedRoot.appendingPathComponent(suffix, isDirectory: false).standardizedFileURL
@@ -93,6 +95,18 @@ enum AssetContainment {
             pending += target.split(separator: "/").map(String.init).reversed()
         }
         return "/" + resolved.joined(separator: "/")
+    }
+
+    /// A link's target may name the root in another letter case or through `/System/Volumes/Data`. This gives
+    /// the file system's own spelling of a `canonical` path. Parts that do not exist stay as they are.
+    private static func spelledOnDisk(_ path: String) -> String {
+        let parts = path.split(separator: "/").map(String.init)
+        for count in stride(from: parts.count, to: 0, by: -1) {
+            let url = URL(fileURLWithPath: "/" + parts.prefix(count).joined(separator: "/"), isDirectory: false)
+            guard let found = try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath else { continue }
+            return ([found] + parts.dropFirst(count)).joined(separator: "/")
+        }
+        return path
     }
 }
 

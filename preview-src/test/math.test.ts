@@ -128,6 +128,9 @@ describe("math preview", () => {
     ['<div className="math-inline">$x$ tail</div>', "x tail", false],
     ['a <span class="note language-math">x^2</span> b', "x^2", false],
     ['<div className="math-display">\n\nE=mc^2\n\n</div>', "E=mc^2", true],
+    ['<div className="math-display">\n\na=\\alpha\n\nb=\\beta\n\n</div>', "a=\\alpha\n\nb=\\beta", true],
+    ['<span className="math-inline">\\alpha<br />b</span>', "\\alpha\nb", false],
+    ['<pre><code className="language-math">\\alpha<br />b</code></pre>', "\\alpha\nb", true],
   ])("typesets the MDX element %j", async (text, source, isDisplay) => {
     const html = await renderMdx(text);
     expect(html).toContain(`<annotation encoding="application/x-tex">${source}</annotation>`);
