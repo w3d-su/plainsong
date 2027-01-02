@@ -185,12 +185,19 @@ final class IOSShellSceneState: ObservableObject {
         facade.capabilities.editor
     }
 
+    /// The next document is still opening: the chrome shows its state, but the native views
+    /// keep the text of the previous document until the new one is attached.
+    private var hostedViewsAreStale: Bool {
+        chrome.hasDocument && chrome.documentIdentity == nil
+    }
+
     var editorHostView: UIView? {
-        hostedViews.editorView(for: facade.capabilities.editor, make: surfaces.makeEditorView)
+        guard !hostedViewsAreStale else { return nil }
+        return hostedViews.editorView(for: facade.capabilities.editor, make: surfaces.makeEditorView)
     }
 
     var previewHostView: UIView? {
-        guard layout.showsPreview else { return nil }
+        guard layout.showsPreview, !hostedViewsAreStale else { return nil }
         return hostedViews.previewView(for: facade.capabilities.preview, make: surfaces.makePreviewView)
     }
 

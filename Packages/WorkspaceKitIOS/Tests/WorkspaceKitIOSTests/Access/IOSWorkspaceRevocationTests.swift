@@ -40,6 +40,22 @@ final class IOSWorkspaceRevocationTests: XCTestCase {
         XCTAssertEqual(received, 0)
     }
 
+    func testReleasedDocumentStoreCancelsItsGrantWatch() async throws {
+        let harness = AccessHarness()
+        let grant = try await harness.openDirectory()
+        let lease = try harness.service.acquireLease(for: grant)
+        defer { lease.release() }
+        let baseline = harness.service.observations.count
+        var documents: DocumentIOHarness? = DocumentIOHarness()
+        documents?.store.attachGrantWatch(lease)
+        XCTAssertEqual(harness.service.observations.count, baseline + 1)
+        documents = nil
+        for _ in 0 ..< 200 where harness.service.observations.count != baseline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(harness.service.observations.count, baseline)
+    }
+
     func testCancelledDocumentObservationIsRemoved() {
         let harness = DocumentIOHarness()
         let baseline = harness.store.observations.count

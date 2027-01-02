@@ -6,29 +6,24 @@ import UniformTypeIdentifiers
 import WorkspaceKitIOS
 
 protocol IOSImageRasterTranscoding: Sendable {
-    /// Decode a HEIC/HEIF payload and return newly encoded JPEG or PNG bytes.
+    /// Decode a HEIC/HEIF payload and return newly encoded PNG bytes.
     func pngData(fromHEIC data: Data) -> Data?
 }
 
-/// ImageIO writes a JPEG container. Renaming a HEIC file is not conversion.
+/// ImageIO writes a PNG container. Renaming a HEIC file is not conversion.
 struct IOSImageIORasterTranscoder: IOSImageRasterTranscoding {
-    static let jpegQuality: CGFloat = 0.88
-
     func pngData(fromHEIC data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              IOSImageRasterValidation.hasSafeDimensions(source),
               let image = uprightImage(from: source)
         else { return nil }
         let encoded = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil)
+        guard let dest = CGImageDestinationCreateWithData(encoded, UTType.png.identifier as CFString, 1, nil)
         else { return nil }
-        CGImageDestinationAddImage(
-            dest, image, [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
-        )
+        CGImageDestinationAddImage(dest, image, nil)
         return CGImageDestinationFinalize(dest) ? encoded as Data : nil
     }
 
-    /// A camera HEIC stores the sensor's pixels plus an EXIF orientation, and the JPEG
+    /// A camera HEIC stores the sensor's pixels plus an EXIF orientation, and the PNG
     /// written here carries no orientation, so the rotation is applied to the pixels.
     private func uprightImage(from source: CGImageSource) -> CGImage? {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
@@ -50,23 +45,12 @@ struct IOSImageIORasterTranscoder: IOSImageRasterTranscoding {
 
 /// Signatures select the policy; successful immediate decoding proves this is an image payload.
 enum IOSImageRasterValidation {
-    static let maximumPixelCount: Int64 = 64_000_000
-    static let maximumSidePixels = 16384
-
-    static func hasSafeDimensions(_ source: CGImageSource) -> Bool {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0, width <= maximumSidePixels, height <= maximumSidePixels
-        else { return false }
-        return Int64(width) * Int64(height) <= maximumPixelCount
-    }
-
+    /// The small thumbnail still decodes every row, without keeping the full bitmap. A long
+    /// screenshot therefore costs little memory and needs no pixel limit of its own.
     static func isCompleteImage(_ data: Data) -> Bool {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0,
-              CGImageSourceGetStatus(source) == .statusComplete,
-              hasSafeDimensions(source)
+              CGImageSourceGetStatus(source) == .statusComplete
         else { return false }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -126,17 +110,13 @@ struct IOSImagePayloadNormalizer: Sendable {
         let leaf = IOSImageFilename.leaf(preferredFilename)
         guard IOSImageFilename.isHEICLeaf(leaf) else { throw IOSImageNormalizationError.mismatchedRepresentation }
         try rejectIfTooLarge(bytes.count)
-        guard let transcoded = transcoder.pngData(fromHEIC: bytes),
-              case let .raster(kind) = IOSImageByteSignature.sniff(transcoded),
-              kind == .jpeg || kind == .png
+        guard let png = transcoder.pngData(fromHEIC: bytes), IOSImageByteSignature.sniff(png) == .raster(.png)
         else { throw IOSImageNormalizationError.unsupportedType }
-        try rejectIfTooLarge(transcoded.count)
-        if !(transcoder is IOSImageIORasterTranscoder), !IOSImageRasterValidation.isCompleteImage(transcoded) {
-            throw IOSImageNormalizationError.unsupportedType
-        }
+        try rejectIfTooLarge(png.count)
+        guard IOSImageRasterValidation.isCompleteImage(png) else { throw IOSImageNormalizationError.unsupportedType }
         return IOSImageNormalizedPayload(
-            bytes: transcoded, contentType: kind.mimeType,
-            preferredFilename: IOSImageFilename.replacingExtension(leaf, with: kind.canonicalExtension)
+            bytes: png, contentType: IOSImageRasterKind.png.mimeType,
+            preferredFilename: IOSImageFilename.replacingExtension(leaf, with: "png")
         )
     }
 

@@ -202,6 +202,40 @@ final class IOSShellLayoutTests: XCTestCase {
         XCTAssertFalse(firstHost === secondHost)
     }
 
+    /// The native views keep the previous document's text until the next one is attached.
+    /// They leave the pane while it opens, and the same instances come back with it.
+    func testPreviousDocumentLeavesThePaneWhileTheNextOneOpens() {
+        let editorView = UIView()
+        let previewView = UIView()
+        var surfaces = IOSShellFeatureSurfaces()
+        surfaces.makeEditorView = { _ in editorView }
+        surfaces.makePreviewView = { _ in previewView }
+        let facade = FakeSceneFacade(
+            snapshot: ShellFixtures.sceneSnapshot(document: ShellFixtures.storedDocument(path: "first.md")),
+            capabilities: IOSSceneCapabilities(
+                editor: FakeEditorBinding(), documents: nil, workspace: nil,
+                preview: FakePreviewController(), assets: nil
+            )
+        )
+        let scene = IOSShellSceneState(facade: facade, surfaces: surfaces)
+        scene.startObserving()
+        defer { scene.stopObserving() }
+        scene.updateLayout(prefersRegularWidth: true, contentWidth: 1024)
+        XCTAssertTrue(scene.editorHostView === editorView)
+        XCTAssertTrue(scene.previewHostView === previewView)
+
+        facade.emit(IOSAppSceneSnapshot(
+            document: nil, documentState: .opening(accessGeneration: 1), workspace: nil, unavailableReason: nil
+        ))
+        XCTAssertEqual(scene.chrome.status, .opening)
+        XCTAssertNil(scene.editorHostView)
+        XCTAssertNil(scene.previewHostView)
+
+        facade.emit(ShellFixtures.sceneSnapshot(document: ShellFixtures.storedDocument(path: "second.md")))
+        XCTAssertTrue(scene.editorHostView === editorView)
+        XCTAssertTrue(scene.previewHostView === previewView)
+    }
+
     // MARK: Helpers
 
     private func makeScene(

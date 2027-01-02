@@ -166,7 +166,8 @@ final class IOSRecoveryController: ObservableObject {
         cancelPicker()
         restoredPresentationID = nil
         isPresented = false
-        _ = gate.retireIfUnpresented()
+        // A sheet that never appeared reports no dismissal of its own.
+        if gate.retireIfUnpresented() { onDismissed?() }
     }
 
     @discardableResult

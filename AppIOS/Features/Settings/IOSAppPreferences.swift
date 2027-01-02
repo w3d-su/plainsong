@@ -290,7 +290,9 @@ struct IOSSettingsView: View {
         }
     }
 
-    private func bind<T>(_ keyPath: KeyPath<IOSAppPreferences, T>, _ set: @escaping (T) -> Void) -> Binding<T> {
+    private func bind<T>(
+        _ keyPath: KeyPath<IOSAppPreferences, T>, _ set: @escaping @MainActor (T) -> Void
+    ) -> Binding<T> {
         Binding(get: { preferences[keyPath: keyPath] }, set: set)
     }
 

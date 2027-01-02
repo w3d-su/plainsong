@@ -47,18 +47,24 @@ final class IOSEditorAuditRegressionTests: XCTestCase {
             theme: .light, to: harness.textView
         ))
 
-        var editNotifications = 0
+        @MainActor final class EditCounter {
+            var count = 0
+        }
+
+        let edits = EditCounter()
         let observer = NotificationCenter.default.addObserver(
             forName: NSTextStorage.didProcessEditingNotification,
             object: harness.textView.textStorage,
             queue: nil
-        ) { _ in editNotifications += 1 }
+        ) { _ in
+            MainActor.assumeIsolated { edits.count += 1 }
+        }
         defer { NotificationCenter.default.removeObserver(observer) }
 
         XCTAssertTrue(IOSHighlightPresenter.apply(
             tokens: tokens, coveredRange: covered, expectedFragment: "**bold** plain",
             theme: .light, to: harness.textView
         ))
-        XCTAssertEqual(editNotifications, 0, "re-applying identical syntax tokens must skip NSTextStorage edits")
+        XCTAssertEqual(edits.count, 0, "re-applying identical syntax tokens must skip NSTextStorage edits")
     }
 }

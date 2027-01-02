@@ -59,7 +59,8 @@ extension IOSProductionRuntime {
         guard !isShutDown, !isShuttingDown, !isOpening, pickerRequest == nil,
               recovery?.isPresented != true, !recentPresentation.isActive, let conflictCopy else { return }
         prepareForReadOnlyPresentation()
-        _ = conflictCopy.requestSaveCopy()
+        // A refused request opens no sheet, so no dismissal would unlock the source.
+        if !conflictCopy.requestSaveCopy() { restoreCommandFocusAfterReadOnlyPresentation() }
     }
 
     var canPresentRecentItems: Bool {

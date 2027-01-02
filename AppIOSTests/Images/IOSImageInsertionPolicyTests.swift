@@ -72,9 +72,9 @@ final class IOSImageInsertionPolicyTests: XCTestCase {
             contentType: "image/heic",
             preferredFilename: "camera.HEIC"
         )
-        XCTAssertEqual(payload.contentType, "image/jpeg")
-        XCTAssertEqual(payload.preferredFilename, "camera.jpg")
-        XCTAssertEqual(IOSImageByteSignature.sniff(payload.bytes), .raster(.jpeg))
+        XCTAssertEqual(payload.contentType, "image/png")
+        XCTAssertEqual(payload.preferredFilename, "camera.png")
+        XCTAssertEqual(IOSImageByteSignature.sniff(payload.bytes), .raster(.png))
         XCTAssertLessThanOrEqual(Int64(payload.bytes.count), MarkdownImageAssetPolicy.maximumFileSizeBytes)
         XCTAssertFalse(payload.bytes.starts(with: [0x00, 0x00, 0x00]))
     }

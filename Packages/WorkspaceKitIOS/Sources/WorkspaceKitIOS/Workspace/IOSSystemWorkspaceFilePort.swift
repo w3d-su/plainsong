@@ -223,8 +223,8 @@ struct IOSSystemWorkspaceFilePort: IOSWorkspaceFilePort {
             let info = try item(logicalURL: url, statURL: proven, relativePath: relativePath, provedURL: proven)
             if info.isSymlink { throw IOSWorkspaceFailure.outsideGrant }
             if info.isDirectory { throw IOSWorkspaceFailure.invalidPath }
-            if info.availability == .downloading { throw IOSWorkspaceFailure.downloading }
-            if info.availability == .offline { throw IOSWorkspaceFailure.offline }
+            // Availability does not refuse the read. The coordinated read already waited for the provider,
+            // and iCloud also reports a download for a newer version while these bytes are readable.
             if let size = info.fileSize, size > maximumByteCount { throw IOSWorkspaceFailure.tooLarge }
             // The size above is a hint: it can be missing, and the file can grow before the read.
             let data = try Self.readBounded(proven, maximumByteCount: maximumByteCount)

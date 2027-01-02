@@ -137,13 +137,10 @@ private struct CommitField: View {
     var body: some View {
         TextField(key, text: $text)
             .focused($isFocused).accessibilityLabel(key)
-            .onChange(of: isFocused) { _, focused in
-                if focused { begin() } else if text != initial { commit(text) }
-            }
+            .onChange(of: isFocused) { _, focused in if focused { begin() } }
             .onChange(of: text) { _, value in if isFocused, value != initial { change(value) } }
             .onChange(of: initial) { _, value in text = value }
             .onSubmit { commit(text) }
-            .onDisappear { if isFocused, text != initial { commit(text) } }
     }
 }
 

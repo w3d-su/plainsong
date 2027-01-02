@@ -2,6 +2,7 @@ import EditorKitIOS
 import Foundation
 import MarkdownCore
 @testable import PlainsongIOS
+import QuartzCore
 import UIKit
 import WorkspaceCore
 import WorkspaceKitIOS
@@ -256,9 +257,15 @@ final class IOSOverhaulRegressionTests: XCTestCase {
     // APP25: Performance frame clock removes run-loop observer on stop()
     func testPerformanceFrameClockStopResumesPendingAfterCommit() async {
         let clock = IOSPerformanceFrameClock(screen: nil)
-        let task = Task { await clock.afterCommit() }
-        clock.stop()
-        let time = await task.value
-        XCTAssertGreaterThan(time, 0)
+        // Both run in one main-queue pass, so the run loop cannot sleep between the wait and `stop()`.
+        let waiter = Task { await clock.afterCommit() }
+        let stopper = Task {
+            clock.stop()
+            return CACurrentMediaTime()
+        }
+        let time = await waiter.value
+        let stopped = await stopper.value
+        // A wait that `stop()` missed ends later, when the run loop next goes to sleep.
+        XCTAssertLessThanOrEqual(time, stopped)
     }
 }

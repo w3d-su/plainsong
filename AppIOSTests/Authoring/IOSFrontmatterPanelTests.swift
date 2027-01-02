@@ -1,6 +1,8 @@
 import Foundation
 import MarkdownCore
 @testable import PlainsongIOS
+import SwiftUI
+import UIKit
 import XCTest
 
 final class IOSFrontmatterPanelTests: XCTestCase {
@@ -111,6 +113,55 @@ final class IOSFrontmatterPanelTests: XCTestCase {
         let expected = source.replacingOccurrences(of: "draft: true", with: "draft: false")
         XCTAssertTrue(ExactSourceText.matches(harness.editor.text, expected))
         XCTAssertEqual(harness.controller.frontmatter.acceptedParse.block?.fieldValues["draft"], .bool(false))
+    }
+
+    /// Leaving a field keeps its draft. Only Return writes to the document.
+    @MainActor
+    func testLeavingAFieldKeepsTheDraftWithoutCommitting() async throws {
+        let source = "---\ntags: [a , b]\n---\nBody"
+        let harness = AuthoringHarness(text: source)
+        let window = try makeHostedTestWindow()
+        let host = UIHostingController(
+            rootView: IOSAuthoringFrontmatterPanel(controller: harness.controller, editor: harness.editor)
+        )
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        var field: UITextField?
+        for _ in 0 ..< 200 where field == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            field = Self.textField(in: host.view)
+        }
+        let tags = try XCTUnwrap(field)
+        XCTAssertTrue(tags.becomeFirstResponder())
+        // The capture proves that SwiftUI saw the focus.
+        for _ in 0 ..< 200 where harness.controller.frontmatter.capture == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNotNil(harness.controller.frontmatter.capture)
+        // The unfinished separator makes the text differ from the normalized draft.
+        tags.selectedTextRange = tags.textRange(from: tags.endOfDocument, to: tags.endOfDocument)
+        tags.insertText(",")
+        for _ in 0 ..< 200 where harness.controller.frontmatter.drafts.isEmpty {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(harness.controller.frontmatter.drafts["tags"], .stringList(["a", "b"]))
+
+        XCTAssertTrue(tags.resignFirstResponder())
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(harness.editor.applyCount, 0)
+        XCTAssertEqual(harness.editor.text, source)
+        XCTAssertEqual(harness.controller.frontmatter.drafts["tags"], .stringList(["a", "b"]))
+    }
+
+    @MainActor
+    private static func textField(in view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        for subview in view.subviews {
+            if let field = textField(in: subview) { return field }
+        }
+        return nil
     }
 
     @MainActor

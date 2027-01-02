@@ -52,10 +52,10 @@ public final class IOSUIDocumentStore: IOSDocumentStore, IOSDocumentReloadAdmitt
         self.filePortFactory = filePortFactory
     }
 
-    isolated deinit {
-        for watch in grantWatches {
-            watch.observation.cancel()
-        }
+    /// `isolated deinit` needs Swift 6.2, newer than the Xcode 16.4 used in CI.
+    deinit {
+        let watches = grantWatches
+        Task { @MainActor in watches.forEach { $0.observation.cancel() } }
     }
 
     public func open(

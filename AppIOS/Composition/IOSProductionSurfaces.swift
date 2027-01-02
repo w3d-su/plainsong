@@ -152,17 +152,20 @@ final class IOSProductionRuntime: ObservableObject {
         guard !isShutDown else { return }
         exporter.windowScene = scene
         if disconnectObserver == nil {
-            disconnectObserver = IOSWindowSceneDisconnectObserver { [weak self] in
-                await self?.shutdownDisconnectedScene()
+            // Strong on purpose: SwiftUI may release the scene's runtime before UIKit reports the
+            // disconnection, and the final save still has to run. `shutdown()` breaks the cycle.
+            disconnectObserver = IOSWindowSceneDisconnectObserver { [self] in
+                await shutdownDisconnectedScene()
             }
         }
         disconnectObserver?.bind(to: scene)
     }
 
+    /// Retries until the writer closes. Giving up would hold the process-wide writer
+    /// admission, so a new scene could not open a document before the app restarts.
     func shutdownDisconnectedScene() async {
         var delay = 1
-        for _ in 0 ..< 12 {
-            if await shutdown() { return }
+        while await !shutdown() {
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             delay = min(delay * 2, 60)
         }
