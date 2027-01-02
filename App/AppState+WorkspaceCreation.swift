@@ -44,7 +44,7 @@ extension AppState {
                     expectingDirectory: directory.expectation
                 )
             }
-            try validateWorkspaceMutationDestinationOwnership(creationPlan.destination)
+            try validateWorkspaceCreationDestination(creationPlan.destination, kind: kind)
 
             let fencedSessions: [DocumentSession] = []
             try beginWorkspaceNamespaceMutation(fencedSessions)

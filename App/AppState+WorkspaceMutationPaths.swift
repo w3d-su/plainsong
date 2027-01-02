@@ -139,6 +139,10 @@ func workspaceMutationRelativePathIsAffected(
 enum WorkspaceMutationError: LocalizedError {
     case invalidName
     case workspaceRootIsImmutable
+    case itemAlreadyExists(URL)
+    case folderNotWritable(URL)
+    case volumeCannotAddItems(URL)
+    case nameNotChecked(URL)
     case itemOutsideWorkspace(URL)
     case staleWorkspaceSnapshot(URL)
     case unprovenSessionAuthority(URL)
@@ -159,6 +163,16 @@ enum WorkspaceMutationError: LocalizedError {
             "The item name must be one filename without path traversal."
         case .workspaceRootIsImmutable:
             "The workspace root cannot be renamed, moved, or trashed from the sidebar."
+        case let .itemAlreadyExists(url):
+            "\(url.lastPathComponent) already exists in this folder. Choose another name."
+        case let .folderNotWritable(url):
+            "Cannot create an item in \(url.lastPathComponent). Check permissions on this folder and the workspace "
+                + "root, and make sure the disk is writable."
+        case let .nameNotChecked(url):
+            "Could not check whether \(url.lastPathComponent) already exists. Try a shorter name."
+        case let .volumeCannotAddItems(url):
+            "Items cannot be added to \(url.lastPathComponent). Its disk, such as one formatted as exFAT or "
+                + "FAT32, cannot create them safely."
         case let .itemOutsideWorkspace(url):
             "\(url.lastPathComponent) is outside the active workspace."
         case let .staleWorkspaceSnapshot(url):

@@ -108,6 +108,34 @@ extension AppState {
         }
     }
 
+    /// Creation writes a staged item first, which a refused rename would leave behind, so the
+    /// folder and the name are checked before it starts.
+    func validateWorkspaceCreationDestination(
+        _ destination: WorkspaceFileSystemLocation,
+        kind: WorkspaceCreationKind
+    ) throws {
+        let folder = destination.fileURL.deletingLastPathComponent()
+        do {
+            try WorkspaceNoFollowItemInspector.requireParentAccepts(
+                kind == .folder ? .directory : .regularFile, at: destination
+            )
+        } catch WorkspaceAnchoredFileSystemError.unsupportedVolume {
+            throw WorkspaceMutationError.volumeCannotAddItems(folder)
+        } catch WorkspaceAnchoredFileSystemError.writeNotPermitted, WorkspaceAnchoredFileSystemError.readOnlyVolume {
+            throw WorkspaceMutationError.folderNotWritable(folder)
+        }
+        do {
+            _ = try WorkspaceNoFollowItemInspector.inspect(at: destination)
+        } catch WorkspaceAnchoredFileSystemError.missing {
+            // An open document or a recovery can still own a name that is gone from the disk.
+            return try validateWorkspaceMutationDestinationOwnership(destination)
+        } catch {
+            // Some volumes refuse a name this app accepts, such as one over 255 bytes.
+            throw WorkspaceMutationError.nameNotChecked(destination.fileURL)
+        }
+        throw WorkspaceMutationError.itemAlreadyExists(destination.fileURL)
+    }
+
     /// Destination ownership is App-global, not a side effect of finding a source session.
     /// An unopened source therefore cannot publish into a missing spelling still retained by a
     /// cached, retired, detached, editor-bound, LRU, prompt, or recovery owner.

@@ -57,6 +57,8 @@ public struct WorkspaceItemRecycleRequest: @unchecked Sendable {
 public enum WorkspaceFileOperationError: LocalizedError, Equatable {
     case emptyName
     case invalidName
+    case nameTooLong
+    case pathTooLong
 
     public var errorDescription: String? {
         switch self {
@@ -64,11 +66,18 @@ public enum WorkspaceFileOperationError: LocalizedError, Equatable {
             "The item name cannot be empty."
         case .invalidName:
             "The item name must be one filename without path traversal."
+        case .nameTooLong:
+            "The item name is too long."
+        case .pathTooLong:
+            "The path from the workspace folder is too long. Shorten the name or choose a folder closer to the root."
         }
     }
 }
 
 public struct WorkspaceFileOperations: @unchecked Sendable {
+    /// The longest name in UTF-16 units, which APFS and HFS+ count instead of bytes.
+    public static let maximumNameLength = Int(NAME_MAX)
+
     private let recycler: any WorkspaceItemRecycling
 
     public init(recycler: any WorkspaceItemRecycling = NSWorkspaceItemRecycler()) {
@@ -290,6 +299,9 @@ public struct WorkspaceFileOperations: @unchecked Sendable {
               !name.utf8.contains(0x2F)
         else {
             throw WorkspaceFileOperationError.invalidName
+        }
+        guard name.utf16.count <= maximumNameLength else {
+            throw WorkspaceFileOperationError.nameTooLong
         }
         return name
     }

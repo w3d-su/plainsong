@@ -168,6 +168,39 @@ public enum WorkspaceNoFollowItemInspector {
         }
     }
 
+    /// Checks the destination parent and the root where New File and New Folder stage the item.
+    public static func requireParentAccepts(
+        _ kind: WorkspaceFileSystemItemKind,
+        at location: WorkspaceFileSystemLocation
+    ) throws {
+        try requireParentAccepts(kind, at: location, hooks: .production)
+    }
+
+    static func requireParentAccepts(
+        _ kind: WorkspaceFileSystemItemKind,
+        at location: WorkspaceFileSystemLocation,
+        hooks: WorkspaceAnchoredFileSystem.Hooks
+    ) throws {
+        try WorkspaceAnchoredFileSystem.withSecurityScopedAccess(to: location) {
+            try WorkspaceAnchoredFileSystem.withAnchoredParent(
+                at: location,
+                hooks: hooks
+            ) { chain, parentDescriptor, _ in
+                if let refusal = WorkspaceAnchoredFileSystem.volumeRefusal(
+                    for: .missing, parentDescriptor: parentDescriptor, hooks: hooks
+                ) {
+                    throw refusal
+                }
+                let accepts = canAdd(kind, to: parentDescriptor)
+                try location.rootAuthority.withRetainedRootDescriptor { rootDescriptor in
+                    try requireStagingAccess(kind, at: location, rootDescriptor: rootDescriptor)
+                }
+                try chain.validateNamespace()
+                guard accepts else { throw WorkspaceAnchoredFileSystemError.writeNotPermitted }
+            }
+        }
+    }
+
     /// Returns the filesystem's name-comparison policy for the exact retained parent.
     public static func parentIsCaseSensitive(
         of location: WorkspaceFileSystemLocation

@@ -78,6 +78,10 @@ extension AppState {
         else {
             throw WorkspaceMutationError.invalidName
         }
+        // Before the document is fenced: whether a name this long is free cannot be proven.
+        guard newName.utf16.count <= WorkspaceFileOperations.maximumNameLength else {
+            throw WorkspaceFileOperationError.nameTooLong
+        }
         var components = exactRelativePathComponents(source.relativePath)
         guard !components.isEmpty else {
             throw WorkspaceMutationError.workspaceRootIsImmutable

@@ -232,6 +232,9 @@ private extension WorkspaceAnchoredItemCreator {
                         parentDescriptor: parentDescriptor,
                         expectation: rootExpectation
                     )
+                    try WorkspaceNoFollowItemInspector.requireStagingAccess(
+                        .regularFile, at: destination, rootDescriptor: parentDescriptor
+                    )
                     do {
                         try WorkspaceAnchoredFileSystem.validateMissingName(
                             parentDescriptor: parentDescriptor,
@@ -348,6 +351,9 @@ private extension WorkspaceAnchoredItemCreator {
                     try WorkspaceAnchoredFileSystem.validateDirectoryMutationExpectation(
                         parentDescriptor: parentDescriptor,
                         expectation: rootExpectation
+                    )
+                    try WorkspaceNoFollowItemInspector.requireStagingAccess(
+                        .directory, at: destination, rootDescriptor: parentDescriptor
                     )
                     do {
                         try WorkspaceAnchoredFileSystem.validateMissingName(
@@ -851,6 +857,7 @@ private extension WorkspaceAnchoredItemCreator {
     }
 
     static func creationFailure(for error: Error) -> WorkspaceItemMutationFailure {
+        if error is WorkspaceFileOperationError { return .invalidName }
         if let failure = error as? WorkspaceItemMutationFailure {
             return failure
         }
